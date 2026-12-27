@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t206-title t206-desc">
+  <title id="t206-title">SEPA Instant (SCT Inst) and TIPS Real-Time Settlement Flow</title>
+  <desc id="t206-desc">Four-corner real-time euro payment flow showing Debtor Bank reserving funds, sending pacs.008 through TIPS central bank money settlement, receiving instant ACSC confirmation, and crediting Beneficiary Bank 24/7/365.</desc>
+  <defs>
+    <marker id="arr206" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr206-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">SEPA Instant (SCT Inst) &amp; TIPS — 24/7/365 Real-Time Flow</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Atomic settlement in central bank money within seconds — hard timeout &amp; idempotency rules apply.</text>
+
+  <!-- Boxes -->
+  <rect x="28" y="88" width="186" height="122" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.8"/>
+  <text x="121" y="112" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#0b3b66">Originator Bank</text>
+  <text x="121" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#475569">(Nordic Meridian Bank)</text>
+  <text x="42" y="150" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#0f172a">1. Reserve funds locally</text>
+  <text x="42" y="167" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#0f172a">2. Run sanctions check</text>
+  <text x="42" y="184" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#0f172a">3. Send pacs.008 (UETR)</text>
+
+  <rect x="302" y="76" width="216" height="146" rx="6" fill="#0b3b66"/>
+  <text x="410" y="102" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" fill="#ffffff">TIPS (Eurosystem)</text>
+  <text x="410" y="120" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#cbd5e1">TARGET Instant Payment Settlement</text>
+  <rect x="320" y="134" width="180" height="72" rx="4" fill="#eef4fa"/>
+  <text x="410" y="154" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0b3b66">Prefunded Central Bank Cash</text>
+  <text x="410" y="171" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#334155">Checks liquidity balance</text>
+  <text x="410" y="186" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#334155">Reserves + settles atomically</text>
+
+  <rect x="606" y="88" width="186" height="122" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.8"/>
+  <text x="699" y="112" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#047857">Beneficiary Bank</text>
+  <text x="699" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#064e3b">(Receiving PSP)</text>
+  <text x="620" y="150" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#064e3b">4. Validate IBAN &amp; rules</text>
+  <text x="620" y="167" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#064e3b">5. Confirm ACSC / RJCT</text>
+  <text x="620" y="184" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#064e3b">6. Credit payee instantly</text>
+
+  <!-- Arrows -->
+  <line x1="214" y1="126" x2="298" y2="126" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr206)"/>
+  <text x="256" y="118" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#0b3b66">pacs.008</text>
+  <line x1="518" y1="126" x2="602" y2="126" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr206)"/>
+  <text x="560" y="118" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#0b3b66">pacs.008</text>
+
+  <line x1="606" y1="172" x2="522" y2="172" stroke="#047857" stroke-width="2" marker-end="url(#arr206-grn)"/>
+  <text x="564" y="187" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#047857">pacs.002</text>
+  <line x1="302" y1="172" x2="218" y2="172" stroke="#047857" stroke-width="2" marker-end="url(#arr206-grn)"/>
+  <text x="260" y="187" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#047857">ACSC/RJCT</text>
+
+  <!-- Timeout / Reserve box -->
+  <rect x="28" y="238" width="764" height="44" rx="5" fill="#fffbeb" stroke="#b45309" stroke-dasharray="5,3"/>
+  <text x="410" y="257" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#92400e">No Final Status Before Timeout? → Send pacs.028 Status Inquiry (Never Blind-Refund or Double-Send)</text>
+  <text x="410" y="272" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#78350f">Always verify exact EPC Rulebook limits, fees &amp; deadlines directly — marked [UNVERIFIED] offline where PDFs are not bundled.</text>
+
+  <!-- Footer -->
+  <rect x="24" y="296" width="772" height="28" rx="4" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="410" y="314" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">Operational truth: 24/7/365 rails remove overnight maintenance windows — patching, HA failover &amp; liquidity alerts run nonstop.</text>
+</svg>

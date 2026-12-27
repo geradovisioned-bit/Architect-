@@ -1,0 +1,220 @@
+schema_version: "1.0"
+id: "BP-EU-2026"
+version: "1.0.0"
+title: "12-Month Banking Enterprise IT Architect Roadmap (EU Baseline)"
+profile:
+  starting_role: "IT Systems Administrator"
+  target_role: "Banking Enterprise IT Architect"
+  duration_months: 12
+  weekly_hours: 24
+  schedule: "4 hrs/day, 6 days/week"
+  total_hours: 1200
+  lab_ratio_target_pct: 70
+  host_os: "Ubuntu 24.04 LTS"
+  hardware: "32 cores, 64 GB RAM, 1 TB SSD (CPU-only, no GPU)"
+  hypervisor: "KVM/QEMU"
+  jurisdiction: "EU (DORA, BCBS 239, PCI DSS v4.0.1)"
+  language: "English"
+  single_user: true
+
+ssd_budget_gb:
+  total_gb: 1000
+  allocations:
+    - category: "Host OS, Kernel, Base Tooling & Swap"
+      cap_gb: 60
+      notes: "Ubuntu 24.04 LTS + systemd + KVM/libvirt + qemu-utils + swapfile"
+    - category: "Offline Python Wheels & Pinned apt/.deb Cache"
+      cap_gb: 25
+      notes: "Streamlit, PyYAML, Pydantic, pytest, python3-venv, nftables, tcpdump, postgresql-client"
+    - category: "Ollama Binary + Local Quantized Models"
+      cap_gb: 30
+      notes: "Ollama binary + qwen3:8b (~5.2 GB) + llama3.1:8b (~4.9 GB) + staging headroom"
+    - category: "Downloaded Official Docs, RFCs & Standards"
+      cap_gb: 35
+      notes: "ISO 20022 primer, PostgreSQL docs, EUR-Lex DORA PDF, BIS BCBS 239, RFC 9110/8446/9700"
+    - category: "Isolated KVM/QEMU Lab VMs & qcow2 Images"
+      cap_gb: 550
+      notes: "Thin-provisioned Ubuntu/Debian cloud images, PG HA cluster, k3s lab, netns router nodes"
+    - category: "Encrypted/chmod-600 Local Backups & Portfolio Exports"
+      cap_gb: 150
+      notes: "SQLite online snapshots, SHA-256 manifests, portfolio ZIP archives"
+    - category: "Unallocated Free Headroom (SSD Wear & TRIM)"
+      cap_gb: 150
+      notes: "15% OP/free space to preserve NVMe/SSD write performance and compaction"
+
+ollama_guardrails:
+  endpoint_default: "http://127.0.0.1:11434"
+  max_combined_ram_gb: 16
+  reserved_for_labs_ram_gb: 48
+  num_ctx_min: 4096
+  num_ctx_max: 8192
+  num_ctx_default: 4096
+  max_loaded_models: 1
+  num_parallel: 1
+  cpu_thread_cap: 16
+  cores_reserved_for_labs: 16
+  benchmark_command: "OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ollama run qwen3:8b --verbose \"Explain the transactional outbox pattern in 4 bullet points.\""
+  recommended_models:
+    - tag: "qwen3:8b"
+      family: "Qwen3 (Dense 8.2B, Q4_K_M)"
+      disk_gb: 5.2
+      license: "Apache 2.0"
+      ram_weights_gb: 5.2
+      ram_kv_cache_gb: 1.8
+      ram_app_overhead_gb: 1.5
+      estimated_total_ram_gb: 8.5
+      cpu_latency_note: "Moderate CPU-only (~6-14 tok/s on 16 Zen/Xeon threads; verify with --verbose). Thinking tokens increase latency; use short rubric prompts."
+      status: "Verified"
+      last_checked: "2026-12-27"
+    - tag: "llama3.1:8b"
+      family: "Llama 3.1 (8.0B, Q4_K_M)"
+      disk_gb: 4.9
+      license: "Llama 3.1 Community License Agreement (commercial OK under 700M MAU, attribution required)"
+      ram_weights_gb: 4.9
+      ram_kv_cache_gb: 1.6
+      ram_app_overhead_gb: 1.5
+      estimated_total_ram_gb: 8.0
+      cpu_latency_note: "Fastest 8B baseline on CPU-only (~8-16 tok/s on 16 threads; verify with --verbose). Non-reasoning output keeps turnaround crisp."
+      status: "Verified"
+      last_checked: "2026-12-27"
+
+phases:
+  - id: "PH-1"
+    number: 1
+    title: "Foundations, Linux Network Isolation & Core Banking Ledgers"
+    duration_months: "Months 1-3"
+    total_hours: 300
+    lab_hours: 220
+    lesson_count: 14
+    goal: "Bridge from systems administration to banking-grade data integrity, strict zone segmentation, and auditable double-entry ledgers."
+    topics:
+      - "Core banking double-entry ledger invariants (ACID, append-only postings, balance checksums)"
+      - "Linux network namespaces, VRF concepts, and nftables micro-segmentation"
+      - "TLS 1.3, mTLS, internal X.509 PKI hierarchy, and HSM key-custody threat model"
+      - "EA governance basics: C4 Context/Container diagrams and Markdown ADRs"
+    free_resources:
+      - "PostgreSQL 17 Official Documentation (Transactions & MVCC)"
+      - "nftables Wiki & Linux ip-netns man pages"
+      - "C4 Model official site (Simon Brown) + ADR GitHub templates"
+    paid_option_with_free_alt:
+      - paid: "Coursera: PostgreSQL / Database Architecture Specialization (subscription)"
+        free_alt: "PostgreSQL official tutorial + self-built double-entry KVM lab"
+      - paid: "Broadcom Learning: VMware NSX / VCF Fundamentals (subscription)"
+        free_alt: "Linux KVM/QEMU + FRR VRF + nftables network-namespace lab"
+    practice_tasks:
+      - "Build an append-only double-entry ledger schema with CHECK constraints and advisory locks inside a KVM VM"
+      - "Isolate Core, Payments, and DMZ namespaces with default-drop nftables rules and verify east-west blocking"
+      - "Issue leaf mTLS certificates from an isolated offline lab CA with 30-day rotation script"
+    milestone: "Pass White Belt Exam (>=75%, distinct retest pool) + commit Ledger ADR & Zone Diagram to portfolio/"
+    certifications:
+      - name: "TOGAF EA Foundation (OGEA-101, Open Group)"
+        paid_cost: "$435 USD ($405 direct Pearson VUE) — optional, out-of-budget"
+        free_equivalent: "Meridian Mentor White Belt + completed C4 + ADR portfolio artifacts"
+        status: "Verified"
+      - name: "LFCS (Linux Foundation Certified System Administrator)"
+        paid_cost: "[UNVERIFIED — verify current fee at training.linuxfoundation.org]"
+        free_equivalent: "Offline nftables + KVM provisioning lab validator"
+        status: "[UNVERIFIED]"
+
+  - id: "PH-2"
+    number: 2
+    title: "Payment Rails, High-Availability Databases & IAM Security"
+    duration_months: "Months 4-6"
+    total_hours: 300
+    lab_hours: 215
+    lesson_count: 14
+    goal: "Engineer idempotent payment messaging, resilient relational storage without split-brain, and modern banking API authentication."
+    topics:
+      - "ISO 20022 concepts (pacs.008, pacs.002, camt.053), clearing vs settlement"
+      - "Idempotency keys, saga compensation, and transactional outbox pattern"
+      - "HA PostgreSQL streaming replication, synchronous commit, STONITH/fencing, and PITR"
+      - "OAuth 2.1, OIDC, PKCE, least privilege RBAC, and tamper-evident audit logs"
+    free_resources:
+      - "ISO 20022 official catalogue overview & ECB TIPS public documentation [UNVERIFIED specific PDF links]"
+      - "PostgreSQL High Availability & WAL Archiving official docs"
+      - "RFC 9700 (OAuth 2.0 Security BCP) & RFC 7636 (PKCE)"
+    paid_option_with_free_alt:
+      - paid: "Coursera: Securing APIs & Microservices courses (subscription)"
+        free_alt: "OWASP API Security Top 10 + local Keycloak/OIDC container lab"
+      - paid: "Broadcom Learning: VCF Data Services & Resilience modules (subscription)"
+        free_alt: "2-node KVM PostgreSQL 17 streaming replication + pgBackRest PITR lab"
+    practice_tasks:
+      - "Implement transactional outbox + replay-safe idempotency table with duplicate-submission chaos test"
+      - "Simulate primary crash, verify Patroni/fencing prevents split-brain, and restore to a specific PITR timestamp"
+      - "Build an OIDC + PKCE auth code flow with hash-chained immutable audit log entries"
+    milestone: "Pass Yellow & Green Belt Exams (>=75%) + Payment Outbox & HA Failover Runbook in portfolio/"
+    certifications:
+      - name: "TOGAF EA Practitioner (OGEA-102, Open Group)"
+        paid_cost: "$435 USD ($405 direct); Combined OGEA-103: $640 USD ($610 direct)"
+        free_equivalent: "Meridian Mentor Green Belt ARB defense simulation + 3 ADRs"
+        status: "Verified"
+
+  - id: "PH-3"
+    number: 3
+    title: "Virtualization, Container Platforms & Operational Resilience"
+    duration_months: "Months 7-9"
+    total_hours: 300
+    lab_hours: 215
+    lesson_count: 13
+    goal: "Compare on-prem container and virtualization stacks objectively, then prove RTO/RPO targets with repeatable chaos drills."
+    topics:
+      - "Kubernetes/k3s hardening (NetworkPolicy, Pod Security Standards, etcd encryption) vs KVM/Proxmox vs Broadcom VCF"
+      - "Active-Active vs Active-Passive topologies and CAP theorem trade-offs for balances vs catalogs"
+      - "RTO/RPO engineering, failover automation, and controlled chaos game days"
+      - "EU DORA operational resilience ICT risk testing concepts (mark national transpositions [UNVERIFIED])"
+    free_resources:
+      - "Kubernetes official Security documentation & CIS Benchmark summary [UNVERIFIED PDF revision]"
+      - "k3s official docs & Proxmox VE Admin Guide"
+      - "EUR-Lex Regulation (EU) 2022/2554 (DORA, applied Jan 17, 2025)"
+    paid_option_with_free_alt:
+      - paid: "Broadcom Learning: VMware Cloud Foundation (VCF) Architect track (subscription)"
+        free_alt: "KVM/QEMU + k3s + Cilium NetworkPolicy multi-node cluster comparing VCF licensing/architecture trade-offs"
+      - paid: "Coursera: Site Reliability Engineering & Distributed Systems (subscription)"
+        free_alt: "Google SRE Workbook (free online) + local tc-netem latency/packet-loss game days"
+    practice_tasks:
+      - "Deploy hardened 3-node k3s cluster inside KVM VMs with default-deny NetworkPolicy and audit logging"
+      - "Run a timed Active-Passive DC failover drill measuring real RTO and RPO against written targets"
+      - "Produce a VCF vs KVM/Proxmox vs Kubernetes cost/lock-in/skill trade-off ADR"
+    milestone: "Pass Brown Belt Exam (>=75%) + DORA-aligned Resilience Drill Report in portfolio/"
+    certifications:
+      - name: "CKA — Certified Kubernetes Administrator (CNCF / Linux Foundation)"
+        paid_cost: "$445 USD exam-only (includes 1 free retake)"
+        free_equivalent: "Hardened k3s + etcd backup/restore + NetworkPolicy lab validator"
+        status: "Verified"
+      - name: "Broadcom VMware VCP-VCF Architect"
+        paid_cost: "[UNVERIFIED — verify current Broadcom exam voucher pricing]"
+        free_equivalent: "Virtualization topology ADR comparing VCF, Proxmox, and KVM"
+        status: "[UNVERIFIED]"
+
+  - id: "PH-4"
+    number: 4
+    title: "Regulatory Mapping, FinOps, Modernization & ARB Defense"
+    duration_months: "Months 10-12"
+    total_hours: 300
+    lab_hours: 205
+    lesson_count: 13
+    goal: "Operate as a credible Banking Enterprise Architect: map controls to EU law, model TCO, modernize legacy cores safely, and defend designs."
+    topics:
+      - "EU Regulatory Control Mapping: DORA (ICT risk, incident reporting, TLPT), BCBS 239 (risk data lineage), PCI DSS v4.0.1 (CDE scoping)"
+      - "FinOps, hardware/license TCO modeling, and peak-day payment capacity planning"
+      - "Strangler-fig modernization for legacy monolithic core banking systems"
+      - "ArchiMate 3.2 viewpoints, target-state roadmaps, and Architecture Review Board (ARB) defense"
+    free_resources:
+      - "EUR-Lex DORA text (2022/2554), BIS BCBS 239 PDF, PCI SSC v4.0.1 Document Library"
+      - "FinOps Foundation Framework (free open docs)"
+      - "The Open Group ArchiMate 3.2 specification (web reading edition)"
+    paid_option_with_free_alt:
+      - paid: "Coursera: Enterprise Architecture / FinOps / Digital Transformation (subscription)"
+        free_alt: "Free ArchiMate open-source tool (Archi) + Meridian Mentor fictional bank TCO workbook"
+      - paid: "Broadcom Learning: Enterprise Cloud Economics modules (subscription)"
+        free_alt: "Spreadsheet-based 5-year TCO comparison: on-prem KVM vs VCF vs colocation"
+    practice_tasks:
+      - "Map 15 technical controls of Nordic Meridian Bank to DORA, BCBS 239 lineage, and PCI DSS v4.0.1 CDE boundaries"
+      - "Build a 5-year on-prem TCO & peak TPS capacity model with headroom assumptions"
+      - "Complete a strangler-fig cutover runbook with dual-write reconciliation and instant rollback"
+    milestone: "Pass Black Belt Exam (>=75%) + Final Exportable Portfolio ZIP + Simulated ARB Defense"
+    certifications:
+      - name: "ArchiMate 3.2 Practitioner / CISM / FinOps Practitioner"
+        paid_cost: "[UNVERIFIED — verify current vendor exam fees]"
+        free_equivalent: "Meridian Mentor Black Belt Capstone + Regulatory Traceability Matrix"
+        status: "[UNVERIFIED]"

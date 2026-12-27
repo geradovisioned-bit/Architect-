@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t114-title t114-desc">
+  <title id="t114-title">MADR Architecture Decision Record and STRIDE Threat Model Flow</title>
+  <desc id="t114-desc">Side-by-side workflow showing how an Architecture Decision Record (MADR) documents context, options, and consequences alongside the six STRIDE threat checks before banking approval.</desc>
+  <defs>
+    <marker id="arr114" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">MADR Decisions Paired with STRIDE Threat Modeling</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Record WHY you chose a design in Git, then stress-test every trust-boundary crossing with all 6 STRIDE lenses.</text>
+
+  <!-- Left panel: MADR Lifecycle -->
+  <rect x="24" y="68" width="356" height="218" rx="6" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="40" y="90" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" fill="#0b3b66">1. Markdown ADR (MADR) in Git</text>
+
+  <rect x="40" y="104" width="324" height="34" rx="4" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="52" y="125" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#0f172a"><tspan font-weight="bold">Context:</tspan> Problem, banking SLA &amp; regulatory rules</text>
+
+  <line x1="202" y1="138" x2="202" y2="150" stroke="#0b3b66" stroke-width="1.5" marker-end="url(#arr114)"/>
+
+  <rect x="40" y="152" width="324" height="34" rx="4" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="52" y="173" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#0f172a"><tspan font-weight="bold">Options (2–3):</tspan> Pros, cons, cost &amp; lock-in trade-offs</text>
+
+  <line x1="202" y1="186" x2="202" y2="198" stroke="#0b3b66" stroke-width="1.5" marker-end="url(#arr114)"/>
+
+  <rect x="40" y="200" width="324" height="34" rx="4" fill="#ecfdf5" stroke="#047857"/>
+  <text x="52" y="221" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#064e3b"><tspan font-weight="bold">Decision:</tspan> Chosen option + status (Proposed/Accepted)</text>
+
+  <rect x="40" y="242" width="324" height="30" rx="4" fill="#fffbeb" stroke="#b45309" stroke-dasharray="4,2"/>
+  <text x="52" y="261" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#92400e">Never overwrite old ADRs — mark as Superseded instead.</text>
+
+  <!-- Connector arrow -->
+  <line x1="380" y1="177" x2="424" y2="177" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr114)"/>
+  <text x="402" y="168" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#0b3b66">Review</text>
+
+  <!-- Right panel: STRIDE Grid -->
+  <rect x="428" y="68" width="368" height="218" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="6,3"/>
+  <text x="444" y="90" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" fill="#991b1b">2. STRIDE Threat Checks (Per Boundary)</text>
+
+  <!-- 2x3 grid -->
+  <rect x="444" y="104" width="162" height="50" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="454" y="122" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">S · Spoofing</text>
+  <text x="454" y="138" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Fake identity → Fix: mTLS</text>
+
+  <rect x="618" y="104" width="162" height="50" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="628" y="122" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">T · Tampering</text>
+  <text x="628" y="138" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Altered data → Fix: Hash/MAC</text>
+
+  <rect x="444" y="164" width="162" height="50" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="454" y="182" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">R · Repudiation</text>
+  <text x="454" y="198" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Deny action → Fix: Audit log</text>
+
+  <rect x="618" y="164" width="162" height="50" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="628" y="182" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">I · Info Disclosure</text>
+  <text x="628" y="198" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Leak secrets → Fix: TLS/Vault</text>
+
+  <rect x="444" y="224" width="162" height="50" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="454" y="242" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">D · Denial of Service</text>
+  <text x="454" y="258" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Flood/crash → Fix: Rate limit</text>
+
+  <rect x="618" y="224" width="162" height="50" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="628" y="242" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">E · Elevation of Priv.</text>
+  <text x="628" y="258" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Gain root → Fix: Least priv.</text>
+
+  <!-- Footer -->
+  <rect x="24" y="298" width="772" height="28" rx="4" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="410" y="316" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">Audit rule: Link every high-risk STRIDE finding directly to a mitigation owner, control test, and accepted ADR ID in Git.</text>
+</svg>

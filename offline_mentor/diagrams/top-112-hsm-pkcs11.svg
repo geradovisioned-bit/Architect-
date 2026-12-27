@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">HSM Key Custody and PKCS#11 Signing Boundary</title>
+  <desc id="desc">Diagram comparing an unsafe plaintext PEM private key on disk against a hardware security module (HSM) or SoftHSM lab boundary accessed via PKCS#11 where signing happens inside the module and the private key never leaves.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">HSM Key Custody &amp; PKCS#11 Boundary (Nordic Meridian Bank)</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Bring the data to sign INTO the module — private key bytes NEVER leave the secure boundary</text>
+
+  <!-- Left: Unsafe -->
+  <rect x="28" y="78" width="320" height="156" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="44" y="101" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#b91c1c">UNSAFE: Plaintext Key File on Disk</text>
+  <rect x="44" y="116" width="288" height="44" rx="4" fill="#ffffff" stroke="#b91c1c" stroke-width="1"/>
+  <text x="54" y="135" font-family="DejaVu Sans Mono, monospace" font-size="9.2" fill="#0f172a">/etc/bank/ca.key (unencrypted PEM)</text>
+  <text x="54" y="150" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#b91c1c">Copied in backups, snapshots, tarballs</text>
+  <text x="44" y="182" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#334155">Any root shell or backup leak steals the</text>
+  <text x="44" y="197" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#334155">actual private key forever with zero alarm.</text>
+  <text x="44" y="218" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#b91c1c">Risk: Silent total key exfiltration</text>
+
+  <!-- Right: Safe -->
+  <rect x="372" y="78" width="420" height="156" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.8"/>
+  <text x="388" y="101" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#047857">SAFE: HSM / PKCS#11 Token Boundary</text>
+  <rect x="388" y="116" width="144" height="58" rx="4" fill="#ffffff" stroke="#475569" stroke-width="1"/>
+  <text x="400" y="136" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700" fill="#0f172a">Payment App</text>
+  <text x="400" y="152" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#475569">1. Sends hash</text>
+  <text x="400" y="165" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#047857">3. Gets signature</text>
+  <line x1="532" y1="145" x2="574" y2="145" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="574,140 584,145 574,150" fill="#0b3b66"/>
+  <text x="536" y="136" font-family="DejaVu Sans Mono, monospace" font-size="7.8" fill="#0b3b66">PKCS#11</text>
+  <rect x="584" y="112" width="192" height="68" rx="4" fill="#0b3b66" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="598" y="133" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700" fill="#ffffff">HSM (Tamper-Resistant)</text>
+  <text x="598" y="150" font-family="DejaVu Sans Mono, monospace" font-size="8.4" fill="#cbd5e1">2. Signs inside module</text>
+  <text x="598" y="166" font-family="DejaVu Sans, sans-serif" font-size="8.6" fill="#a7f3d0">CKA_EXTRACTABLE = FALSE</text>
+  <text x="388" y="198" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Production uses FIPS 140-3 validated hardware HSMs.</text>
+  <text x="388" y="214" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#64748b">Labs emulate the PKCS#11 API locally using SoftHSMv2 (NOT hardware security).</text>
+
+  <!-- Footer -->
+  <rect x="28" y="248" width="764" height="42" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="273" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#334155">Dual custody &amp; split knowledge: Require 2-of-3 quorum officers for Root CA key ceremony and backup recovery — no single admin controls a key alone.</text>
+</svg>

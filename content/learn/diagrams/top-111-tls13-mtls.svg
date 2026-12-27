@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">TLS 1.3 and Mutual TLS Handshake Sequence</title>
+  <desc id="desc">Sequence diagram showing ClientHello with key_share, ServerHello with certificate and CertificateRequest, Client certificate and CertificateVerify proving private key possession, and encrypted application data with forward secrecy.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">TLS 1.3 Mutual TLS (mTLS) Handshake Flow</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">1-RTT handshake · Ephemeral ECDHE key exchange (forward secrecy) · Both sides prove identity</text>
+
+  <!-- Actors -->
+  <rect x="64" y="72" width="160" height="32" rx="5" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="144" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#0b3b66">Client (outbox-relay)</text>
+  <line x1="144" y1="104" x2="144" y2="250" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,4"/>
+
+  <rect x="596" y="72" width="160" height="32" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="676" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#047857">Server (pay-api)</text>
+  <line x1="676" y1="104" x2="676" y2="250" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,4"/>
+
+  <!-- Step 1 -->
+  <line x1="144" y1="126" x2="666" y2="126" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="666,121 676,126 666,131" fill="#0b3b66"/>
+  <text x="410" y="120" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0b3b66">1. ClientHello (TLS 1.3 ciphers, SNI, ephemeral key_share)</text>
+
+  <!-- Step 2 -->
+  <line x1="676" y1="164" x2="154" y2="164" stroke="#047857" stroke-width="1.8"/>
+  <polygon points="154,159 144,164 154,169" fill="#047857"/>
+  <text x="410" y="158" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#047857">2. ServerHello + key_share + Encrypted(Certificate, CertRequest, CertVerify, Finished)</text>
+
+  <!-- Step 3 -->
+  <line x1="144" y1="202" x2="666" y2="202" stroke="#b45309" stroke-width="1.8"/>
+  <polygon points="666,197 676,202 666,207" fill="#b45309"/>
+  <text x="410" y="196" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#92400e">3. Encrypted(Client Certificate, CertVerify sig, Finished)</text>
+
+  <!-- Step 4 -->
+  <rect x="160" y="218" width="500" height="28" rx="4" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.2"/>
+  <text x="410" y="236" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="700" fill="#0b3b66">4. Mutual Encrypted Application Data (Both identities verified via SAN + Issuing CA)</text>
+
+  <!-- Footer -->
+  <rect x="28" y="256" width="764" height="36" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="278" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#334155">Inspect live handshakes offline with: openssl s_client -connect 127.0.0.1:8443 -tls1_3 -CAfile root.crt -cert client.crt -key client.key</text>
+</svg>

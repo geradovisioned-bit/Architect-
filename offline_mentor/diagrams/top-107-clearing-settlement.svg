@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">Clearing vs Settlement Rails and Cut-Off Windows</title>
+  <desc id="desc">Comparison diagram of Deferred Net Settlement (DNS) batch clearing with cut-off windows versus Real-Time Gross Settlement (RTGS) individual final settlement using central bank liquidity.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Clearing vs Settlement: Batch DNS vs RTGS Rails</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Clearing calculates who owes what · Settlement moves real funds irreversibly (settlement finality)</text>
+
+  <!-- Top lane: DNS -->
+  <rect x="28" y="76" width="764" height="90" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+  <text x="44" y="98" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#92400e">Path A: Deferred Net Settlement (DNS / Batch Clearing)</text>
+  <rect x="44" y="109" width="170" height="42" rx="4" fill="#ffffff" stroke="#b45309" stroke-width="1"/>
+  <text x="54" y="127" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">1. Collect Orders</text>
+  <text x="54" y="142" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#475569">A-&gt;B 100 | B-&gt;A 70</text>
+  <line x1="214" y1="130" x2="246" y2="130" stroke="#b45309" stroke-width="1.5"/>
+  <polygon points="246,125 256,130 246,135" fill="#b45309"/>
+  <rect x="256" y="109" width="166" height="42" rx="4" fill="#ffffff" stroke="#b45309" stroke-width="1"/>
+  <text x="266" y="127" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">2. Cut-Off Window</text>
+  <text x="266" y="142" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#b91c1c">Late items -&gt; next day</text>
+  <line x1="422" y1="130" x2="454" y2="130" stroke="#b45309" stroke-width="1.5"/>
+  <polygon points="454,125 464,130 454,135" fill="#b45309"/>
+  <rect x="464" y="109" width="150" height="42" rx="4" fill="#ffffff" stroke="#b45309" stroke-width="1"/>
+  <text x="474" y="127" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">3. Net Position</text>
+  <text x="474" y="142" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#047857">A owes B net 30</text>
+  <line x1="614" y1="130" x2="646" y2="130" stroke="#b45309" stroke-width="1.5"/>
+  <polygon points="646,125 656,130 646,135" fill="#b45309"/>
+  <rect x="656" y="109" width="120" height="42" rx="4" fill="#ffffff" stroke="#b45309" stroke-width="1"/>
+  <text x="666" y="127" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">4. Settle Net</text>
+  <text x="666" y="142" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Saves liquidity</text>
+
+  <!-- Bottom lane: RTGS -->
+  <rect x="28" y="180" width="764" height="90" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="44" y="202" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#047857">Path B: Real-Time Gross Settlement (RTGS, e.g. TARGET2 / T2 concept)</text>
+  <rect x="44" y="213" width="212" height="42" rx="4" fill="#ffffff" stroke="#047857" stroke-width="1"/>
+  <text x="54" y="231" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">1. Individual Gross Order</text>
+  <text x="54" y="246" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#475569">Full 100 checked immediately</text>
+  <line x1="256" y1="234" x2="294" y2="234" stroke="#047857" stroke-width="1.5"/>
+  <polygon points="294,229 304,234 294,239" fill="#047857"/>
+  <rect x="304" y="213" width="222" height="42" rx="4" fill="#ffffff" stroke="#047857" stroke-width="1"/>
+  <text x="314" y="231" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">2. Central Bank Liquidity</text>
+  <text x="314" y="246" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">No credit risk · Higher cash need</text>
+  <line x1="526" y1="234" x2="564" y2="234" stroke="#047857" stroke-width="1.5"/>
+  <polygon points="564,229 574,234 564,239" fill="#047857"/>
+  <rect x="574" y="213" width="202" height="42" rx="4" fill="#ffffff" stroke="#047857" stroke-width="1"/>
+  <text x="584" y="231" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#047857">3. Immediate Finality</text>
+  <text x="584" y="246" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Irreversible once booked</text>
+
+  <!-- Footer -->
+  <text x="28" y="294" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#64748b">Reconciliation note: Always track pending cleared items separately from settled final balances using Nostro / Vostro clearing accounts.</text>
+</svg>

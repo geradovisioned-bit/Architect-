@@ -1,0 +1,411 @@
+schema_version: "1.0"
+id: "TOP-207"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Database HA"
+title: "Quorum Consensus, 3rd-Site Witness & Watchdog Fencing"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design an odd-node consensus quorum (such as 3-node etcd/Raft across 3 failure domains) paired with Linux kernel watchdog fencing timing so an isolated database primary always halts BEFORE a new primary promotes."
+  prerequisites:
+    - "Understanding of synchronous replication and split-brain basics from LES-201."
+    - "Basic familiarity with Linux timers and KVM guest isolation."
+  why_bank_cares: "A database can say 'high availability' on a slide and still corrupt balances during a real fiber cut. True split-brain safety rests on two pillars: a **3-domain majority quorum** (math that guarantees only one leader side) and **timing-verified watchdog fencing** (forcing an isolated primary dead before the replacement opens writes)."
+  concepts:
+    - heading: "1. Why odd node counts (3 or 5) matter"
+      body: "Majority quorum means strictly **more than half** (`floor(N/2) + 1`). For **3 nodes**, quorum is **2**. For **4 nodes**, quorum is **3** (same fault tolerance of 1 node lost as 3 nodes, just more complexity!). Always pick **3** or **5** voters across separate failure domains (racks, power feeds, or data rooms)."
+    - heading: "2. How a 3rd-site witness breaks ties cheaply"
+      body: "You do not need a third full multi-terabyte PostgreSQL server just to hold the tie-breaking vote. A tiny **3rd-site witness VM** running only a consensus voter (e.g., the 3rd `etcd` member) in Room C / Cloud Zone C turns a dangerous 2-node pair into a safe 2-of-3 quorum."
+    - heading: "3. What a leader lease (TTL) does"
+      body: "In tools like Patroni + `etcd`, the primary keeps renewing a short-lived **leader key** with a **TTL** (Time-To-Live, e.g., `30s`). If the primary loses quorum and cannot renew, the lease expires after `30s`. Only then may a healthy standby in the 2-of-3 majority claim the key and promote."
+    - heading: "4. How Linux kernel watchdog fencing enforces hard stop"
+      body: "Software alone can freeze during extreme CPU/RAM starvation or GC pauses, leaving a 'zombie' primary alive when its TTL expires. With a **watchdog** (`/dev/watchdog` or `softdog` in lab), Patroni must periodically 'kick' (pet) the kernel timer. If Patroni stalls or loses quorum, it stops kicking — and the kernel **forcibly resets/reboots** the old node *before* the other side's TTL allows promotion."
+    - heading: "5. The safety timing inequality"
+      body: "Fencing only works if the old node dies **strictly before** the new node promotes. Keep `watchdog_timeout < lease_ttl` (specifically, Patroni computes a safe watchdog interval from `ttl - safety_margin`). Never disable watchdog safety checks in production."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — DC-A Fiber Cut Simulation"
+    scenario: "`pg01` sits in DC-A (Vote 1), `pg02` in DC-B (Vote 2), Witness `w01` in DC-C (Vote 3). `ttl = 30s`, watchdog reset fires if un-kicked for `25s`."
+    steps:
+      - "Step 1 (`t = 0s`): Fiber cut isolates DC-A completely from DC-B and DC-C."
+      - "Step 2 (`t = 1..24s`): `pg01` sees only 1/3 votes; etcd lease renewal fails. Patroni stops kicking `/dev/watchdog`."
+      - "Step 3 (`t = 25s`): Kernel watchdog resets `pg01` immediately — killing any zombie PostgreSQL writes."
+      - "Step 4 (`t = 30s`): Lease TTL expires cleanly on the DC-B + DC-C majority (2/3 votes)."
+      - "Step 5 (`t = 31s`): `pg02` acquires the new lease and promotes safely. Overlap window = **0 seconds**!"
+  diagram_path: "diagrams/top-207-quorum-watchdog.svg"
+  diagram_caption: "Figure 1: Fiber cut leaving DC-A in a 1/3 minority (self-fenced via watchdog) while DC-B + DC-C (2/3 majority) promote safely."
+  common_mistakes:
+    - "Deploying a 4-node cluster thinking it tolerates 2 failures (it only tolerates 1 — same as 3!)."
+    - "Placing the 3rd-site witness on the SAME hypervisor, rack, or power circuit as DC-A."
+    - "Running with `watchdog: mode: off` in production banking clusters."
+    - "Setting `watchdog_timeout` LONGER than `ttl`, creating a dangerous dual-primary overlap window."
+    - "Confusing Raft/etcd witness quorum with full data copies (witness votes only; it cannot serve SQL)."
+  key_terms:
+    - "TERM-DCS"
+    - "TERM-FAILURE-DOMAIN"
+    - "TERM-LEADER-LEASE"
+    - "TERM-RAFT"
+    - "TERM-WATCHDOG"
+  summary:
+    - "Use odd voter counts (3 or 5) across independent failure domains — a tiny 3rd-site witness breaks ties safely."
+    - "Verify the timing rule: old primary watchdog reset completes strictly before leader-lease TTL expires."
+    - "Never put a witness on the same host/power feed as the primary or disable watchdog fencing in production."
+  sources:
+    - title: "etcd Official Docs — Clustering & Quorum Guidance"
+      url: "https://etcd.io/docs/latest/faq/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Patroni Official Docs — Watchdog Configuration"
+      url: "https://patroni.readthedocs.io/en/latest/watchdog.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Validate quorum math, failure-domain separation, and Patroni/watchdog timing inequalities offline using a clean Python checker inside `/tmp/quorum_lab`."
+  time_needed: "45 minutes (run quorum simulator + test bad timing config + inspect output + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Python 3.11+ (stdlib only) [UNVERIFIED exact host patch version]"
+  isolation_warning: "Does NOT load kernel modules or trigger real host reboots — pure offline simulation in `/tmp/quorum_lab`."
+  setup:
+    - "Create `/tmp/quorum_lab`."
+  steps:
+    - step: 1
+      title: "Run quorum & watchdog safety verifier script"
+      command: |
+        mkdir -p /tmp/quorum_lab && python3 - <<'PY'
+        def check_cluster(voters, domains, ttl_s, loop_wait_s, retry_s, watchdog_s):
+          quorum = (voters // 2) + 1
+          tolerate = voters - quorum
+          errors = []
+          if voters % 2 == 0:
+            errors.append(f"Even voter count ({voters}) wastes a node vs {voters-1}")
+          if len(set(domains)) < voters:
+            errors.append("Shared failure domain detected among voters!")
+          if ttl_s <= loop_wait_s + retry_s:
+            errors.append("TTL must be > loop_wait + retry_timeout")
+          if watchdog_s >= ttl_s:
+            errors.append("UNSAFE: watchdog_s >= ttl_s allows dual-primary overlap!")
+          print(f"Voters={voters} Quorum={quorum} MaxLoss={tolerate} Errors={errors}")
+
+        check_cluster(3, ["DC-A", "DC-B", "DC-C"], ttl_s=30, loop_wait_s=10, retry_s=10, watchdog_s=25)
+        check_cluster(3, ["DC-A", "DC-A", "DC-B"], ttl_s=30, loop_wait_s=10, retry_s=10, watchdog_s=25)
+        check_cluster(3, ["DC-A", "DC-B", "DC-C"], ttl_s=20, loop_wait_s=10, retry_s=10, watchdog_s=25)
+        PY
+      expected_output: "Prints 0 errors for the healthy 3-domain timing config, and flags shared-domain and unsafe watchdog>=ttl errors on the broken configs (not yet run on your host)."
+    - step: 2
+      title: "Verify softdog module availability read-only (do NOT load on host)"
+      command: |
+        modinfo softdog 2>/dev/null | head -n 5 || echo "softdog metadata not present (check inside KVM guest)"
+      expected_output: "Prints module metadata if available without loading or modifying the host kernel (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/quorum_lab"
+    expected_output: "Shows /tmp/quorum_lab exists cleanly (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/quorum_lab"
+    note: "Deletes only the disposable /tmp/quorum_lab folder."
+  injected_fault:
+    title: "Watchdog Timeout Longer Than Lease TTL"
+    broken_snippet: |
+      ttl: 20
+      loop_wait: 10
+      retry_timeout: 5
+      watchdog:
+        mode: required
+        safety_margin: -10  # Effective watchdog reset at 30s > ttl 20s!
+    symptom: "A stalled primary stays alive for 10 full seconds *after* the new primary promotes on DC-B, allowing overlapping dual-primary writes."
+    diagnosis_prompt: "Why does `watchdog_s > ttl` defeat fencing completely, and what inequality must hold?"
+    fix: "The isolated old primary MUST reset before the leader lease expires on the majority side. Keep `safety_margin` positive (e.g., `ttl: 30`, `safety_margin: 5` so watchdog fires at `25s < 30s` — strictly before promotion)."
+
+practical:
+  title: "Quorum & Fencing Placement Review (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank has 2 core data rooms (DC-A, DC-B) plus a small branch office (Site-C) reachable over a separate WAN link. Design a split-brain-safe consensus quorum and watchdog fencing spec covering voter placement, exact timing budgets (`ttl`, `loop_wait`, `retry_timeout`, `safety_margin`), single-site-down behavior for EACH of the 3 sites, and how you verify fencing inside KVM before production. Do NOT use step-by-step hints."
+  constraints:
+    - "Must survive loss of DC-A, DC-B, OR Site-C cleanly with zero dual-primary writes."
+    - "Show exact timing math proving zero overlap window."
+    - "Keep fault-injection tests strictly inside KVM guests."
+  deliverables:
+    - "3-site voter table + what happens when each single site drops."
+    - "Patroni/DCS timing budget table showing `watchdog < ttl`."
+    - "Pre-production KVM fencing test plan."
+  rubric:
+    - criterion: "Correct 3-domain odd quorum (DC-A, DC-B, Site-C witness with no DB required)"
+      points: 25
+    - criterion: "Accurate behavior matrix for DC-A down, DC-B down, and Site-C down"
+      points: 25
+    - criterion: "Safe timing math (`ttl > loop_wait + retry_timeout` and `watchdog < ttl`)"
+      points: 25
+    - criterion: "Hardware/kernel watchdog role explained (catches stalled/frozen processes)"
+      points: 15
+    - criterion: "Safe KVM-only test plan (never trigger real resets on host OS)"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. 3-Domain Placement (Quorum = 2/3)**
+    - DC-A: `pg01` (Primary) + `etcd-1`.
+    - DC-B: `pg02` (Sync Standby) + `etcd-2`.
+    - Site-C: Tiny Witness VM (`etcd-3`, NO DB copy, independent WAN/power).
+
+    **2. Single-Site Loss Matrix**
+    - *DC-A down*: DC-B + Site-C hold 2/3 quorum → `pg01` fenced, `pg02` promotes cleanly.
+    - *DC-B down*: DC-A + Site-C hold 2/3 quorum → `pg01` stays leader (note: sync wait policy pauses commits if only 1 sync standby existed unless degraded intentionally).
+    - *Site-C down*: DC-A + DC-B hold 2/3 quorum → Cluster stays healthy with zero failover; page Ops to restore Site-C redundancy.
+
+    **3. Timing Budget (Zero Overlap)**
+    `ttl: 30s`, `loop_wait: 10s`, `retry_timeout: 10s` (`10+10 < 30`), `watchdog safety_margin: 5s` → watchdog resets isolated node at `<= 25s`, strictly **5 seconds before** lease expires at `30s`.
+
+    **4. KVM Test Plan**
+    Test `iptables`/bridge disconnect strictly between isolated KVM lab guests with `softdog` loaded inside the **guests only**; verify old guest resets before new guest promotes and confirm ledger `net_cents = 0`.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T207-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Quorum Formula"
+      prompt: "What is the majority quorum size for a 5-node consensus cluster?"
+      options:
+        - "3 nodes (tolerates up to 2 lost voters)"
+        - "2 nodes"
+        - "5 nodes"
+        - "1 node"
+      correct_index: 0
+      explanation: "`floor(5/2) + 1 = 3` — at most one partition can hold 3 votes."
+    - id: "T207-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Even vs Odd"
+      prompt: "Why is a 4-node voter cluster generally worse than a 3-node voter cluster?"
+      options:
+        - "Both tolerate only 1 lost voter (quorum 3/4 vs 2/3), so the 4th node adds overhead without extra fault tolerance"
+        - "4 nodes cannot use TCP"
+        - "4 nodes lose all data immediately"
+        - "Raft forbids 4"
+      correct_index: 0
+      explanation: "Always use odd voter counts (3, 5, 7)."
+    - id: "T207-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Watchdog Purpose"
+      prompt: "What does a Linux kernel watchdog do for a Patroni primary node?"
+      options:
+        - "Forcibly resets/reboots the node if Patroni stops kicking the timer, preventing zombie dual-primary writes"
+        - "Speeds up SQL `SELECT` queries"
+        - "Compresses backups"
+        - "Rotates TLS certificates"
+      correct_index: 0
+      explanation: "Hardware/kernel watchdogs stop even completely frozen processes."
+    - id: "T207-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Site-C Down"
+      prompt: "In DC-A (`pg01`+`etcd1`), DC-B (`pg02`+`etcd2`), Site-C (`etcd3`), Site-C loses power. What happens to the cluster?"
+      options:
+        - "DC-A + DC-B still hold 2/3 quorum, so the DB keeps running normally (alert Ops to restore Site-C)"
+        - "Both DB nodes crash immediately"
+        - "Split-brain starts"
+        - "Data is wiped"
+      correct_index: 0
+      explanation: "A 3-node cluster tolerates any 1 failed member."
+    - id: "T207-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Timing Inequality"
+      prompt: "With `ttl = 30s`, which watchdog reset interval prevents overlap?"
+      options:
+        - "25s (strictly less than the 30s leader-lease TTL)"
+        - "45s"
+        - "60s"
+        - "300s"
+      correct_index: 0
+      explanation: "The old node must die before the new node can acquire the lease."
+    - id: "T207-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Frozen Primary"
+      prompt: "Why isn't a plain Python `systemctl stop postgresql` script sufficient fencing under extreme VM freeze?"
+      options:
+        - "A paused/frozen process can stop responding while still holding open connections and flush later — watchdog forces hard halt"
+        - "Python cannot run on Linux"
+        - "systemctl deletes WAL"
+        - "PostgreSQL ignores stop always"
+      correct_index: 0
+      explanation: "Hard fencing handles hung kernels, pauses, and GC stalls."
+    - id: "T207-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Witness VM Size"
+      prompt: "Does the Site-C witness VM need 10 TB of SSD to store a copy of the banking ledger?"
+      options:
+        - "No — it only needs a tiny VM running the consensus voter (`etcd`), not a full DB replica"
+        - "Yes — double the primary disk"
+        - "Yes — plus a GPU"
+        - "It cannot run in a separate site"
+      correct_index: 0
+      explanation: "Witnesses provide votes cheaply across a 3rd failure domain."
+    - id: "T207-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Shared Hypervisor"
+      prompt: "Our script flagged `Shared failure domain detected among voters!`. Both `etcd-1` and `etcd-3` sit on Rack-1. Why is that broken?"
+      options:
+        - "A single Rack-1 power loss drops 2 of 3 voters at once, destroying quorum completely"
+        - "Racks cannot share Ethernet"
+        - "etcd forbids odd rack numbers"
+        - "Nothing is broken"
+      correct_index: 0
+      explanation: "Physical independence is required for real quorum resilience."
+    - id: "T207-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Unsafe Host Test"
+      prompt: "Should you load `softdog` and test watchdog reset directly on your daily Ubuntu workstation host?"
+      options:
+        - "No — run watchdog reset drills strictly inside disposable KVM lab guests"
+        - "Yes — rebooting your host mid-lab is great"
+        - "Yes — on production DB first"
+        - "Run `rm -rf /`"
+      correct_index: 0
+      explanation: "Keep destructive reset drills strictly inside disposable VMs."
+    - id: "T207-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Loop Wait vs TTL"
+      prompt: "`ttl = 20s`, `loop_wait = 15s`, `retry_timeout = 10s`. What symptom occurs during minor blips?"
+      options:
+        - "Flapping/false failovers because normal loop + retry time exceeds the lease TTL"
+        - "Zero latency"
+        - "Disk shrinks"
+        - "Queries speed up"
+      correct_index: 0
+      explanation: "Keep `ttl` comfortably above `loop_wait + retry_timeout`."
+
+    - id: "T207-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "DCS Acronym"
+      prompt: "What does DCS stand for in Patroni HA clusters?"
+      options:
+        - "Distributed Configuration Store (such as etcd or Consul)"
+        - "Direct Certificate Signer"
+        - "Database Compression Service"
+        - "Disk Cache System"
+      correct_index: 0
+      explanation: "The DCS stores cluster state and arbitrates the leader lease."
+    - id: "T207-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Failure Domain"
+      prompt: "What is a 'failure domain'?"
+      options:
+        - "A group of components that can fail together from one event (e.g., same host, rack, power feed, or room)"
+        - "A DNS suffix"
+        - "An HTML tag"
+        - "A SQL schema"
+      correct_index: 0
+      explanation: "Spread voters across distinct failure domains."
+    - id: "T207-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "TTL Meaning"
+      prompt: "What does TTL stand for on a leader lease?"
+      options:
+        - "Time-To-Live (how long the lease stays valid without renewal)"
+        - "Total Table Length"
+        - "Transfer Transaction Limit"
+        - "Transport Trust Layer"
+      correct_index: 0
+      explanation: "Unrenewed leases expire automatically after TTL seconds."
+    - id: "T207-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Network Partition Minority"
+      prompt: "During a clean split leaving `pg01` alone (1/3 votes) and `pg02 + w01` together (2/3 votes), which node MUST stop accepting writes?"
+      options:
+        - "`pg01` (the 1/3 minority)"
+        - "`pg02` (the 2/3 majority)"
+        - "Both keep writing"
+        - "Neither stops"
+      correct_index: 0
+      explanation: "Only the majority side may lead."
+    - id: "T207-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Split 1-1-1"
+      prompt: "If all 3 sites completely lose links to each other (1 / 1 / 1), how many primaries accept writes?"
+      options:
+        - "0 (fail-closed) — safety beats split-brain data corruption"
+        - "3 primaries"
+        - "2 primaries"
+        - "1 random primary"
+      correct_index: 0
+      explanation: "No partition holds 2/3 votes, so none promotes."
+    - id: "T207-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Watchdog Mode Off"
+      prompt: "A vendor suggests disabling Patroni watchdog (`mode: off`) 'to avoid occasional reboots'. Best banking response?"
+      options:
+        - "Reject for Tier-0 ledgers — without fencing, a paused primary risks catastrophic split-brain corruption"
+        - "Approve immediately"
+        - "Remove etcd too"
+        - "Double `ttl` to 24 hours"
+      correct_index: 0
+      explanation: "Fix root-cause I/O stalls or latency instead of removing safety fences."
+    - id: "T207-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "NTP Clock Skew"
+      prompt: "Severe clock jumps happen on `pg01` while using timed leases. Why do banks run redundant local NTP?"
+      options:
+        - "Consistent monotonic/synchronized clocks prevent noisy alerts, broken log timelines, and TLS/audit drift"
+        - "NTP replicates SQL tables"
+        - "NTP replaces firewalls"
+        - "Clocks never matter"
+      correct_index: 0
+      explanation: "Accurate time sync is foundational for HA and forensics."
+    - id: "T207-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Fix Bad Math"
+      prompt: "Config has `ttl: 20, loop_wait: 10, retry_timeout: 10, watchdog_s: 25`. What TWO changes make it safe?"
+      options:
+        - "Raise `ttl` (e.g., 30s) > `loop_wait + retry_timeout` AND set watchdog reset strictly `< ttl` (e.g., 25s)"
+        - "Set `watchdog_s: 60`"
+        - "Drop `etcd-3`"
+        - "Set `ttl: 5`"
+      correct_index: 0
+      explanation: "Both inequalities must hold simultaneously."
+    - id: "T207-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Read-Only modinfo"
+      prompt: "Does running `modinfo softdog` load the watchdog module or reboot your PC?"
+      options:
+        - "No — `modinfo` only reads metadata safely without changing kernel state"
+        - "Yes — it immediately reboots"
+        - "Yes — it formats `/tmp`"
+        - "Yes — it edits GRUB"
+      correct_index: 0
+      explanation: "Inspecting metadata is safe and read-only."
+    - id: "T207-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "Which command deletes the `TOP-207` scratch folder?"
+      options:
+        - "rm -rf /tmp/quorum_lab"
+        - "rm -rf /var/lib/postgresql"
+        - "rm -rf data/"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Remove only `/tmp/quorum_lab`."

@@ -1,0 +1,103 @@
+schema_version: "1.0"
+version: "1.4.1"
+pass_mark_pct: 75
+belts:
+  - id: "BELT-WHITE"
+    order: 1
+    name: "White Belt"
+    subtitle: "Foundations & Core Integrity"
+    phase: "PH-1"
+    pass_mark_pct: 75
+    exam_quiz_id: "EXAM-BELT-WHITE"
+    skills:
+      - "Construct append-only double-entry ledger schemas in PostgreSQL"
+      - "Design payment idempotency and transactional outbox tables"
+      - "Build default-drop banking zone firewalls inside isolated netns/KVM"
+      - "Author crisp C4 Context diagrams and Markdown ADRs"
+    knowledge:
+      - "ACID isolation anomalies (dirty read, phantom read, write skew)"
+      - "ISO 20022 core message families (pacs.008, pacs.002, camt.053)"
+      - "TLS 1.3 vs mTLS and basic CDE segmentation principles"
+    practical_test: "Complete LES-101, LES-102, and LES-103 labs, submit ADR-001 into portfolio/adrs/, and pass White Belt Exam (>=75% across 8 drawn questions from 24-item 3x bank)."
+    study_resources:
+      - "RES-001 (PostgreSQL 17 Docs)"
+      - "RES-002 (nftables Wiki)"
+      - "RES-003 (C4 Model)"
+
+  - id: "BELT-YELLOW"
+    order: 2
+    name: "Yellow Belt"
+    subtitle: "Payments, Replication & IAM"
+    phase: "PH-2"
+    pass_mark_pct: 75
+    exam_quiz_id: "EXAM-BELT-YELLOW"
+    skills:
+      - "Configure PostgreSQL streaming replication with synchronous commit"
+      - "Execute PITR recovery to a target timestamp in KVM"
+      - "Model OAuth 2.1 + PKCE token flows for retail banking APIs"
+    knowledge:
+      - "Split-brain prevention, quorum, and STONITH fencing"
+      - "RFC 9700 security requirements and sender-constrained tokens"
+      - "Hash-chained tamper-evident audit logging"
+    practical_test: "Complete LES-201, LES-202, and LES-203 labs, commit ADR-003 + 02_audit_hash_chain.sql into portfolio/, and pass Yellow Belt Exam (>=75% across 8 drawn questions from 24-item 3x bank)."
+    study_resources:
+      - "RES-005 (RFC 9700)"
+      - "RES-006 (pgBackRest Guide)"
+
+  - id: "BELT-GREEN"
+    order: 3
+    name: "Green Belt"
+    subtitle: "Platform Hardening & Container Security"
+    phase: "PH-3"
+    pass_mark_pct: 75
+    exam_quiz_id: "EXAM-BELT-GREEN"
+    skills:
+      - "Harden multi-node k3s cluster inside KVM guests"
+      - "Compare Broadcom VCF vs Proxmox vs KVM on lock-in and operational risk"
+      - "Enforce default-deny Kubernetes NetworkPolicies"
+    knowledge:
+      - "etcd encryption at rest and RBAC least privilege"
+      - "HSM key custody and PKCS#11 boundaries"
+    practical_test: "Complete LES-301, LES-302, and LES-303 labs, commit ADR-004 + 03_k3s_netpol_deny_all.yaml into portfolio/, and pass Green Belt Exam (>=75% across 8 drawn questions from 24-item 3x bank)."
+    study_resources:
+      - "RES-008 (Kubernetes Security Docs)"
+      - "RES-004 (Broadcom Learning + KVM free alt)"
+
+  - id: "BELT-BROWN"
+    order: 4
+    name: "Brown Belt"
+    subtitle: "Resilience, Chaos Drills & EU DORA"
+    phase: "PH-3"
+    pass_mark_pct: 75
+    exam_quiz_id: "EXAM-BELT-BROWN"
+    skills:
+      - "Run timed Active-Passive failover game days measuring RTO & RPO"
+      - "Inject controlled packet loss/latency with tc-netem inside lab netns"
+      - "Translate DORA ICT risk requirements into testable runbooks"
+    knowledge:
+      - "Active-Active vs Active-Passive CAP trade-offs for balances"
+      - "EU DORA Regulation (EU) 2022/2554 incident classification overview"
+    practical_test: "Complete LES-401, LES-402, and LES-403 labs, commit RB-002-dr-failover-drill.md into portfolio/runbooks/, and pass Brown Belt Exam (>=75% across 8 drawn questions from 24-item 3x bank)."
+    study_resources:
+      - "RES-009 (Google SRE Workbook)"
+      - "RES-010 (EU DORA EUR-Lex)"
+
+  - id: "BELT-BLACK"
+    order: 5
+    name: "Black Belt"
+    subtitle: "FinOps, Modernization & ARB Defense"
+    phase: "PH-4"
+    pass_mark_pct: 75
+    exam_quiz_id: "EXAM-BELT-BLACK"
+    skills:
+      - "Build 5-year TCO and peak TPS capacity planning spreadsheets"
+      - "Design strangler-fig migrations off monolithic legacy cores"
+      - "Defend architectural trade-offs before a simulated Architecture Review Board"
+    knowledge:
+      - "BCBS 239 risk data lineage and PCI DSS v4.0.1 CDE scoping"
+      - "ArchiMate 3.2 viewpoints and executive communication"
+    practical_test: "Complete LES-501, LES-502, and LES-503 labs, commit ADR-005-strangler-fig-tco.md into portfolio/adrs/, export the complete Nordic Meridian Bank portfolio ZIP, and pass Black Belt Exam (>=75% across 8 drawn questions from 24-item 3x bank)."
+    study_resources:
+      - "RES-011 (BCBS 239)"
+      - "RES-012 (PCI DSS v4.0.1)"
+      - "RES-016 (Archi Tool)"

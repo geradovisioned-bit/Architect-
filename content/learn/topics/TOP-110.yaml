@@ -1,0 +1,434 @@
+schema_version: "1.0"
+id: "TOP-110"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Crypto & PKI"
+title: "Internal X.509 PKI Hierarchy (Root, Issuing & Leaf CA)"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design a three-tier internal X.509 PKI (offline Root CA, Issuing Intermediate CA, short-lived leaf certificates with SANs), generate and verify a full chain safely inside `/tmp/pki_lab`, and explain CRL revocation."
+  prerequisites:
+    - "Basic Linux CLI skills and awareness of public/private key pairs."
+    - "Understanding of internal banking services communicating over HTTPS / mTLS."
+  why_bank_cares: "Internal banking APIs, payment relays, and PostgreSQL connections must prove who they are without trusting shared static passwords. A compromised Root CA key would force rebuilding trust on every server in the bank. Keeping the Root CA offline and signing short-lived leaves via an Issuing CA limits blast radius and satisfies audit expectations."
+  concepts:
+    - heading: "1. What PKI and X.509 certificates do"
+      body: "PKI (Public Key Infrastructure) lets systems prove identity using digital signatures instead of passwords. An X.509 certificate binds a server or client name to a public key, signed by a trusted Certificate Authority (CA). If you trust the CA, you trust valid certificates it signed."
+    - heading: "2. Why use a three-tier hierarchy instead of one Root CA"
+      body: "Never sign daily server certificates directly with your Root CA. Keep the **Root CA** offline (air-gapped or inside an HSM) with a long life such as 10 years. Use it only to sign an **Issuing (Intermediate) CA** (2–3 years, constrained with `pathlen:0`). That Issuing CA signs short-lived **leaf certificates** (30–90 days) for apps and workers. If an Issuing CA key leaks, you revoke that intermediate and issue a new one without replacing the Root everywhere."
+    - heading: "3. CSRs and Subject Alternative Names (SAN)"
+      body: "A service generates its private key locally (the private key never leaves the service) and sends a CSR (Certificate Signing Request) containing only the public key and identity. Modern TLS clients ignore the legacy `CN` (Common Name) field for hostname checks — always put DNS names and IPs inside the **SAN** (Subject Alternative Name) extension."
+    - heading: "4. Constraints and key usage"
+      body: "Mark leaf certificates strictly `basicConstraints=CA:FALSE` so a hacked web server cannot pretend to be a CA and sign fake certificates for other services. Mark server certs `extendedKeyUsage=serverAuth` and client mTLS certs `clientAuth`."
+    - heading: "5. Revocation with CRL"
+      body: "If a leaf private key leaks before expiry, the Issuing CA publishes its serial number in a signed CRL (Certificate Revocation List). Short leaf lifetimes (30–90 days) also reduce how long a stolen key stays useful even if a client misses a CRL refresh."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Lab Certificate Chain"
+    scenario: "Payment API `pay-api.internal` needs a certificate trusted by internal clients without ever touching the Ubuntu host OS trust store."
+    steps:
+      - "Step 1: Generate an offline lab Root CA key and self-signed cert (`CA:TRUE`, 3650 days)."
+      - "Step 2: Generate an Issuing CA key + CSR, then sign it with the Root CA using `basicConstraints=critical,CA:TRUE,pathlen:0`."
+      - "Step 3: Generate a leaf key + CSR for `pay-api.internal` (`CN=pay-api.internal`)."
+      - "Step 4: Sign the leaf with the Issuing CA including `CA:FALSE`, `extendedKeyUsage=serverAuth`, and `subjectAltName=DNS:pay-api.internal`."
+      - "Step 5: Verify the full chain explicitly with `openssl verify -CAfile root.crt -untrusted issuing.crt leaf.crt`."
+  diagram_path: "diagrams/top-110-pki-hierarchy.svg"
+  diagram_caption: "Figure 1: Three-tier X.509 PKI chain showing offline Root CA, Issuing Intermediate CA (pathlen:0), leaf certificates with SANs, and CRL revocation."
+  common_mistakes:
+    - "Installing temporary lab Root CAs into `/usr/local/share/ca-certificates/` on your Ubuntu host (security & hygiene violation!)."
+    - "Signing leaf certificates directly with the Root CA instead of an Issuing Intermediate CA."
+    - "Leaving out `SAN` (`subjectAltName`), causing modern browsers and Go/Node/curl TLS clients to reject the cert."
+    - "Sending a service's private key inside a ticket or email instead of generating it locally and sending only the CSR."
+    - "Omitting `CA:FALSE` on leaf certs or `pathlen:0` on Issuing CAs."
+  key_terms:
+    - "TERM-CA"
+    - "TERM-CRL"
+    - "TERM-CSR"
+    - "TERM-INTERMEDIATE-CA"
+    - "TERM-PKI"
+    - "TERM-ROOT-CA"
+    - "TERM-SAN"
+    - "TERM-X509"
+  summary:
+    - "Separate Root CA (offline, long-lived), Issuing CA (`pathlen:0`), and leaf certs (`CA:FALSE`, short-lived)."
+    - "Keep private keys local; send only CSRs for signing."
+    - "Always populate SAN entries and proper `extendedKeyUsage` (`serverAuth` / `clientAuth`)."
+    - "Test lab CAs strictly inside `/tmp/pki_lab` with explicit `-CAfile` flags — never modify the host OS trust store."
+  sources:
+    - title: "OpenSSL Documentation — openssl-x509 / openssl-verify"
+      url: "https://docs.openssl.org/master/man1/openssl-verify/"
+      status: "Verified"
+      cost: "Free"
+    - title: "IETF RFC 5280 — Internet X.509 PKI Certificate and CRL Profile"
+      url: "https://datatracker.ietf.org/doc/html/rfc5280"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Generate a complete 3-tier X.509 lab PKI (Root -> Issuing -> Leaf with SAN) using OpenSSL strictly inside `/tmp/pki_lab`, verify the chain, confirm bad chain fails, and delete `/tmp/pki_lab`."
+  time_needed: "90 minutes (generate 3-tier chain + inspect extensions + verify + negative test + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "OpenSSL (`openssl`) — verify exact installed version locally `[UNVERIFIED]`"
+  isolation_warning: "Keep EVERY key and certificate strictly inside `/tmp/pki_lab`. NEVER copy lab CAs into `/etc/ssl/certs` or run `update-ca-certificates` on your host!"
+  setup:
+    - "Create disposable folder `/tmp/pki_lab` with `chmod 700 /tmp/pki_lab`."
+    - "Check `openssl version`."
+  steps:
+    - step: 1
+      title: "Create isolated Root CA (self-signed, ECDSA P-256)"
+      command: |
+        mkdir -p /tmp/pki_lab && chmod 700 /tmp/pki_lab && cd /tmp/pki_lab 2>/dev/null || true
+        openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out /tmp/pki_lab/root.key
+        openssl req -x509 -new -key /tmp/pki_lab/root.key -sha256 -days 3650 -subj "/CN=Meridian-Lab-Root-CA" \
+          -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -out /tmp/pki_lab/root.crt
+      expected_output: "Creates root.key and root.crt inside /tmp/pki_lab (not yet run on your host)."
+    - step: 2
+      title: "Create Issuing Intermediate CA (pathlen:0) signed by Root CA"
+      command: |
+        openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out /tmp/pki_lab/issuing.key
+        openssl req -new -key /tmp/pki_lab/issuing.key -subj "/CN=Meridian-Lab-Issuing-CA" -out /tmp/pki_lab/issuing.csr
+        cat <<'EXT' > /tmp/pki_lab/issuing.ext
+        basicConstraints=critical,CA:TRUE,pathlen:0
+        keyUsage=critical,keyCertSign,cRLSign
+        EXT
+        openssl x509 -req -in /tmp/pki_lab/issuing.csr -CA /tmp/pki_lab/root.crt -CAkey /tmp/pki_lab/root.key -CAcreateserial \
+          -out /tmp/pki_lab/issuing.crt -days 730 -sha256 -extfile /tmp/pki_lab/issuing.ext
+      expected_output: "Certificate request self-signature ok; issuing.crt signed by Root CA (not yet run on your host)."
+    - step: 3
+      title: "Create server leaf certificate with SAN for pay-api.internal"
+      command: |
+        openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out /tmp/pki_lab/leaf.key
+        openssl req -new -key /tmp/pki_lab/leaf.key -subj "/CN=pay-api.internal" -out /tmp/pki_lab/leaf.csr
+        cat <<'EXT' > /tmp/pki_lab/leaf.ext
+        basicConstraints=critical,CA:FALSE
+        keyUsage=critical,digitalSignature
+        extendedKeyUsage=serverAuth
+        subjectAltName=DNS:pay-api.internal,IP:10.10.2.10
+        EXT
+        openssl x509 -req -in /tmp/pki_lab/leaf.csr -CA /tmp/pki_lab/issuing.crt -CAkey /tmp/pki_lab/issuing.key -CAcreateserial \
+          -out /tmp/pki_lab/leaf.crt -days 90 -sha256 -extfile /tmp/pki_lab/leaf.ext
+      expected_output: "Creates 90-day leaf.crt with CA:FALSE, serverAuth, and SAN entries (not yet run on your host)."
+    - step: 4
+      title: "Verify complete chain AND confirm verification fails without intermediate"
+      command: |
+        openssl verify -CAfile /tmp/pki_lab/root.crt -untrusted /tmp/pki_lab/issuing.crt /tmp/pki_lab/leaf.crt
+        openssl verify -CAfile /tmp/pki_lab/root.crt /tmp/pki_lab/leaf.crt || echo "EXPECTED FAIL: missing intermediate"
+      expected_output: "First prints '/tmp/pki_lab/leaf.crt: OK'. Second fails with unable to get local issuer certificate and prints 'EXPECTED FAIL: missing intermediate' (not yet run on your host)."
+  verification:
+    command: "openssl x509 -in /tmp/pki_lab/leaf.crt -noout -ext basicConstraints,extendedKeyUsage,subjectAltName"
+    expected_output: "Shows CA:FALSE, TLS Web Server Authentication, DNS:pay-api.internal, IP Address:10.10.2.10 (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/pki_lab"
+    note: "Removes all temporary lab keys and certificates cleanly; host trust store was never touched."
+  injected_fault:
+    title: "Leaf Cert Missing Subject Alternative Name (SAN)"
+    broken_snippet: |
+      # Signed with only -subj "/CN=pay-api.internal" and NO subjectAltName extension:
+      openssl x509 -req -in leaf.csr -CA issuing.crt -CAkey issuing.key -out leaf.crt -days 90 -sha256
+    symptom: "Modern browsers, `curl`, Go, and Node.js reject the certificate with hostname mismatch errors even though `CN=pay-api.internal` matches the URL."
+    diagnosis_prompt: "Why do modern TLS clients reject a CN-only certificate, and what two extensions must be added when signing a server leaf?"
+    fix: "RFC-aligned TLS clients validate hostnames strictly against `subjectAltName` (SAN), ignoring legacy `CN`. Add an extfile containing `subjectAltName=DNS:pay-api.internal` plus `basicConstraints=critical,CA:FALSE` and `extendedKeyUsage=serverAuth`."
+
+practical:
+  title: "mTLS Client & Server PKI Policy (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank runs mutual TLS (mTLS) between `pay-api.internal` (server) and `outbox-relay` (client). Design a concise PKI standard defining CA tiers, lifetimes, key custody rules, required X.509 extensions for both leaf types, and the compromise-response plan if `outbox-relay`'s private key leaks. Do NOT use step-by-step hints."
+  constraints:
+    - "Root CA key must never live on an online application host."
+    - "Leaf certs must be short-lived and constrained (`CA:FALSE`)."
+    - "Private keys must never be emailed or checked into Git."
+    - "Must include both revocation (CRL) and rotation steps."
+  deliverables:
+    - "Short table defining Root, Issuing, Server Leaf, and Client Leaf lifetimes, `basicConstraints`, and `extendedKeyUsage`."
+    - "Exact `openssl x509` extension file for the `outbox-relay` client certificate."
+    - "Five-step incident response plan when a client leaf private key is leaked."
+    - "Reminder confirming zero lab CA installation into the host OS trust store."
+  rubric:
+    - criterion: "3-tier CA design keeping Root offline and Issuing CA constrained with `pathlen:0`"
+      points: 25
+    - criterion: "Correct lifetimes (Root long, Issuing medium, Leaves 30–90 days) and key-custody rule"
+      points: 20
+    - criterion: "Client leaf extfile uses `CA:FALSE`, `digitalSignature`, and `extendedKeyUsage=clientAuth`"
+      points: 20
+    - criterion: "Server leaf includes `SAN` DNS/IP and `extendedKeyUsage=serverAuth`"
+      points: 15
+    - criterion: "Revocation plan updates CRL, rotates keys/certs, restarts worker, and audits access logs"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. PKI Tier Table**
+    - Root CA: 10 years, offline/HSM, `CA:TRUE`, `keyCertSign,cRLSign`
+    - Issuing CA: 2–3 years, internal CA service, `CA:TRUE,pathlen:0`, `keyCertSign,cRLSign`
+    - Server Leaf (`pay-api.internal`): 30–90 days, `CA:FALSE`, `serverAuth`, `SAN=DNS:pay-api.internal`
+    - Client Leaf (`outbox-relay`): 30–90 days, `CA:FALSE`, `clientAuth`, `SAN=DNS:outbox-relay.internal` (or URI SPIFFE ID)
+
+    **2. Client Leaf Extension File (`client.ext`)**
+    ```ini
+    basicConstraints=critical,CA:FALSE
+    keyUsage=critical,digitalSignature
+    extendedKeyUsage=clientAuth
+    subjectAltName=DNS:outbox-relay.internal
+    ```
+
+    **3. Key-Leak Response Plan**
+    1. Revoke the compromised leaf serial number on the Issuing CA and publish a fresh signed CRL immediately.
+    2. Generate a brand-new private key and CSR locally on the hardened `outbox-relay` host (never reuse the old key).
+    3. Issue and deploy the new client leaf certificate and reload the worker.
+    4. Confirm servers reject the revoked serial during mTLS handshake.
+    5. Audit API logs for unauthorized requests using the old serial number and open a post-incident review.
+
+    *Note: Always keep lab CAs inside `/tmp/pki_lab` — never modify host OS trust stores.*
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T110-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Three-Tier PKI"
+      prompt: "Why keep the Root CA offline and sign daily server certificates with an Issuing Intermediate CA?"
+      options:
+        - "To limit blast radius: if an Issuing CA key leaks, you revoke it without replacing the Root CA everywhere"
+        - "To make certificates expire in 1 second"
+        - "To avoid using SHA-256"
+        - "To store private keys in Git"
+      correct_index: 0
+      explanation: "Separating Root and Issuing CAs protects the bank's core trust anchor."
+    - id: "T110-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "CSR"
+      prompt: "What does a CSR (Certificate Signing Request) contain?"
+      options:
+        - "The private key in plain text"
+        - "Only the public key, identity fields, and proof-of-possession signature — NEVER the private key"
+        - "The database password"
+        - "The host nftables ruleset"
+      correct_index: 1
+      explanation: "Private keys stay strictly on the generating host."
+    - id: "T110-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "pathlen:0"
+      prompt: "What does `basicConstraints=critical,CA:TRUE,pathlen:0` enforce on an Issuing CA?"
+      options:
+        - "It can sign leaf certificates only, and cannot create sub-CAs beneath itself"
+        - "It cannot sign anything"
+        - "It disables TLS"
+        - "It allows 100-year leaves"
+      correct_index: 0
+      explanation: "`pathlen:0` caps delegation depth strictly at the issuing tier."
+    - id: "T110-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "SAN Requirement"
+      prompt: "A certificate has `CN=pay-api.internal` and NO `subjectAltName` (SAN). Modern `curl` and Go reject it. Why?"
+      options:
+        - "Modern TLS clients validate hostnames strictly against SAN, ignoring legacy CN"
+        - "Internal domains cannot use TLS"
+        - "ECDSA keys ignore DNS"
+        - "90 days is too short"
+      correct_index: 0
+      explanation: "Always populate `subjectAltName` with DNS names and/or IPs."
+    - id: "T110-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Leaf Constraints"
+      prompt: "Why must every server or client leaf certificate carry `basicConstraints=critical,CA:FALSE`?"
+      options:
+        - "So a compromised app cannot sign rogue certificates for other banking services"
+        - "To make the file smaller"
+        - "To enable HTTP"
+        - "To bypass CRL checks"
+      correct_index: 0
+      explanation: "Only designated CAs may sign certificates."
+    - id: "T110-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Host Trust Safety"
+      prompt: "Where should temporary Root CAs created in TOP-110 be stored?"
+      options:
+        - "Strictly inside `/tmp/pki_lab` and passed explicitly with `-CAfile`"
+        - "Installed globally with `update-ca-certificates` on your host"
+        - "Emailed to coworkers"
+        - "Committed into public GitHub"
+      correct_index: 0
+      explanation: "Never pollute your host OS trust store with lab CAs."
+    - id: "T110-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Short Lifetimes"
+      prompt: "Why issue 30–90 day leaf certificates instead of 10-year leaves?"
+      options:
+        - "Limits how long a stolen key stays valid and encourages automated renewal"
+        - "Uses less RAM"
+        - "Avoids SAN entries"
+        - "Prevents IPv4 routing"
+      correct_index: 0
+      explanation: "Short-lived leaves sharply reduce exposure windows."
+    - id: "T110-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Incomplete Chain"
+      prompt: "`openssl verify -CAfile root.crt leaf.crt` fails with `unable to get local issuer certificate`, yet adding `-untrusted issuing.crt` prints `OK`. Why?"
+      options:
+        - "The Issuing Intermediate CA certificate must be supplied so OpenSSL can build the full chain from leaf -> issuing -> root"
+        - "The leaf key expired"
+        - "SHA-256 is broken"
+        - "Permissions are wrong"
+      correct_index: 0
+      explanation: "Servers must present their leaf plus intermediate CA chain during TLS handshakes."
+    - id: "T110-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Wrong EKU"
+      prompt: "An `outbox-relay` client certificate works for nothing during mTLS handshake. `openssl x509 -noout -ext extendedKeyUsage` shows only `serverAuth`. What fixes it?"
+      options:
+        - "Re-issue the client cert with `extendedKeyUsage=clientAuth`"
+        - "Disable mTLS"
+        - "Extend expiry to 10 years"
+        - "Remove SAN"
+      correct_index: 0
+      explanation: "Client authentication requires `clientAuth` extended key usage."
+    - id: "T110-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Key Compromise"
+      prompt: "A developer accidentally commits `leaf.key` to a shared repo. What should happen first?"
+      options:
+        - "Treat the key as compromised: revoke the certificate on the Issuing CA (publish CRL) and generate a brand-new key and cert"
+        - "Re-sign the exact same old key for another year"
+        - "Rename the file"
+        - "Ignore it because it is internal"
+      correct_index: 0
+      explanation: "Never reuse a leaked private key — revoke and rotate immediately."
+
+    - id: "T110-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "CRL"
+      prompt: "What does CRL stand for in X.509 PKI?"
+      options:
+        - "Certificate Revocation List"
+        - "Core Routing Log"
+        - "Client Retry Limit"
+        - "Crypto Random Lock"
+      correct_index: 0
+      explanation: "A CRL lists revoked certificate serial numbers signed by the issuing CA."
+    - id: "T110-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "X.509"
+      prompt: "What standard defines the format of TLS public key certificates?"
+      options:
+        - "X.509 (profiled by RFC 5280)"
+        - "IEEE 754"
+        - "SQL-92"
+        - "ISO 20022"
+      correct_index: 0
+      explanation: "X.509 defines certificate structure, extensions, and validation rules."
+    - id: "T110-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Private Key Rule"
+      prompt: "Should a service private key ever be transmitted to the CA inside a CSR?"
+      options:
+        - "No — never"
+        - "Yes, always"
+        - "Only for serverAuth"
+        - "Only on Fridays"
+      correct_index: 0
+      explanation: "The CA only ever needs the public key inside the CSR."
+    - id: "T110-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "IP SAN"
+      prompt: "A client connects via `https://10.10.2.10:8443` directly by IP address. What must appear in the leaf certificate SAN?"
+      options:
+        - "IP:10.10.2.10"
+        - "DNS:10.10.2.10 only"
+        - "email:admin@bank"
+        - "Nothing"
+      correct_index: 0
+      explanation: "IP connections must match an `IP:` SAN entry, not a `DNS:` entry."
+    - id: "T110-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Intermediate Renewal"
+      prompt: "When an Issuing CA expires in 3 years, does every client need a new Root CA installed?"
+      options:
+        - "No — issue a new Issuing CA signed by the same trusted offline Root CA"
+        - "Yes, replace everything globally"
+        - "Turn off TLS"
+        - "Delete the database"
+      correct_index: 0
+      explanation: "Clients keep trusting the Root anchor across Issuing CA rotations."
+    - id: "T110-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "File Permissions"
+      prompt: "What directory permission is recommended for `/tmp/pki_lab` holding private lab keys?"
+      options:
+        - "0700 (owner only)"
+        - "0777 (world writable)"
+        - "0644 (world readable)"
+        - "0555"
+      correct_index: 0
+      explanation: "Restrict private key directories to the owner account only."
+    - id: "T110-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Key Usage"
+      prompt: "Which key usage bits belong on a CA certificate (`Root` or `Issuing`)?"
+      options:
+        - "keyCertSign and cRLSign"
+        - "Only dataEncipherment"
+        - "None"
+        - "emailProtection"
+      correct_index: 0
+      explanation: "CAs need explicit permission to sign certificates and CRLs."
+    - id: "T110-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Self-Signed Error"
+      prompt: "`openssl verify` without `-CAfile /tmp/pki_lab/root.crt` says `self-signed certificate in certificate chain`. Why?"
+      options:
+        - "Because the lab Root CA is intentionally NOT in the OS system trust store"
+        - "Because SHA-256 failed"
+        - "Because ECDSA is broken"
+        - "Because disk is full"
+      correct_index: 0
+      explanation: "That error confirms good hygiene — pass `-CAfile` explicitly during testing."
+    - id: "T110-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Clock Skew"
+      prompt: "A freshly issued leaf certificate fails immediately with `certificate is not yet valid`. What is the likely cause?"
+      options:
+        - "Clock skew between the CA and server — check NTP/chrony UTC sync"
+        - "Missing `nftables`"
+        - "Wrong SQL column"
+        - "Too little RAM"
+      correct_index: 0
+      explanation: "TLS checks `notBefore`/`notAfter` timestamps strictly against local system time."
+    - id: "T110-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "Which command cleans up all temporary keys and certs created in TOP-110?"
+      options:
+        - "rm -rf /tmp/pki_lab"
+        - "sudo rm -rf /etc/ssl/certs"
+        - "sudo update-ca-certificates --fresh"
+        - "dropdb postgres"
+      correct_index: 0
+      explanation: "Remove only `/tmp/pki_lab`; leave OS certificates untouched."

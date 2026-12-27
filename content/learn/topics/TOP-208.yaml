@@ -1,0 +1,414 @@
+schema_version: "1.0"
+id: "TOP-208"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Database HA"
+title: "Patroni Failover Labs & pg_rewind Re-Sync"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Operate planned switchovers and unplanned failovers with Patroni (`patronictl`), understand PostgreSQL timeline forks, and re-sync a former primary quickly as a standby using `pg_rewind`."
+  prerequisites:
+    - "Understanding of streaming replication (LES-201) and quorum/watchdog fencing (TOP-207)."
+    - "Isolated KVM lab guests `ea-lab-pg01` and `ea-lab-pg02` (plus etcd witness)."
+  why_bank_cares: "After an outage promotes `pg02` to primary, your bank is now running with **zero redundancy** until old `pg01` returns as a healthy standby. Re-copying a 5 TB ledger with `pg_basebackup` takes hours. `pg_rewind` rejoins `pg01` in minutes by syncing only the tiny set of blocks that changed after the failover fork."
+  concepts:
+    - heading: "1. Switchover vs failover"
+      body: "A **switchover** (`patronictl switchover`) is a *planned, clean* handoff (for example, OS patching): the old primary shuts down cleanly, ships its final WAL, and the standby takes over with **zero data loss**. A **failover** is an *unplanned* takeover after a crash or cut link."
+    - heading: "2. What PostgreSQL timelines are"
+      body: "Every time a standby promotes to primary, PostgreSQL increments its **timeline ID** (e.g., `Timeline 1` → `Timeline 2`). This prevents old WAL files from the previous primary from mixing with new writes on the promoted primary."
+    - heading: "3. Why `pg01` cannot simply rejoin as standby after a crash"
+      body: "If `pg01` wrote even one extra page before dying on Timeline 1, its history has **diverged** from `pg02` on Timeline 2. Normal streaming replication refuses to attach because the histories fork."
+    - heading: "4. How `pg_rewind` saves hours"
+      body: "`pg_rewind` compares `pg01`'s WAL back to the exact fork point, fetches **only the changed data blocks** from `pg02`, and rewinds `pg01` cleanly onto Timeline 2 so it can resume streaming right away. Patroni runs `pg_rewind` automatically when configured (`use_pg_rewind: true`)."
+    - heading: "5. The mandatory prerequisite for `pg_rewind`"
+      body: "`pg_rewind` ONLY works if PostgreSQL was initialized with **data page checksums** (`initdb --data-checksums`) **OR** runs with **`wal_log_hints = on`**. Without either one, `pg_rewind` refuses to run and forces a slow full `pg_basebackup`."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Planned Patching Switchover & Re-Sync"
+    scenario: "Ops needs to patch Ubuntu on `ea-lab-pg01` (currently Leader on Timeline 1) while keeping instant payments online."
+    steps:
+      - "Step 1: Verify cluster health via `patronictl list` — `pg01` Leader (TL 1), `pg02` Sync Standby (lag = 0)."
+      - "Step 2: Run planned `patronictl switchover` moving leadership to `pg02` (promotes to TL 2)."
+      - "Step 3: Patch and reboot `pg01` safely while `pg02` handles live writes."
+      - "Step 4: On return, Patroni detects TL 1 vs TL 2 divergence (if any), runs `pg_rewind`, and starts `pg01` as a healthy standby on TL 2."
+      - "Step 5: Confirm `patronictl list` shows `pg02` Leader (TL 2) and `pg01` Sync Standby (`lag = 0`) — full HA restored."
+  diagram_path: "diagrams/top-208-patroni-pg-rewind.svg"
+  diagram_caption: "Figure 1: Timeline fork on failover (TL 1 -> TL 2) and fast block-level re-sync of old primary pg01 via pg_rewind."
+  common_mistakes:
+    - "Forgetting both `wal_log_hints = on` and `--data-checksums` — causing `pg_rewind` to fail when you need it most."
+    - "Using `pg_rewind` while the target (`pg01`) is still running (it must be cleanly stopped first)."
+    - "Running `patronictl failover` when a healthy planned `patronictl switchover` was intended."
+    - "Skipping periodic switchover drills — discovering broken `pg_rewind` credentials only during a real midnight outage."
+    - "Leaving `pg_rewind` without a dedicated rewind DB user/role or tight `pg_hba.conf` entry."
+  key_terms:
+    - "TERM-FAILOVER"
+    - "TERM-PATRONI"
+    - "TERM-PG-REWIND"
+    - "TERM-SWITCHOVER"
+    - "TERM-TIMELINE"
+    - "TERM-WAL-LOG-HINTS"
+  summary:
+    - "Use `patronictl switchover` for planned handoffs and reserve failover for emergencies."
+    - "Every promotion creates a new PostgreSQL Timeline ID to keep WAL histories separate."
+    - "Enable `wal_log_hints = on` (or data checksums) so `pg_rewind` can re-sync former primaries in minutes instead of hours."
+  sources:
+    - title: "PostgreSQL 17 Documentation — pg_rewind"
+      url: "https://www.postgresql.org/docs/17/app-pgrewind.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Patroni Official Documentation — patronictl & pg_rewind"
+      url: "https://patroni.readthedocs.io/en/latest/patroni_configuration.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Draft a validated offline Patroni YAML configuration snippet inside `/tmp/patroni_lab` verifying `use_pg_rewind`, `wal_log_hints`, and safe watchdog timing — plus review the exact `patronictl` switchover workflow for KVM guests `ea-lab-pg01` and `ea-lab-pg02`."
+  time_needed: "60 minutes (inspect YAML + run dry-run config validator + review switchover/rewind cmds + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (config check) and isolated KVM guests `ea-lab-pg01`/`ea-lab-pg02` (live cluster drill)."
+    software:
+      - "Python 3.11+ (stdlib check)"
+      - "Patroni + `patronictl` + PostgreSQL 17 inside KVM guests [UNVERIFIED exact installed versions on your host]"
+  isolation_warning: "Run `patronictl switchover` and `pg_rewind` strictly inside isolated KVM guests `ea-lab-pg01`/`ea-lab-pg02`. Keep config drafts in `/tmp/patroni_lab`."
+  setup:
+    - "Create `/tmp/patroni_lab`."
+    - "Confirm guest snapshots exist before performing live failover drills."
+  steps:
+    - step: 1
+      title: "Write a reference Patroni config snippet with pg_rewind & safe watchdog"
+      command: |
+        mkdir -p /tmp/patroni_lab && cat <<'YAML' > /tmp/patroni_lab/patroni_check.yaml
+        bootstrap:
+          dcs:
+            ttl: 30
+            loop_wait: 10
+            retry_timeout: 10
+            synchronous_mode: true
+            postgresql:
+              use_pg_rewind: true
+              use_slots: true
+              parameters:
+                wal_log_hints: "on"
+        watchdog:
+          mode: required
+          safety_margin: 5
+        YAML
+        cat /tmp/patroni_lab/patroni_check.yaml
+      expected_output: "Displays the reference Patroni YAML snippet inside /tmp/patroni_lab (not yet run on your host)."
+    - step: 2
+      title: "Validate required HA keys offline with Python"
+      command: |
+        python3 -c "s=open('/tmp/patroni_lab/patroni_check.yaml').read(); req=['use_pg_rewind: true','wal_log_hints: \"on\"','synchronous_mode: true','ttl: 30','safety_margin: 5']; miss=[k for k in req if k not in s]; print('MISSING:', miss); assert not miss"
+      expected_output: "Prints 'MISSING: []' with exit code 0 (not yet run on your host)."
+    - step: 3
+      title: "Dry-run check `patronictl` planned switchover command syntax on KVM guest"
+      command: |
+        ssh labuser@192.168.122.21 "which patronictl && patronictl -c /etc/patroni/patroni.yml list || echo '[DRY-RUN] Install/configure Patroni inside KVM guests first'"
+      expected_output: "Shows cluster table (Member, Host, Role, State, TL, Lag) or dry-run note if Patroni is not yet installed (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/patroni_lab/patroni_check.yaml"
+    expected_output: "Confirms /tmp/patroni_lab/patroni_check.yaml exists cleanly (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/patroni_lab"
+    note: "Deletes only the disposable /tmp/patroni_lab directory."
+  injected_fault:
+    title: "pg_rewind Fails After Failover Because Hints & Checksums Were Off"
+    broken_snippet: |
+      # postgresql.conf on primary initialized WITHOUT --data-checksums:
+      wal_log_hints = off
+      # After failover to pg02 (Timeline 2), pg_rewind runs on old pg01:
+      # ERROR: target server needs to use either data checksums or "wal_log_hints = on"
+    symptom: "Your bank runs on a single unprotected primary (`pg02`) for 6 hours while ops scrambles to stream a full multi-terabyte `pg_basebackup`."
+    diagnosis_prompt: "What missing configuration broke `pg_rewind`, and how do you fix it proactively before any incident?"
+    fix: "Initialize clusters with `initdb --data-checksums` (recommended banking standard, detects bit rot too) AND set `wal_log_hints = on` in Patroni DCS parameters. Test one planned switchover + `pg_rewind` drill every quarter in staging/KVM."
+
+practical:
+  title: "Switchover & Post-Failover Rejoin Runbook (Nordic Meridian Bank)"
+  brief: "Write a clean operator runbook for Nordic Meridian Bank covering: (1) pre-flight checks before a planned `patronictl switchover`, (2) exact steps verifying zero data loss & Timeline increment, (3) automatic/manual `pg_rewind` rejoin criteria & prerequisites, and (4) fallback plan if `pg_rewind` cannot run. Do NOT use step-by-step hints."
+  constraints:
+    - "No live destructive commands against host OS."
+    - "Keep `synchronous_mode: true` and verify ledger `net_cents = 0` after switchover."
+    - "Explicitly note fallback if WAL segments since the fork point were already removed."
+  deliverables:
+    - "Pre-flight checklist (sync lag, backup health, quorum health)."
+    - "Execution + post-switchover verification table."
+    - "`pg_rewind` failure fallback procedure (`pg_basebackup` rebuild)."
+  rubric:
+    - criterion: "Complete pre-flight checks (`patronictl list`, lag = 0, etcd quorum healthy, recent backup)"
+      points: 20
+    - criterion: "Clear distinction between planned `switchover` and emergency `failover`"
+      points: 20
+    - criterion: "Timeline increment check + ledger integrity check (`net_cents = 0`)"
+      points: 20
+    - criterion: "Accurate `pg_rewind` prerequisites (`wal_log_hints = on` or `--data-checksums`, stopped target)"
+      points: 25
+    - criterion: "Honest fallback procedure when required old WAL is missing (`pg_basebackup`)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Pre-Flight Checklist**
+    - `patronictl list`: `etcd` healthy (3/3 voters), Leader active, target Standby `state = streaming`, `sync_state = sync`, `Lag = 0 MB`.
+    - Recent verified backup exists (`pgbackrest verify` green) as safety net.
+
+    **2. Planned Switchover**
+    - Run `patronictl switchover` (NOT `failover`) selecting the healthy sync standby.
+    - Confirm Timeline incremented (`TL N -> TL N+1`), apps reconnected to new RW leader, and `net_cents = 0` verified.
+
+    **3. `pg_rewind` Rejoin (Former Primary)**
+    - Prerequisites: target stopped cleanly; cluster has `wal_log_hints = on` OR `initdb --data-checksums`; WAL back to the common fork point still exists on the new primary or archive.
+    - Patroni runs `pg_rewind` automatically (`use_pg_rewind: true`) and rejoins old primary as standby on `TL N+1`.
+
+    **4. Fallback When `pg_rewind` Fails**
+    If required WAL segments were pruned or neither checksums nor `wal_log_hints` were enabled, stop auto-rewind retries, rebuild the standby cleanly with `pg_basebackup` (or `pgBackRest` delta restore), and monitor primary WAL disk until HA returns to green.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T208-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Switchover vs Failover"
+      prompt: "What is the key difference between a Patroni switchover and a failover?"
+      options:
+        - "Switchover is a planned, clean handoff with zero data loss; failover is an unplanned emergency takeover"
+        - "Switchover deletes the standby"
+        - "Failover runs only on Sundays"
+        - "They are identical"
+      correct_index: 0
+      explanation: "Always use switchover for scheduled patching or maintenance."
+    - id: "T208-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "pg_rewind Prerequisite"
+      prompt: "Which setting(s) MUST be enabled for `pg_rewind` to work?"
+      options:
+        - "Either `wal_log_hints = on` OR data checksums enabled during `initdb`"
+        - "TLS 1.0 only"
+        - "`synchronous_commit = off`"
+        - "No special setting"
+      correct_index: 0
+      explanation: "PostgreSQL needs hint-bit WAL logs or checksums to identify changed pages safely."
+    - id: "T208-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Timeline ID"
+      prompt: "What happens to a PostgreSQL cluster's Timeline ID when a standby promotes to primary?"
+      options:
+        - "It increments by 1 (e.g., Timeline 1 → Timeline 2) to keep histories separate"
+        - "It resets to 0"
+        - "It deletes old tables"
+        - "It stays identical forever"
+      correct_index: 0
+      explanation: "Timeline numbers prevent mixing WAL from old and new primaries."
+    - id: "T208-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Why pg_rewind"
+      prompt: "After failover, your 4 TB ledger runs on `pg02` alone. Why prefer `pg_rewind` over `pg_basebackup` to rejoin `pg01`?"
+      options:
+        - "`pg_rewind` copies only the small set of diverged blocks since the fork, restoring HA redundancy in minutes instead of hours"
+        - "`pg_rewind` compresses SQL queries"
+        - "`pg_basebackup` deletes `pg02`"
+        - "`pg_rewind` skips authentication"
+      correct_index: 0
+      explanation: "Shorter single-node exposure dramatically lowers outage risk."
+    - id: "T208-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Target Stopped"
+      prompt: "An engineer runs `pg_rewind` against `pg01` while PostgreSQL on `pg01` is still running. What happens?"
+      options:
+        - "`pg_rewind` refuses to run safely — the target PostgreSQL instance must be shut down first"
+        - "It updates live RAM seamlessly"
+        - "It promotes `pg01` again"
+        - "Nothing at all"
+      correct_index: 0
+      explanation: "Rewriting data files underneath a running DB server would corrupt it."
+    - id: "T208-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Missing Fork WAL"
+      prompt: "Old primary `pg01` stayed offline for 3 weeks and the WAL segment from the fork point was already deleted. What should ops do?"
+      options:
+        - "Fallback to a full `pg_basebackup` (or restore-based rebuild) — `pg_rewind` cannot bridge missing fork WAL"
+        - "Force `pg_rewind --skip-errors`"
+        - "Edit the timeline number manually"
+        - "Leave HA broken"
+      correct_index: 0
+      explanation: "Never bypass missing-WAL safety checks."
+    - id: "T208-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Pre-Flight Lag"
+      prompt: "Before a planned switchover, `patronictl list` shows `pg02` has `Lag = 4 GB`. Should you proceed right away?"
+      options:
+        - "No — wait until lag reaches 0 MB (healthy sync streaming) before switching leadership"
+        - "Yes — ignore lag"
+        - "Yes — run `failover --force`"
+        - "Delete the slot first"
+      correct_index: 0
+      explanation: "Healthy zero-lag sync keeps switchover fast and lossless."
+    - id: "T208-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Error Message"
+      prompt: "`ERROR: target server needs to use either data checksums or \"wal_log_hints = on\"`. Cause?"
+      options:
+        - "Neither checksums nor `wal_log_hints` were enabled on the cluster before failover"
+        - "SSH password wrong"
+        - "Disk too fast"
+        - "Wrong DNS server"
+      correct_index: 0
+      explanation: "Enable both checksums (at initdb) and `wal_log_hints = on` proactively."
+    - id: "T208-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Verify After Switchover"
+      prompt: "Which command shows the current cluster Leader, Role, Timeline (TL), and Lag in Patroni?"
+      options:
+        - "patronictl -c /etc/patroni/patroni.yml list"
+        - "nft list ruleset"
+        - "ip link show"
+        - "ls -la /tmp"
+      correct_index: 0
+      explanation: "`patronictl list` is your primary day-to-day cluster health view."
+    - id: "T208-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "Which command cleans up the `TOP-208` scratch config file safely?"
+      options:
+        - "rm -rf /tmp/patroni_lab"
+        - "rm -rf /etc/patroni"
+        - "rm -rf /var/lib/postgresql"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Delete only `/tmp/patroni_lab`."
+
+    - id: "T208-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "patronictl"
+      prompt: "Which CLI tool manages planned switchovers, config edits, and health inspection for Patroni?"
+      options:
+        - "patronictl"
+        - "psql --patroni"
+        - "sysctl"
+        - "mkfs"
+      correct_index: 0
+      explanation: "`patronictl` talks to the DCS and Patroni REST API cleanly."
+    - id: "T208-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "wal_log_hints"
+      prompt: "What does `wal_log_hints = on` write into WAL?"
+      options:
+        - "Full pages the first time they are modified for non-critical hint-bit changes so `pg_rewind` can detect modified blocks"
+        - "Plaintext passwords"
+        - "HTTP access logs"
+        - "CSS styles"
+      correct_index: 0
+      explanation: "Without hint-bit logging or checksums, `pg_rewind` could miss silently changed pages."
+    - id: "T208-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "use_pg_rewind"
+      prompt: "Where in Patroni config do you enable automatic `pg_rewind` on diverged standbys?"
+      options:
+        - "`postgresql.use_pg_rewind: true` in the DCS bootstrap/dynamic config"
+        - "Inside `/etc/hosts`"
+        - "Inside `nftables.conf`"
+        - "Inside the browser"
+      correct_index: 0
+      explanation: "Enabling it in DCS applies consistently across cluster members."
+    - id: "T208-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Single-Node Exposure"
+      prompt: "Right after an unexpected crash promotes `pg02`, why is the bank still at elevated risk until `pg01` rejoins?"
+      options:
+        - "Because the cluster now has zero redundancy — a second failure before `pg01` catches up causes total downtime"
+        - "Because `pg02` cannot read SQL"
+        - "Because timelines disable backups"
+        - "No risk at all"
+      correct_index: 0
+      explanation: "Fast rejoin via `pg_rewind` restores N+1 resilience promptly."
+    - id: "T208-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Data Checksums Bonus"
+      prompt: "Besides enabling `pg_rewind`, what extra banking benefit does `initdb --data-checksums` provide?"
+      options:
+        - "Detects silent disk/storage bit-rot corruption early when reading table pages"
+        - "Doubles CPU clock speed"
+        - "Replaces TLS 1.3"
+        - "Removes the need for backups"
+      correct_index: 0
+      explanation: "Checksums protect long-term ledger integrity at rest."
+    - id: "T208-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Quarterly Drill"
+      prompt: "Why run a planned switchover drill every quarter even if hardware never breaks?"
+      options:
+        - "To prove `pg_rewind`, app reconnects, TLS, monitoring, and operator muscle memory all work before a real crisis"
+        - "To wear out SSDs"
+        - "To randomize timelines"
+        - "No reason"
+      correct_index: 0
+      explanation: "Untested failover procedures fail at the worst possible moment."
+    - id: "T208-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "App Routing"
+      prompt: "After `pg02` promotes to Leader, how do payment apps find the new primary quickly?"
+      options:
+        - "Via a health-checked proxy/VIP or libpq multi-host `target_session_attrs=read-write` pointing to Patroni's primary check"
+        - "By emailing developers to change IP configs"
+        - "By waiting for DNS TTL of 24 hours"
+        - "Hardcoding `pg01` forever"
+      correct_index: 0
+      explanation: "Dynamic primary discovery keeps failover RTO low."
+    - id: "T208-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "WAL Retention Helper"
+      prompt: "How can Patroni access fork WAL if the new primary already rotated it out of `pg_wal`?"
+      options:
+        - "Pulling the missing segment automatically from the WAL archive (`restore_command` / `pgBackRest`)"
+        - "Inventing random WAL bytes"
+        - "Deleting `pg_control`"
+        - "Skipping the fork point"
+      correct_index: 0
+      explanation: "Archive integration makes `pg_rewind` far more resilient across longer outages."
+    - id: "T208-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Synchronous Mode Flag"
+      prompt: "What does `synchronous_mode: true` in Patroni's DCS config manage?"
+      options:
+        - "Patroni automatically tracks and updates `synchronous_standby_names` as standbys join or leave"
+        - "Turns off replication slots"
+        - "Deletes old timelines"
+        - "Disables watchdog"
+      correct_index: 0
+      explanation: "Automated sync membership keeps RPO = 0 intact across failovers."
+    - id: "T208-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Dry-Run Safety"
+      prompt: "Before testing `pg_rewind` on KVM guests, what quick precaution protects your clean lab state?"
+      options:
+        - "Take a KVM guest snapshot first so rollback takes seconds"
+        - "Delete backups"
+        - "Disable SSH"
+        - "Modify host `/etc/fstab`"
+      correct_index: 0
+      explanation: "Snapshots keep lab experimentation fast and reversible."

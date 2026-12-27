@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">C4 Context and Container Architecture View</title>
+  <desc id="desc">Simplified offline C4 diagram showing a Retail Customer outside the system boundary communicating over HTTPS TLS 1.3 to the Nordic Meridian Bank Payments container boundary containing API Gateway, Payment Service, Outbox Relay, and PostgreSQL 17 Ledger.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">C4 Model: Level 1 Context &amp; Level 2 Containers</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Clear boxes, labeled protocols, explicit trust boundaries · Offline SVG stored directly in Git</text>
+
+  <!-- External Actor -->
+  <rect x="28" y="106" width="136" height="90" rx="6" fill="#0b3b66" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="96" y="132" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700" fill="#ffffff">Retail Customer</text>
+  <text x="96" y="149" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#cbd5e1">[Person]</text>
+  <text x="96" y="170" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" fill="#e2e8f0">Sends EUR transfer</text>
+  <text x="96" y="183" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" fill="#e2e8f0">via mobile app</text>
+
+  <!-- Arrow Customer -> Boundary -->
+  <line x1="164" y1="151" x2="212" y2="151" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="212,146 222,151 212,156" fill="#0b3b66"/>
+  <text x="193" y="140" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="8" fill="#0b3b66">TLS 1.3</text>
+
+  <!-- System Trust Boundary -->
+  <rect x="222" y="72" width="408" height="172" rx="8" fill="#f7f8fa" stroke="#0b3b66" stroke-width="1.6" stroke-dasharray="6,4"/>
+  <text x="238" y="92" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="700" fill="#0b3b66">System Boundary: Payments Platform (Level 2 Containers)</text>
+
+  <!-- API GW -->
+  <rect x="238" y="108" width="108" height="66" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.3"/>
+  <text x="292" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0f172a">API Gateway</text>
+  <text x="292" y="142" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#64748b">[DMZ Zone]</text>
+  <text x="292" y="158" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#475569">Auth + Rate Limit</text>
+
+  <line x1="346" y1="141" x2="370" y2="141" stroke="#475569" stroke-width="1.4"/>
+  <text x="358" y="133" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="7" fill="#475569">mTLS</text>
+
+  <!-- Payment Service -->
+  <rect x="370" y="108" width="114" height="66" rx="5" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.3"/>
+  <text x="427" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#0b3b66">Payment Service</text>
+  <text x="427" y="142" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#475569">[Payments Zone]</text>
+  <text x="427" y="158" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#475569">Idempotent Logic</text>
+
+  <line x1="484" y1="141" x2="508" y2="141" stroke="#047857" stroke-width="1.4"/>
+  <text x="496" y="133" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="7" fill="#047857">5432</text>
+
+  <!-- Core DB -->
+  <rect x="508" y="108" width="106" height="66" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.3"/>
+  <text x="561" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="700" fill="#047857">Ledger DB</text>
+  <text x="561" y="142" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#475569">[Core Zone]</text>
+  <text x="561" y="158" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#475569">PostgreSQL 17</text>
+
+  <!-- Outbox relay below -->
+  <rect x="370" y="188" width="244" height="42" rx="5" fill="#fffbeb" stroke="#b45309" stroke-width="1.2"/>
+  <text x="492" y="206" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.3" font-weight="700" fill="#92400e">Outbox Relay Worker [SKIP LOCKED]</text>
+  <text x="492" y="220" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8" fill="#475569">Polls payment_outbox -&gt; emits ISO 20022 pacs.008</text>
+  <line x1="561" y1="174" x2="561" y2="188" stroke="#b45309" stroke-width="1.2"/>
+
+  <!-- External Rail -->
+  <rect x="668" y="106" width="124" height="90" rx="6" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+  <text x="730" y="132" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#0f172a">Clearing Rail</text>
+  <text x="730" y="149" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" fill="#475569">[External System]</text>
+  <text x="730" y="170" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">DNS / RTGS</text>
+  <text x="730" y="183" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">pacs.008 / .002</text>
+
+  <line x1="614" y1="209" x2="668" y2="165" stroke="#475569" stroke-width="1.6"/>
+  <polygon points="663,164 672,161 668,170" fill="#475569"/>
+
+  <!-- Legend -->
+  <rect x="28" y="256" width="764" height="36" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="278" font-family="DejaVu Sans, sans-serif" font-size="9.6" fill="#334155">Good C4 rule: Every box states Name + Role/Type + Technology. Every arrow states Action + Protocol. Dashed lines mark trust boundaries.</text>
+</svg>

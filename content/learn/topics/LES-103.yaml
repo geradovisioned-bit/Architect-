@@ -1,0 +1,427 @@
+schema_version: "1.0"
+id: "LES-103"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Network Isolation"
+title: "Banking Zone Segmentation (nftables & ip netns)"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Build and test a three-zone banking network (DMZ, Payments, Core Ledger) inside isolated Linux network namespaces with a default-drop stateful nftables policy, without changing your host firewall."
+  prerequisites:
+    - "Basic Linux shell skills and understanding of IPv4 subnets (`/24`) and TCP ports."
+    - "An Ubuntu 24.04 LTS lab machine or KVM guest where you can run `sudo ip netns` safely."
+  why_bank_cares: "Attackers who break into an internet-facing server must NOT be able to jump straight into the Core Ledger database or Cardholder Data Environment (CDE). Standards like PCI DSS v4.0.1 and EU DORA require strict network zones and proof that forbidden paths are blocked and logged."
+  concepts:
+    - heading: "1. Why banks split networks into zones"
+      body: "A flat network lets one hacked web server talk to every database in the bank. Zone segmentation groups systems by trust level. In this lesson, Zone 1 is the DMZ (the demilitarized zone facing untrusted traffic), Zone 2 is Payments (application and outbox services), and Zone 3 is Core Ledger (the PostgreSQL database)."
+    - heading: "2. Practice safely with Linux network namespaces (ip netns)"
+      body: "A network namespace gives a Linux process its own private network interfaces, IP routes, and firewall tables. By placing `meridian-dmz`, `meridian-pay`, `meridian-core`, and `meridian-rtr` inside separate namespaces connected by virtual Ethernet (`veth`) cable pairs, you test real routing and firewalling without ever touching your Ubuntu host firewall."
+    - heading: "3. Default-drop forward policy in nftables"
+      body: "`nftables` is the modern Linux kernel firewall. In banking zones, start every forward chain with `policy drop`. That means any traffic not explicitly allowed is silently dropped and blocked. You then add only the exact flows your architecture diagram approves."
+    - heading: "4. Stateful return traffic with conntrack"
+      body: "When the DMZ opens TCP port 8443 to Payments, Payments must send reply packets back to the DMZ on a high return port. Linux connection tracking (`conntrack`) remembers open sessions. Adding `ct state established,related accept` allows only valid reply packets for already-approved connections without opening the firewall wide."
+    - heading: "5. Log denied attempts for audit proof"
+      body: "End the forward chain with `log prefix \"meridian-drop: \" counter drop`. Both the counter and the log line prove to an auditor that blocked traffic — such as DMZ trying to reach Core port 5432 directly — hit the rule and was stopped."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Blocking Lateral Movement"
+    scenario: "A public API gateway inside `meridian-dmz` (`10.10.1.0/24`) is compromised. The attacker tries to open a direct SQL session to Core Ledger (`10.10.3.10:5432`)."
+    steps:
+      - "Normal path: DMZ (`10.10.1.10`) connects to Payments (`10.10.2.10`) on TCP `8443`. Router `meridian-rtr` matches the explicit allow rule and permits the packet."
+      - "Reply packets from Payments back to DMZ match `ct state established,related accept` and return cleanly."
+      - "Authorized backend path: Payments (`10.10.2.10`) connects to Core (`10.10.3.10`) on TCP `5432`. Allowed by the second explicit rule."
+      - "Attack path: Compromised DMZ (`10.10.1.10`) attempts `10.10.3.10:5432`. It matches neither allow rule."
+      - "The packet hits `log prefix \"meridian-drop: \" counter drop` inside `meridian-rtr`, increments the drop counter, and never reaches Core Ledger."
+  diagram_path: "diagrams/les-103-netns-zones.svg"
+  diagram_caption: "Figure 1: Three isolated banking namespaces routed through meridian-rtr with default-drop nftables rules and logged denial for DMZ to Core traffic."
+  common_mistakes:
+    - "Running `sudo nft ...` directly on the host instead of prefixing `sudo ip netns exec meridian-rtr`, which can break host and KVM forwarding."
+    - "Forgetting `ct state established,related accept`, which drops every reply packet even for allowed connections."
+    - "Using `policy accept` with a few deny rules (fail-open), which accidentally exposes every new service port."
+    - "Leaving out `counter` on the final drop rule, making verification harder during audits."
+    - "Forgetting to delete `meridian-*` namespaces during cleanup."
+  key_terms:
+    - "TERM-CDE"
+    - "TERM-CONNTRACK"
+    - "TERM-DMZ"
+    - "TERM-DORA"
+    - "TERM-IP-NETNS"
+    - "TERM-NFTABLES"
+    - "TERM-PCI-DSS"
+    - "TERM-VETH"
+  summary:
+    - "Split banking workloads into trust zones: DMZ, Payments, and Core Ledger."
+    - "Use `ip netns` and `veth` pairs so firewall experiments never alter your host network."
+    - "Enforce `policy drop` by default, allow `ct state established,related`, and permit only explicit source, destination, and port tuples."
+    - "Log and count every dropped packet to prove segmentation works."
+  sources:
+    - title: "Linux man-pages — ip-netns(8) Network Namespace Management"
+      url: "https://man7.org/linux/man-pages/man8/ip-netns.8.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Netfilter — nftables Official Wiki"
+      url: "https://wiki.nftables.org/"
+      status: "Verified"
+      cost: "Free"
+    - title: "PCI Security Standards Council — PCI DSS v4.0.1 Resource Library"
+      url: "https://www.pcisecuritystandards.org/document_library/"
+      status: "Verified"
+      cost: "Free"
+    - title: "EUR-Lex — DORA Regulation (EU) 2022/2554"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Run the repository's isolated `netns-zone-lab.sh` script safely, inspect the default-drop `nftables` policy strictly inside `meridian-rtr`, verify host rules are untouched, and roll back cleanly."
+  time_needed: "90 minutes (dry-run + apply + verify + fault analysis + rollback)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or dedicated lab KVM guest with `iproute2` and `nftables`."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "`iproute2` (`ip netns`) — verify local version `[UNVERIFIED]`"
+      - "`nftables` (`nft`) — verify local version `[UNVERIFIED]`"
+      - "Repo script `portfolio/scripts/netns-zone-lab.sh`"
+  isolation_warning: "NEVER run `nft` without `ip netns exec meridian-rtr` when testing lab policies. Confirm host `nft list tables` is unchanged before and after."
+  setup:
+    - "Verify `portfolio/scripts/netns-zone-lab.sh` exists and inspect its lines before running with `sudo`."
+    - "Record existing namespaces with `ip netns list` so you know what to leave alone."
+  steps:
+    - step: 1
+      title: "Run dry-run preview first"
+      command: "bash portfolio/scripts/netns-zone-lab.sh --dry-run && ip netns list"
+      expected_output: "Prints [DRY-RUN] messages for meridian-rtr, meridian-dmz, meridian-pay, meridian-core and notes host firewall untouched (not yet run on your host)."
+    - step: 2
+      title: "Create isolated namespaces and apply meridian-rtr nftables policy"
+      command: "bash portfolio/scripts/netns-zone-lab.sh --apply"
+      expected_output: "Prints 'Applied isolated zone policy inside meridian-rtr.' (not yet run on your host)."
+    - step: 3
+      title: "Inspect the ruleset strictly inside meridian-rtr"
+      command: "sudo ip netns exec meridian-rtr nft list table inet meridian_fw"
+      expected_output: "Shows table inet meridian_fw with chain forward { type filter hook forward priority 0; policy drop; }, established/related accept, 8443 and 5432 rules, and drop counter (not yet run on your host)."
+    - step: 4
+      title: "Confirm host firewall table list does NOT contain meridian_fw"
+      command: "sudo nft list tables | grep -c meridian_fw || true"
+      expected_output: "Prints '0' — proving the lab table never leaked onto the host (not yet run on your host)."
+  verification:
+    command: "ip netns list && sudo ip netns exec meridian-rtr nft list chain inet meridian_fw forward"
+    expected_output: "Lists the 4 meridian-* namespaces and confirms policy drop plus log/counter drop rule inside meridian-rtr (not yet run on your host)."
+  rollback:
+    command: "bash portfolio/scripts/netns-zone-lab.sh --rollback && ip netns list"
+    note: "Deletes only meridian-dmz, meridian-pay, meridian-core, and meridian-rtr."
+  injected_fault:
+    title: "Missing Namespace Prefix & Missing Established Rule"
+    broken_snippet: |
+      # Applied directly on the host instead of meridian-rtr:
+      sudo nft add table inet meridian_fw
+      sudo nft 'add chain inet meridian_fw forward { type filter hook forward priority 0; policy drop; }'
+      sudo nft 'add rule inet meridian_fw forward ip saddr 10.10.1.0/24 ip daddr 10.10.2.0/24 tcp dport 8443 accept'
+    symptom: "All KVM guest NAT forwarding on the workstation suddenly stops working, AND even allowed port 8443 requests time out because replies are dropped."
+    diagnosis_prompt: "Identify both defects in the snippet above and write the exact rollback command for the host."
+    fix: "(1) Safety defect: running `nft` without `ip netns exec meridian-rtr` installed a default-drop forward chain on the host kernel, blocking KVM traffic. (2) Stateful defect: missing `ct state established,related accept` drops return packets. Roll back the host immediately with `sudo nft delete table inet meridian_fw`, then apply the policy strictly inside `meridian-rtr`."
+
+practical:
+  title: "Add an Isolated Audit-Logging Zone (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank adds a fourth namespace `meridian-audit` (`10.10.4.0/24`) for a read-only audit log collector. Payments (`10.10.2.0/24`) and Core (`10.10.3.0/24`) must send TLS syslog traffic to Audit on TCP `6514`. DMZ (`10.10.1.0/24`) must NOT reach Audit directly, and Audit must NOT initiate connections back to Core on TCP `5432`. Write the updated `nftables` policy strictly for `meridian-rtr`, plus verification and rollback commands. Do NOT use step-by-step hints."
+  constraints:
+    - "Must run strictly inside `ip netns exec meridian-rtr`."
+    - "Keep `policy drop` as the default forward policy."
+    - "Keep existing allowed flows: DMZ -> Payments TCP `8443` and Payments -> Core TCP `5432`."
+    - "Audit must receive TCP `6514` only from Payments and Core, not from DMZ."
+    - "Include logging and packet counters on dropped traffic."
+  deliverables:
+    - "Complete `nftables` heredoc scoped to `meridian-rtr`."
+    - "Verification commands checking both allowed rules and drop counters."
+    - "Two-line rollback plan covering namespaces and table cleanup."
+  rubric:
+    - criterion: "All commands safely scoped to `sudo ip netns exec meridian-rtr` (host untouched)"
+      points: 20
+    - criterion: "Default `policy drop` plus `ct state established,related accept` present"
+      points: 20
+    - criterion: "Existing DMZ->Pay:8443 and Pay->Core:5432 rules preserved accurately"
+      points: 20
+    - criterion: "New Pay->Audit:6514 and Core->Audit:6514 rules added; DMZ->Audit and Audit->Core remain blocked"
+      points: 25
+    - criterion: "Drop logging with counter plus clean verification and rollback commands"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    ```bash
+    sudo ip netns add meridian-audit 2>/dev/null || true
+
+    sudo ip netns exec meridian-rtr nft -f - <<'NFT'
+    flush table inet meridian_fw
+    table inet meridian_fw {
+      chain forward {
+        type filter hook forward priority 0; policy drop;
+        ct state established,related accept
+        ip saddr 10.10.1.0/24 ip daddr 10.10.2.0/24 tcp dport 8443 accept
+        ip saddr 10.10.2.0/24 ip daddr 10.10.3.0/24 tcp dport 5432 accept
+        ip saddr { 10.10.2.0/24, 10.10.3.0/24 } ip daddr 10.10.4.0/24 tcp dport 6514 accept
+        log prefix "meridian-drop: " counter drop
+      }
+    }
+    NFT
+    ```
+
+    **Verification:**
+    - `sudo ip netns exec meridian-rtr nft list table inet meridian_fw`
+    - `sudo nft list tables | grep -c meridian_fw || true` (must return `0`)
+
+    **Rollback:**
+    ```bash
+    sudo ip netns del meridian-audit 2>/dev/null || true
+    bash portfolio/scripts/netns-zone-lab.sh --rollback
+    ```
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L103-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Default Deny"
+      prompt: "Which `nftables` forward chain policy best enforces least-privilege banking segmentation?"
+      options:
+        - "policy accept"
+        - "policy drop"
+        - "policy bypass"
+        - "policy flush"
+      correct_index: 1
+      explanation: "Default-drop ensures only explicitly approved flows can cross zone boundaries."
+    - id: "L103-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Namespaces"
+      prompt: "Why does the lab run inside `ip netns` (`meridian-rtr`, `meridian-dmz`, etc.)?"
+      options:
+        - "To speed up PostgreSQL queries"
+        - "To isolate virtual routers and firewall rules completely from the Ubuntu host network"
+        - "To turn off Linux encryption"
+        - "To replace KVM backups"
+      correct_index: 1
+      explanation: "Network namespaces provide separate routing and firewall stacks with zero impact on the host."
+    - id: "L103-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Stateful Return"
+      prompt: "What is the job of `ct state established,related accept`?"
+      options:
+        - "Allow all incoming internet connections"
+        - "Permit reply packets belonging to already-approved sessions without opening broad inbound rules"
+        - "Reset the drop counter every hour"
+        - "Block all TCP traffic"
+      correct_index: 1
+      explanation: "Linux conntrack tracks active connections so return packets flow safely."
+    - id: "L103-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Lateral Movement"
+      prompt: "An attacker compromises `meridian-dmz` (`10.10.1.10`) and tries to connect directly to Core Ledger (`10.10.3.10:5432`). What happens under the lab policy?"
+      options:
+        - "The packet succeeds because port 5432 is allowed somewhere in the file"
+        - "The packet is blocked, logged with prefix `meridian-drop: `, and counted by the drop rule"
+        - "The packet reroutes to the internet"
+        - "The Core database converts the connection to port 8443"
+      correct_index: 1
+      explanation: "Only `10.10.2.0/24` (Payments) may reach `10.10.3.0/24:5432`, never DMZ."
+    - id: "L103-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "PCI DSS CDE"
+      prompt: "How does strict zone segmentation help a bank under PCI DSS v4.0.1?"
+      options:
+        - "It eliminates all software updates"
+        - "It isolates the Cardholder Data Environment (CDE) to reduce blast radius and narrow audit scope"
+        - "It replaces strong passwords"
+        - "It lets developers share production keys"
+      correct_index: 1
+      explanation: "Isolating CDE systems keeps untrusted zones from reaching cardholder or ledger systems directly."
+    - id: "L103-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Least-Privilege Flow"
+      prompt: "Payments needs to send mTLS syslog to Audit (`10.10.4.0/24`) on TCP `6514`. Should you allow `10.10.4.0/24 -> 10.10.3.0/24:5432`?"
+      options:
+        - "Yes, allow all subnets both ways"
+        - "No — Audit only receives logs on 6514 and does not need to open SQL connections to Core"
+        - "Yes, because UDP uses port 5432"
+        - "Only on weekends"
+      correct_index: 1
+      explanation: "Directional allow rules ensure a compromised log collector cannot pivot into Core Ledger."
+    - id: "L103-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Dry-Run Habit"
+      prompt: "Before running `netns-zone-lab.sh --apply`, what should you always execute first?"
+      options:
+        - "sudo nft flush ruleset on the host"
+        - "bash portfolio/scripts/netns-zone-lab.sh --dry-run"
+        - "rm -rf /etc/nftables.conf"
+        - "systemctl stop ssh"
+      correct_index: 1
+      explanation: "Dry-run confirms intended changes before creating namespaces or loading kernel rules."
+    - id: "L103-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Host Lockout"
+      prompt: "After running a firewall snippet without `ip netns exec meridian-rtr`, all KVM guests lose internet forwarding. What fixes it immediately?"
+      options:
+        - "Reboot the Wi-Fi router"
+        - "Run `sudo nft delete table inet meridian_fw` on the host, then re-apply strictly inside `meridian-rtr`"
+        - "Install a second copy of PostgreSQL"
+        - "Change guest RAM size"
+      correct_index: 1
+      explanation: "Deleting the accidentally placed host table immediately restores host/KVM forwarding."
+    - id: "L103-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "One-Way Hang"
+      prompt: "DMZ -> Payments TCP 8443 SYN packets match the allow rule, yet the handshake hangs forever. What rule is likely missing?"
+      options:
+        - "ct state established,related accept"
+        - "allow icmp echo-request globally"
+        - "policy accept"
+        - "log prefix"
+      correct_index: 0
+      explanation: "Without conntrack return acceptance, SYN-ACK replies from Payments back to DMZ are dropped."
+    - id: "L103-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Audit Check"
+      prompt: "Which command proves your lab `meridian_fw` table did NOT accidentally leak onto the Ubuntu host?"
+      options:
+        - "sudo nft list tables | grep -c meridian_fw || true (expect 0)"
+        - "ls -la /tmp"
+        - "cat /etc/hostname"
+        - "df -h"
+      correct_index: 0
+      explanation: "Checking the host table list confirms zero leakage outside the isolated namespace."
+
+    - id: "L103-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "DMZ Meaning"
+      prompt: "What role does the DMZ zone (`meridian-dmz`) play in a banking architecture?"
+      options:
+        - "Stores raw encryption master keys"
+        - "Acts as the lowest-trust edge zone handling external traffic before passing vetted requests to Payments"
+        - "Runs offline database backups"
+        - "Hosts internal HR payroll"
+      correct_index: 1
+      explanation: "The DMZ buffers external exposure from internal payment and ledger tiers."
+    - id: "L103-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "veth Pair"
+      prompt: "What is a Linux `veth` pair used for in namespace labs?"
+      options:
+        - "Encrypting PDF exports"
+        - "Acting as a virtual patch cable with two ends connecting two separate network namespaces"
+        - "Replacing CPU cores"
+        - "Compiling YAML files"
+      correct_index: 1
+      explanation: "Packets sent into one end of a veth pair emerge from the other end inside the linked namespace."
+    - id: "L103-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Rule Counter"
+      prompt: "Why append `counter` to the final `drop` rule in `meridian-rtr`?"
+      options:
+        - "To record exact dropped packet and byte counts for testing and audit evidence"
+        - "To double bandwidth"
+        - "To allow SSH automatically"
+        - "To bypass conntrack"
+      correct_index: 0
+      explanation: "Packet counters let you verify objectively that forbidden test packets actually hit the deny rule."
+    - id: "L103-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Payments to Core"
+      prompt: "Which source subnet and destination port combination is allowed to reach `meridian-core` (`10.10.3.0/24`)?"
+      options:
+        - "10.10.1.0/24 -> TCP 5432"
+        - "10.10.2.0/24 -> TCP 5432"
+        - "0.0.0.0/0 -> TCP 22"
+        - "10.10.4.0/24 -> TCP 80"
+      correct_index: 1
+      explanation: "Only the Payments zone (`10.10.2.0/24`) may reach Core Ledger PostgreSQL on TCP 5432."
+    - id: "L103-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "EU DORA"
+      prompt: "How does tested zone segmentation support EU DORA?"
+      options:
+        - "It guarantees zero software bugs forever"
+        - "It provides proven containment controls so one compromised edge component does not bring down critical ledger operations"
+        - "It removes the need for incident reporting"
+        - "It replaces business continuity plans"
+      correct_index: 1
+      explanation: "DORA expects banks to maintain tested ICT security and containment controls protecting critical functions."
+    - id: "L103-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Subnet Typo"
+      prompt: "Someone writes `ip saddr 10.10.0.0/16` instead of `10.10.1.0/24` on the 8443 rule. What risk does that create?"
+      options:
+        - "No risk at all"
+        - "It widens access 256x, letting unrelated internal subnets hit Payments port 8443"
+        - "It disables TCP"
+        - "It blocks Core backups"
+      correct_index: 1
+      explanation: "Overly broad CIDR masks undermine least-privilege zoning."
+    - id: "L103-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Rule Order"
+      prompt: "You put `drop` BEFORE your `accept` rules inside chain `forward`. What happens to valid DMZ -> Payments traffic?"
+      options:
+        - "It still passes because nftables sorts rules alphabetically"
+        - "It gets dropped immediately because nftables evaluates rules top-to-bottom and stops at the first matching verdict"
+        - "It switches to UDP"
+        - "It ignores the chain completely"
+      correct_index: 1
+      explanation: "Terminal verdicts like `drop` stop processing; explicit allows must come before the final catch-all drop."
+    - id: "L103-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Verification Scope"
+      prompt: "You run `nft list table inet meridian_fw` without `ip netns exec meridian-rtr` and see `Error: No such file or directory`. Is the lab broken?"
+      options:
+        - "Yes, delete Ubuntu"
+        - "No — that proves the table is isolated inside `meridian-rtr` instead of the host"
+        - "Yes, port 8443 is broken"
+        - "Yes, run it with `policy accept`"
+      correct_index: 1
+      explanation: "Not seeing the table on the host confirms namespace isolation succeeded."
+    - id: "L103-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Log Prefix"
+      prompt: "Logs are full of dropped packets with no hint which rule fired. What clause makes drop logs searchable?"
+      options:
+        - "log prefix \"meridian-drop: \""
+        - "policy accept"
+        - "flush ruleset"
+        - "priority 999"
+      correct_index: 0
+      explanation: "Clear prefixes let ops and auditors filter blocked zone attempts quickly."
+    - id: "L103-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Rollback Command"
+      prompt: "Which command cleanly removes every namespace created by LES-103?"
+      options:
+        - "bash portfolio/scripts/netns-zone-lab.sh --rollback"
+        - "sudo reboot now"
+        - "sudo nft flush ruleset"
+        - "sudo rm -rf /run/netns"
+      correct_index: 0
+      explanation: "The script's `--rollback` flag deletes only the four `meridian-*` namespaces safely."

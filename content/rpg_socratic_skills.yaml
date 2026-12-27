@@ -1,0 +1,158 @@
+schema_version: "1.0"
+version: "1.0.0"
+rpg_scenarios:
+  - id: "RPG-T1"
+    tier: 1
+    title: "Tier 1: Unbalanced Nightly Settlement"
+    constraints:
+      - "Budget: Zero new SaaS tools"
+      - "Timeline: 2 hours before clearing window"
+      - "Hardware: On-prem PostgreSQL 17 KVM cluster"
+    prompt: "Your operations lead wants to fix a EUR 420.50 discrepancy by running a direct SQL UPDATE on ledger_postings before auditors wake up. Which architecture decision passes review?"
+    options:
+      - "Allow the direct UPDATE once and delete the audit log row"
+      - "Block direct UPDATEs, trace the originating reference ID, and post a compensating journal entry with dual approval"
+      - "Drop the database and restore a 3-week-old backup"
+      - "Disable foreign keys and adjust the account balance display only"
+    correct_index: 1
+    missed_guidance: "Core banking ledgers are strictly append-only; correcting via traceable compensating entries preserves BCBS 239 lineage and forensic integrity."
+    weak_area: "Ledger Integrity"
+
+  - id: "RPG-T2"
+    tier: 2
+    title: "Tier 2: Cross-Border Payment Outbox Storm"
+    constraints:
+      - "RPO: 0 committed transfers"
+      - "Peak Load: 400 TPS payroll spike"
+      - "Broker experienced a 12-minute restart"
+    prompt: "Direct broker publishing failed for 12 minutes while customer debits kept committing. How do you redesign the payment gateway for permanent resilience?"
+    options:
+      - "Ignore broker errors and log warnings to stdout"
+      - "Introduce a transactional outbox table inside the same DB commit, polled by SKIP LOCKED workers paired with receiver idempotency keys"
+      - "Increase client HTTP timeouts to 30 minutes"
+      - "Switch all interbank traffic to unencrypted UDP"
+    correct_index: 1
+    missed_guidance: "Atomic state+event commit (outbox) plus idempotent downstream consumption turns transient broker outages into recoverable lag instead of lost funds."
+    weak_area: "Payment Rails"
+
+  - id: "RPG-T3"
+    tier: 3
+    title: "Tier 3: Broadcom Licensing Renewal Shock & Vendor Exit"
+    constraints:
+      - "Renewal cost tripled (exact quote [UNVERIFIED])"
+      - "Regulator asks for documented exit strategy under DORA"
+      - "18-month migration horizon"
+    prompt: "The Board demands a credible exit path away from single-vendor virtualization lock-in without halting 24/7 SEPA Instant rails. What strategy do you defend?"
+    options:
+      - "Perform a big-bang Friday night rebuild of all Core VMs"
+      - "Phase workloads via strangler-fig: stateless/container services to hardened k3s on KVM first, validate HA/fencing/backups, and benchmark 5-year TCO before migrating Tier 0 DBs"
+      - "Cancel all support contracts immediately with no test lab"
+      - "Put all Core Ledger DBs onto a single bare-metal box without RAID"
+    correct_index: 1
+    missed_guidance: "Risk-tiered phased migration proves operational readiness on lower-criticality workloads first while fulfilling DORA exit-strategy expectations."
+    weak_area: "Virtualization & Modernization"
+
+  - id: "RPG-T4"
+    tier: 4
+    title: "Tier 4: Dual-Region Split-Brain During DORA TLPT Exercise"
+    constraints:
+      - "WAN link severed cleanly for 4 minutes"
+      - "Both DCs still reachable by regional customers"
+      - "Zero tolerance for double-spent balances"
+    prompt: "During a resilience test, DC-A loses sight of DC-B. Each region hosts 2 PostgreSQL nodes. What happens without a 3rd-site witness or proper fencing?"
+    options:
+      - "Both sites safely coordinate automatically"
+      - "Risk of split-brain dual-primary divergence; enforce strict CP quorum (3rd-site witness) and STONITH fencing so only the majority partition accepts writes"
+      - "Round-robin DNS resolves the divergence cleanly"
+      - "Async replication merges conflicting debits silently"
+    correct_index: 1
+    missed_guidance: "An even 2+2 split cannot form a strict majority without a 3rd failure domain witness; banking ledgers must halt writes on the minority side."
+    weak_area: "Resilience & HA"
+
+socratic_topics:
+  - id: "SOC-01"
+    title: "Why Not Store Balance as a Single Mutable Column?"
+    steps:
+      - question: "Imagine a sudden power loss right after crediting Account B, before debiting Account A. What happens to total money supply if each account stores only a mutable balance column?"
+        expected_keywords: ["transaction", "atomic", "acid", "rollback", "inconsistent", "imbalance", "created", "lost", "debit", "credit"]
+        probe: "Good start — now think beyond power loss: six months later, an auditor asks *why* Account B rose by EUR 500 on Tuesday at 14:03. Can a single balance column answer that?"
+      - question: "If a single mutable column cannot explain history, what structural invariant lets you both prove conservation of money AND reconstruct any past day's balance?"
+        expected_keywords: ["append", "immutable", "journal", "double", "entry", "sum", "zero", "posting", "ledger", "history"]
+        probe: "Almost there: focus on how every change creates paired records rather than overwriting an existing number."
+    hint_after_two_stuck: "Hint: Think like an accountant using an ink pen (never an eraser). Every transfer records a matching Debit and Credit line whose net sum is always zero inside one atomic transaction."
+    core_summary: "Mutable balances lose audit lineage and invite silent drift. An append-only double-entry journal inside an ACID transaction guarantees zero-sum conservation and point-in-time reconstruction for regulators and auditors."
+
+  - id: "SOC-02"
+    title: "Why Does DNS Failover Fail to Prevent Split-Brain?"
+    steps:
+      - question: "Your old primary database loses its heartbeat to the standby, which promotes itself. You flip DNS to the new primary. Why can the old primary still corrupt banking balances?"
+        expected_keywords: ["cache", "ttl", "connection", "pool", "existing", "socket", "stale", "write", "both", "dual"]
+        probe: "Look closer at already-open TCP connections inside payment microservices that never re-query DNS."
+      - question: "Since you cannot trust every client to honor DNS TTL immediately, what server-side mechanism stops the old primary from accepting ANY more writes?"
+        expected_keywords: ["fence", "fencing", "stonith", "quorum", "witness", "watchdog", "power", "revoke", "lease", "shutdown"]
+        probe: "Think about what happens to a partitioned node's power, storage access, or leader lease when it loses majority consensus."
+    hint_after_two_stuck: "Hint: Ask how you forcibly silence or isolate an old primary (STONITH/fencing + leader lease + odd-node quorum) so two nodes never hold write authority at once."
+    core_summary: "DNS TTL only guides *new* lookups; pooled TCP sockets and stale clients keep writing to the old primary. Real split-brain defense requires quorum consensus (odd failure domains) plus hard fencing/lease revocation."
+
+  - id: "SOC-03"
+    title: "Why Do Banks Separate Cardholder Data Zones Strictly?"
+    steps:
+      - question: "A public web portal in the DMZ has a vulnerability allowing remote code execution. Why is a direct TCP/5432 firewall rule from DMZ to Core Database catastrophic?"
+        expected_keywords: ["lateral", "blast", "radius", "exfiltrat", "pivot", "sql", "direct", "compromise", "tier", "cde"]
+        probe: "Consider PCI DSS scope as well — if DMZ can talk directly to Core, how does that affect which machines auditors must certify?"
+      - question: "Beyond blocking direct ports, what additional identity control should prove that a request reaching the Payments tier truly came from an authorized upstream service?"
+        expected_keywords: ["mtls", "certificate", "oauth", "token", "identity", "tls", "client", "zero", "trust"]
+        probe: "Network IP addresses can be spoofed or reused; think cryptographic identity per service."
+    hint_after_two_stuck: "Hint: Combine strict default-drop zone segmentation (limiting PCI DSS scope and blast radius) with cryptographic service identity (mTLS client certificates + least-privilege tokens)."
+    core_summary: "Defense-in-depth pairs strict L3/L4 zone isolation (DMZ -> Payments -> Core) with cryptographic identity (mTLS) and least privilege, shrinking both attacker blast radius and PCI DSS audit scope."
+
+skill_stack:
+  - id: "SK-1"
+    order: 1
+    skill: "Technical Writing & ADR Governance"
+    synergy: "Turns complex sysadmin intuition into defensible executive trade-off records for ARB boards."
+    free_path: "MADR Markdown templates + peer-style self-review checklists in portfolio/adrs/"
+    paid_alt: "Coursera technical writing specialization (optional)"
+    proof_project: "portfolio/adrs/ADR-001-double-entry-ledger.md"
+  - id: "SK-2"
+    order: 2
+    skill: "Linux Networking & Packet Forensics"
+    synergy: "Lets architects validate TLS 1.3, mTLS, VRF, and nftables claims directly from wire behavior."
+    free_path: "ip-netns + nftables + tcpdump/tshark inside isolated KVM labs"
+    paid_alt: "None required"
+    proof_project: "portfolio/scripts/netns-zone-lab.sh"
+  - id: "SK-3"
+    order: 3
+    skill: "SQL Performance & Reliability Engineering"
+    synergy: "Prevents schema-level deadlocks, rounding drift, and naive replication topologies."
+    free_path: "PostgreSQL 17 docs + EXPLAIN (ANALYZE, BUFFERS) benchmarks"
+    paid_alt: "Coursera Database Architecture track"
+    proof_project: "portfolio/scripts/01_double_entry_ledger.sql"
+  - id: "SK-4"
+    order: 4
+    skill: "System Modeling (C4 & ArchiMate 3.2)"
+    synergy: "Provides consistent visual language across engineers, auditors, and risk committees."
+    free_path: "C4 Model site + Archi open-source tool (offline desktop)"
+    paid_alt: "TOGAF/ArchiMate paid prep courses (optional)"
+    proof_project: "portfolio/diagrams/nordic-meridian-c4.svg"
+  - id: "SK-5"
+    order: 5
+    skill: "Applied Threat Modeling (STRIDE)"
+    synergy: "Identifies abuse cases (replay, spoofed callbacks, split-brain) before code ships."
+    free_path: "OWASP Threat Modeling cheat sheet + API Security Top 10"
+    paid_alt: "None required"
+    proof_project: "portfolio/runbooks/RB-001-incident-triage.md"
+  - id: "SK-6"
+    order: 6
+    skill: "FinOps & Capacity Modeling"
+    synergy: "Translates technical architecture into 5-year TCO, peak TPS headroom, and exit-cost estimates."
+    free_path: "FinOps Foundation Framework open docs + offline LibreOffice Calc model"
+    paid_alt: "Broadcom Learning Cloud Economics (subscription)"
+    proof_project: "portfolio/README.md (Completeness & TCO index)"
+  - id: "SK-7"
+    order: 7
+    skill: "EU Regulatory Literacy (DORA, BCBS 239, PCI DSS)"
+    synergy: "Connects engineering controls directly to supervisory expectations and audit artifacts."
+    free_path: "EUR-Lex DORA PDF, BIS BCBS 239 PDF, PCI SSC v4.0.1 library"
+    paid_alt: "Paid certification prep (optional)"
+    proof_project: "portfolio/adrs/ADR-002-eu-regulatory-mapping.md"

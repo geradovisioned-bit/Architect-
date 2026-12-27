@@ -1,0 +1,437 @@
+schema_version: "1.0"
+id: "TOP-106"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Payment Foundations"
+title: "ISO 20022 Core Messages (pacs.008, pacs.002, camt.053)"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Map the three core ISO 20022 payment messages (`pacs.008`, `pacs.002`, `camt.053`), trace a transfer using `EndToEndId` and `UETR`, and validate message XML structure safely offline."
+  prerequisites:
+    - "Basic understanding of XML elements/attributes and double-entry accounting (LES-101)."
+    - "Completed or familiar with the transactional outbox concept (LES-102)."
+  why_bank_cares: "Old bank message formats truncated addresses, remittance info, and tracking IDs. ISO 20022 replaces vague free-text lines with strict structured XML data so banks automate reconciliation, sanctions screening, and customer dispute tracing with fewer manual errors."
+  concepts:
+    - heading: "1. What ISO 20022 gives banks"
+      body: "ISO 20022 is the shared global standard for financial messaging. Every message follows a strict dictionary and XML Schema Definition (XSD) file. Instead of packing names and payment purposes into one messy 35-character line, every field — sender IBAN, receiver IBAN, amount, currency, and reason — gets its own named tag."
+    - heading: "2. pacs.008 — the credit transfer instruction"
+      body: "`pacs.008` stands for Payment Clearing and Settlement — FI-to-FI Customer Credit Transfer. Your bank sends a `pacs.008` message (via your outbox relay) to tell the clearing rail or receiving bank to move money from the debtor (sender) to the creditor (receiver)."
+    - heading: "3. pacs.002 — the status report"
+      body: "`pacs.002` is the reply message telling you what happened to a `pacs.008`. Common statuses include `ACSC` (Accepted Settlement Completed — funds settled and credited) and `RJCT` (Rejected — accompanied by a structured reason code). Never assume a payment settled just because `pacs.008` left your server."
+    - heading: "4. camt.053 — the end-of-day bank statement"
+      body: "`camt.053` belongs to the Cash Management family. It reports the opening booked balance (`OPBD`), every booked credit/debit entry for the period, and the closing booked balance (`CLBD`). Finance and reconciliation jobs match every `camt.053` entry against your internal `ledger_postings` table."
+    - heading: "5. Traceability keys: EndToEndId and UETR"
+      body: "`EndToEndId` is the sender-assigned payment reference passed unchanged across the entire chain. `UETR` (Unique End-to-End Transaction Reference) is a UUIDv4-style tracking identifier that lets operations find the exact payment across intermediaries during a dispute or outage."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — EUR 1,250.00 Supplier Transfer"
+    scenario: "A fictional customer pays an invoice to a supplier at another bank using `EndToEndId = 'INV-2026-4410'` and `UETR = '9f1c2e3a-4b5d-4c6e-8f90-112233445566'`."
+    steps:
+      - "Step 1 (`pacs.008`): Nordic Meridian builds a schema-valid XML instruction naming Debtor IBAN (fictional `XX00NMBK00001111`), Creditor IBAN (`YY00OTHR00002222`), `IntrBkSttlmAmt Ccy=\"EUR\"` `1250.00`, `EndToEndId`, and `UETR`."
+      - "Step 2 (Validation): Before queueing in `payment_outbox`, the service checks the XML structure and stores the `UETR` and `EndToEndId` on `journal_entries`."
+      - "Step 3 (`pacs.002`): The receiving bank replies with `OrgnlEndToEndId = 'INV-2026-4410'` and status `ACSC`. Nordic Meridian moves the payment from `PENDING_CLEARING` to `SETTLED`."
+      - "Step 4 (`camt.053`): After midnight, the clearing rail sends the end-of-day statement showing `OPBD`, the `-1250.00 EUR` debit line referencing `INV-2026-4410`, and `CLBD`. Automated reconciliation confirms zero breaks."
+  diagram_path: "diagrams/top-106-iso20022-flow.svg"
+  diagram_caption: "Figure 1: Three-stage ISO 20022 lifecycle linking pacs.008 initiation, pacs.002 status, and camt.053 statement reconciliation."
+  common_mistakes:
+    - "Marking a customer payment as final/settled immediately upon inserting `pacs.008` without waiting for `pacs.002` `ACSC`."
+    - "Parsing XML with fragile regular expressions instead of a real XML parser with external entities (XXE) disabled."
+    - "Converting XML string amounts like `'1250.00'` into IEEE-754 `FLOAT` instead of exact integer cents (`125000`)."
+    - "Dropping `EndToEndId` or `UETR` when forwarding messages between internal microservices."
+    - "Trusting raw unvalidated XML from external rails without checking against the official XSD schema."
+  key_terms:
+    - "TERM-CAMT-053"
+    - "TERM-END-TO-END-ID"
+    - "TERM-ISO-20022"
+    - "TERM-PACS-002"
+    - "TERM-PACS-008"
+    - "TERM-UETR"
+    - "TERM-XSD"
+  summary:
+    - "`pacs.008` initiates a credit transfer, `pacs.002` reports accepted/rejected status, and `camt.053` reconciles end-of-day booked balances."
+    - "Carry `EndToEndId` and `UETR` unchanged across every table, log, and message."
+    - "Parse XML safely (XXE disabled), validate against XSD, and convert amounts directly to integer minor units (`BIGINT`)."
+  sources:
+    - title: "ISO 20022 Official Message Catalogue (`pacs` and `camt` — exact PDF section numbers unverified)"
+      url: "https://www.iso20022.org/iso-20022-message-definitions"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+    - title: "European Payments Council — SEPA Implementation Guidelines overview"
+      url: "https://www.europeanpaymentscouncil.eu/"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+    - title: "OWASP XML External Entity (XXE) Prevention Cheat Sheet"
+      url: "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Create a fictional minimal `pacs.008` XML sample offline, parse it safely using Python's stdlib `xml.etree.ElementTree`, convert the EUR amount to exact integer cents without floats, and verify `UETR` + `EndToEndId` extraction."
+  time_needed: "60 minutes (isolated `/tmp` XML lab + integer conversion test + XXE note + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest `ea-lab-pg01`."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "Python 3.11+ (stdlib only — zero internet or pip needed)"
+  isolation_warning: "Work strictly inside `/tmp/iso20022_lab` with fictional IBAN-like placeholders only — never use real bank account numbers."
+  setup:
+    - "Create disposable folder `/tmp/iso20022_lab`."
+    - "Confirm `python3 --version` prints Python 3.x."
+  steps:
+    - step: 1
+      title: "Create a minimal fictional pacs.008-style XML file"
+      command: |
+        mkdir -p /tmp/iso20022_lab && cat <<'XML' > /tmp/iso20022_lab/pacs008_sample.xml
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Document>
+          <FIToFICstmrCdtTrf>
+            <CdtTrfTxInf>
+              <PmtId>
+                <EndToEndId>INV-2026-4410</EndToEndId>
+                <UETR>9f1c2e3a-4b5d-4c6e-8f90-112233445566</UETR>
+              </PmtId>
+              <IntrBkSttlmAmt Ccy="EUR">1250.00</IntrBkSttlmAmt>
+              <DbtrAcct><IBAN>XX00NMBK00001111</IBAN></DbtrAcct>
+              <CdtrAcct><IBAN>YY00OTHR00002222</IBAN></CdtrAcct>
+            </CdtTrfTxInf>
+          </FIToFICstmrCdtTrf>
+        </Document>
+        XML
+      expected_output: "File /tmp/iso20022_lab/pacs008_sample.xml created cleanly (not yet run on your host)."
+    - step: 2
+      title: "Parse fields safely using Decimal -> integer minor units (zero float)"
+      command: |
+        python3 - <<'PY'
+        import xml.etree.ElementTree as ET
+        from decimal import Decimal
+        root = ET.parse('/tmp/iso20022_lab/pacs008_sample.xml').getroot()
+        tx = root.find('.//CdtTrfTxInf')
+        amt = tx.find('IntrBkSttlmAmt')
+        cents = int((Decimal(amt.text) * 100).to_integral_exact())
+        print("EndToEndId:", tx.findtext('PmtId/EndToEndId'))
+        print("UETR:", tx.findtext('PmtId/UETR'))
+        print("Currency:", amt.attrib['Ccy'], "AmountCents:", cents)
+        PY
+      expected_output: "Prints EndToEndId: INV-2026-4410, UETR: 9f1c2e3a-4b5d-4c6e-8f90-112233445566, Currency: EUR AmountCents: 125000 (not yet run on your host)."
+    - step: 3
+      title: "Verify negative case: reject invalid 3-decimal EUR amount"
+      command: |
+        python3 - <<'PY'
+        from decimal import Decimal, InvalidOperation
+        raw = "1250.005"
+        try:
+            cents = int((Decimal(raw) * 100).to_integral_exact())
+            print("UNEXPECTED:", cents)
+        except (InvalidOperation, ValueError):
+            print("REJECTED: sub-cent precision not allowed for EUR")
+        PY
+      expected_output: "Prints REJECTED: sub-cent precision not allowed for EUR (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/iso20022_lab/pacs008_sample.xml"
+    expected_output: "Shows the sample file exists in /tmp/iso20022_lab/ (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/iso20022_lab"
+    note: "Removes only the disposable temporary XML lab directory."
+  injected_fault:
+    title: "Parsing XML Money with float() Instead of Decimal"
+    broken_snippet: |
+      raw = "19.99"
+      cents = int(float(raw) * 100)
+      # In Python IEEE-754 binary float: 19.99 * 100 can evaluate to 1998.9999999999998 -> int() gives 1998!
+    symptom: "Customers sending EUR 19.99 are occasionally booked as `1998` cents (`EUR 19.98`), causing daily `camt.053` reconciliation breaks."
+    diagnosis_prompt: "Why does `int(float('19.99') * 100)` silently lose 1 cent, and what exact Python expression fixes it?"
+    fix: "Binary floating point cannot represent `19.99` exactly, and `int()` truncates toward zero. Use `int((Decimal(raw) * 100).to_integral_exact())` (or exact string parsing) so EUR minor units are never truncated or rounded silently."
+
+practical:
+  title: "Message Mapping & Recon Match Spec (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank wants to ingest fictional `pacs.002` status replies and `camt.053` end-of-day statement lines into its PostgreSQL ledger. Design the mapping table linking ISO 20022 fields to database columns, explain how to handle an `RJCT` reply without deleting the original `pacs.008` journal entry, and list two security rules for parsing external XML. Do NOT use step-by-step hints."
+  constraints:
+    - "Zero floating-point conversions when reading XML amount strings."
+    - "Preserve full history: `RJCT` must post a compensating reversal, never `DELETE`."
+    - "Link every message back to `journal_entries` via `EndToEndId` and `UETR`."
+    - "Address XML parsing security (XXE / entity expansion bombs)."
+  deliverables:
+    - "Field-mapping table covering `pacs.008`, `pacs.002`, and `camt.053` to PostgreSQL columns."
+    - "State-transition rule (`PENDING_CLEARING` -> `SETTLED` on `ACSC`, or compensating entry on `RJCT`)."
+    - "Exact `camt.053` reconciliation balance formula (`OPBD + credits - debits == CLBD`)."
+    - "Two XML security controls (XSD validation + disabling DTD/external entities)."
+  rubric:
+    - criterion: "Accurate field mapping across `pacs.008`, `pacs.002`, and `camt.053` including `UETR` and `EndToEndId`"
+      points: 25
+    - criterion: "Exact `Decimal` -> `BIGINT` minor-unit conversion (zero `float`)"
+      points: 20
+    - criterion: "`RJCT` handled via new compensating reversal entry keeping original row immutable"
+      points: 20
+    - criterion: "Explicit `camt.053` equation checking `OPBD + net entries == CLBD`"
+      points: 15
+    - criterion: "Two concrete XML security controls (XXE disabled / safe parser + XSD schema & size limit)"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Field Mapping Table**
+    - `pacs.008`: `EndToEndId` -> `journal_entries.reference`; `UETR` -> `journal_entries.uetr`; `IntrBkSttlmAmt` (`@Ccy`, text) -> `currency`, `amount_cents` (`BIGINT` via exact `Decimal * 100`).
+    - `pacs.002`: `OrgnlEndToEndId` / `OrgnlUETR` -> lookup original entry; `TxSts` (`ACSC` or `RJCT`) -> `payment_state`; `StsRsnInf/Rsn/Cd` -> `reject_reason_code`.
+    - `camt.053`: `OPBD` -> `opening_cents`; each `Ntry` line (`Amt`, `CdtDbtInd`, `EndToEndId`) -> recon line match; `CLBD` -> `closing_cents`.
+
+    **2. State Transition & Reversal**
+    - On `pacs.002` `ACSC`: insert settlement status event moving pending clearing balance to settled.
+    - On `pacs.002` `RJCT`: do NOT delete or update old postings. Insert a new compensating reversal `journal_entries` row (`reverses_entry_id = original_id`) restoring the customer's available funds and recording the rejection code.
+
+    **3. Reconciliation Equation**
+    `opening_cents (OPBD) + SUM(credit_cents) - SUM(debit_cents) == closing_cents (CLBD)` — any non-zero difference raises a reconciliation break ticket.
+
+    **4. XML Security Controls**
+    - Disable DTDs, external entities, and entity expansion (use a hardened parser / `defusedxml` when installed locally).
+    - Enforce maximum message byte size plus official XSD schema validation before touching database tables.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T106-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "pacs.008"
+      prompt: "Which ISO 20022 message instructs a clearing rail or receiving bank to execute a customer credit transfer?"
+      options:
+        - "camt.053"
+        - "pacs.008"
+        - "pacs.002"
+        - "HTTP 204"
+      correct_index: 1
+      explanation: "`pacs.008` is the FI-to-FI Customer Credit Transfer instruction."
+    - id: "T106-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "pacs.002"
+      prompt: "Which message reports whether a sent credit transfer was accepted (`ACSC`) or rejected (`RJCT`)?"
+      options:
+        - "pacs.002"
+        - "camt.053"
+        - "pacs.008"
+        - "DNS MX"
+      correct_index: 0
+      explanation: "`pacs.002` is the Payment Status Report."
+    - id: "T106-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "camt.053"
+      prompt: "Which ISO 20022 message delivers an end-of-day booked account statement for reconciliation?"
+      options:
+        - "pacs.008"
+        - "pacs.002"
+        - "camt.053"
+        - "SMTP 250"
+      correct_index: 2
+      explanation: "`camt.053` carries opening booked balance, entries, and closing booked balance."
+    - id: "T106-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "UETR"
+      prompt: "A customer disputes a missing cross-bank payment. Which field uniquely traces that payment across intermediaries?"
+      options:
+        - "Browser user-agent"
+        - "UETR (Unique End-to-End Transaction Reference)"
+        - "Local RAM size"
+        - "CSS class name"
+      correct_index: 1
+      explanation: "UETR provides an end-to-end UUID tracking key across banks."
+    - id: "T106-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Handling RJCT"
+      prompt: "A `pacs.002` reply arrives with status `RJCT` (invalid creditor account). How should your ledger respond?"
+      options:
+        - "Run DELETE on the original posting"
+        - "Keep the original entry intact and insert a new compensating reversal entry referencing the original `entry_id`"
+        - "Ignore the rejection"
+        - "Overwrite amount to 0"
+      correct_index: 1
+      explanation: "Immutable ledgers preserve history and reverse funds via compensating entries."
+    - id: "T106-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Recon Formula"
+      prompt: "A `camt.053` statement shows `OPBD = 10000` cents, credits `+5000`, debits `-3000`, and `CLBD = 11900`. What should reconciliation do?"
+      options:
+        - "Ignore the 100-cent difference"
+        - "Flag a 100-cent reconciliation break because expected `CLBD` is `12000`, not `11900`"
+        - "Delete the `OPBD` line"
+        - "Edit `CLBD` manually to `12000`"
+      correct_index: 1
+      explanation: "Always raise a break alert whenever `OPBD + credits - debits != CLBD`."
+    - id: "T106-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "XSD Validation"
+      prompt: "Why validate incoming ISO 20022 XML against its XSD schema before booking?"
+      options:
+        - "To reject missing tags, bad currencies, or malformed structures at the boundary"
+        - "To make XML files larger"
+        - "To bypass database triggers"
+        - "To speed up DNS"
+      correct_index: 0
+      explanation: "Schema validation stops malformed messages before they pollute accounting tables."
+    - id: "T106-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Float Truncation"
+      prompt: "Your Python parser ran `int(float('19.99') * 100)` and occasionally produced `1998` instead of `1999`. How do you fix it?"
+      options:
+        - "Add `0.01` always"
+        - "Use `int((Decimal(raw) * 100).to_integral_exact())` instead of `float()`"
+        - "Switch to `REAL`"
+        - "Ignore 1-cent errors"
+      correct_index: 1
+      explanation: "Exact decimal math removes binary floating-point truncation bugs."
+    - id: "T106-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "XXE Risk"
+      prompt: "A security audit finds external XML entities (XXE) enabled on your ISO 20022 parser. What risk does that create?"
+      options:
+        - "Attackers could read local server files or trigger resource-exhaustion denial-of-service"
+        - "No risk at all"
+        - "Only affects CSS fonts"
+        - "Speeds up reconciliation"
+      correct_index: 0
+      explanation: "Always disable DTDs and external entity resolution on untrusted XML parsers."
+    - id: "T106-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Premature Finality"
+      prompt: "Your app shows 'Payment Settled' the instant `pacs.008` is written to `payment_outbox`. Later it gets rejected. What design error occurred?"
+      options:
+        - "Confusing queued instruction (`pacs.008`) with confirmed settlement (`pacs.002` `ACSC`)"
+        - "Using PostgreSQL 17"
+        - "Using `BIGINT`"
+        - "Logging `UETR`"
+      correct_index: 0
+      explanation: "Track pending and settled states distinctly until the rail confirms settlement."
+
+    - id: "T106-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "OPBD and CLBD"
+      prompt: "In `camt.053`, what do `OPBD` and `CLBD` represent?"
+      options:
+        - "Opening Booked Balance and Closing Booked Balance"
+        - "Outbox Pending and Cloud Backup"
+        - "Optional Port and Closed Bridge"
+        - "Order Price and Credit Limit"
+      correct_index: 0
+      explanation: "They anchor the exact booked starting and ending balances of the statement period."
+    - id: "T106-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "ACSC Code"
+      prompt: "In a `pacs.002` reply, what does status `ACSC` mean in everyday English?"
+      options:
+        - "Accepted, settlement completed"
+        - "Always cancel silently"
+        - "Account closed"
+        - "Awaiting schema check"
+      correct_index: 0
+      explanation: "`ACSC` indicates settlement completed on the rail."
+    - id: "T106-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "XSD"
+      prompt: "What does XSD stand for?"
+      options:
+        - "XML Schema Definition"
+        - "Extended SQL Database"
+        - "External Socket Driver"
+        - "X-ray Security Dump"
+      correct_index: 0
+      explanation: "XSD defines legal tags, data types, and cardinalities for XML messages."
+    - id: "T106-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Sub-cent Guard"
+      prompt: "An incoming EUR XML message carries amount `'12.345'`. What should your ingestion code do?"
+      options:
+        - "Round it silently and book EUR 12.35"
+        - "Reject it explicitly because EUR uses 2 decimal places (whole cents) and `.to_integral_exact()` catches fractional cents"
+        - "Multiply by 1000 and mix with cents"
+        - "Truncate to EUR 12.00"
+      correct_index: 1
+      explanation: "Unexpected sub-cent precision must fail loudly rather than silently drift balances."
+    - id: "T106-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Regex Parsing"
+      prompt: "Why should you avoid extracting `<IntrBkSttlmAmt>` from XML using regex instead of a real XML parser?"
+      options:
+        - "Regex breaks on namespaces, attributes, whitespace, and escaping — risking misread amounts"
+        - "Regex is illegal in Linux"
+        - "XML has no closing tags"
+        - "Parsers skip currencies"
+      correct_index: 0
+      explanation: "Use a hardened XML parser that understands namespaces, attributes, and escaping."
+    - id: "T106-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Duplicate pacs.002"
+      prompt: "The clearing rail delivers the exact same `pacs.002` `ACSC` message twice. How do you stop double-updating ledger state?"
+      options:
+        - "Deduplicate by unique message/status ID and original `UETR` before applying state transitions"
+        - "Credit the customer twice"
+        - "Delete the first message"
+        - "Crash the worker"
+      correct_index: 0
+      explanation: "Idempotent ingestion handles duplicate rail acknowledgments safely."
+    - id: "T106-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Structured Data"
+      prompt: "What main advantage does ISO 20022 give over legacy truncated free-text messages?"
+      options:
+        - "Rich structured fields that improve automated reconciliation, screening, and exception handling"
+        - "Zero encryption needed"
+        - "Smaller than 2 bytes"
+        - "No databases required"
+      correct_index: 0
+      explanation: "Named XML elements remove ambiguity and manual re-keying."
+    - id: "T106-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing EndToEndId"
+      prompt: "Recon cannot match a `camt.053` debit to your internal `journal_entries`. Logs show `EndToEndId` was blanked out during gateway formatting. What fixes it?"
+      options:
+        - "Propagate the original `EndToEndId` and `UETR` intact through every hop and make them `NOT NULL` on outgoing transfers"
+        - "Match only by date"
+        - "Stop running reconciliation"
+        - "Delete unmatched entries"
+      correct_index: 0
+      explanation: "Consistent reference propagation enables deterministic matching."
+    - id: "T106-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "XML Bomb"
+      prompt: "A malformed 5 KB XML file uses nested entity expansion to eat 4 GB of parser RAM. What control prevents this?"
+      options:
+        - "Disable DTD and entity expansion in the XML parser plus enforce input size limits"
+        - "Buy 1 TB of RAM"
+        - "Switch amounts to FLOAT"
+        - "Remove TLS"
+      correct_index: 0
+      explanation: "Hardened XML parsing stops entity expansion ('billion laughs') attacks."
+    - id: "T106-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "How do you clean up the disposable files created in TOP-106?"
+      options:
+        - "rm -rf /tmp/iso20022_lab"
+        - "rm -rf /etc/ssl"
+        - "dropdb postgres"
+        - "sudo nft flush ruleset"
+      correct_index: 0
+      explanation: "Remove only the temporary `/tmp/iso20022_lab` folder."

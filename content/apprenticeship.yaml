@@ -1,0 +1,249 @@
+schema_version: "1.0"
+version: "1.0.0"
+days:
+  - day: 1
+    title: "Baseline Fictional Bank Inventory"
+    is_incident: false
+    task: "Draft the asset inventory table for Nordic Meridian Bank (Core, Payments, IAM, Edge, Backup) with tier criticality."
+    why: "You cannot secure, segment, or calculate RTO/RPO for systems that lack clear ownership and tiering."
+    rubric:
+      - "Lists at least 8 core banking components with owner and criticality tier (T0-T2)"
+      - "Marks internet-facing assets separately from CDE/Core assets"
+      - "Includes explicit RPO/RTO assumption per Tier 0 system"
+  - day: 2
+    title: "Double-Entry Data Model Blueprint"
+    is_incident: false
+    task: "Author SQL DDL for accounts, journal_entries, and ledger_postings with integer minor units."
+    why: "Schema-level constraints prevent entire classes of silent rounding and orphan-posting bugs."
+    rubric:
+      - "Uses BIGINT or NUMERIC(20,0) with zero FLOAT/DOUBLE columns"
+      - "Enforces foreign keys and non-zero amount check"
+      - "Includes rollback DDL script"
+  - day: 3
+    title: "C4 Level 1 System Context Diagram"
+    is_incident: false
+    task: "Sketch Nordic Meridian Bank's external boundaries (Customers, ECB TIPS/Clearing, Regulator, HSM)."
+    why: "Executive stakeholders align quickly on trust boundaries and external ICT third-party risk under DORA."
+    rubric:
+      - "Shows at least 3 external actors/systems and protocol labels"
+      - "Saved in offline SVG/Mermaid/Markdown format"
+  - day: 4
+    title: "First Architectural Decision Record (ADR-001)"
+    is_incident: false
+    task: "Write ADR-001 justifying immutable append-only postings over mutable account balance columns."
+    why: "Clear trade-off documentation speeds up Architecture Review Board sign-off and audit readiness."
+    rubric:
+      - "Contains Status, Context, Options Considered (min 2), Decision, and Consequences"
+      - "Cites PostgreSQL docs or BCBS 239 lineage requirement"
+  - day: 5
+    title: "INCIDENT #1: Silent Cent Drift After Batch Settlement"
+    is_incident: true
+    severity: "SEV-2"
+    task: "End-of-day reconciliation flags EUR 0.14 mismatch across 120,000 micro-transfers. Draft a 1-page incident memo diagnosing root cause, containment, and permanent fix."
+    why: "Real banking architects must triage data-integrity alarms calmly without manually patching live balances."
+    rubric:
+      - "Forbids direct UPDATE on live postings; proposes compensating entry after root cause proof"
+      - "Identifies binary floating-point rounding or truncated FX calculation"
+      - "Defines regression invariant test + EU DORA incident log timestamp check"
+  - day: 6
+    title: "Linux Network Namespace Lab Build"
+    is_incident: false
+    task: "Create meridian-dmz, meridian-pay, meridian-core, and meridian-rtr namespaces on Ubuntu 24.04 KVM lab."
+    why: "Practicing multi-zone firewalls safely inside namespaces eliminates risk to host networking."
+    rubric:
+      - "Zero host nftables or host routing modifications"
+      - "Includes tested rollback command"
+  - day: 7
+    title: "Default-Drop nftables Policy"
+    is_incident: false
+    task: "Write and verify zone allow rules (DMZ->Pay:8443, Pay->Core:5432) with drop logging."
+    why: "Explicit allowlists satisfy PCI DSS segmentation and expose lateral probes."
+    rubric:
+      - "Includes ct state established,related accept"
+      - "Proves DMZ->Core direct packet is dropped"
+  - day: 8
+    title: "Internal X.509 Lab CA Hierarchy"
+    is_incident: false
+    task: "Model an offline Root CA, Issuing CA, and 30-day leaf certificate rotation script."
+    why: "Short-lived mTLS certs reduce compromise window and eliminate static shared secrets."
+    rubric:
+      - "Documents Root CA offline storage rule"
+      - "No private keys committed to Git or portfolio/"
+  - day: 9
+    title: "TLS 1.3 Cipher & Protocol Verification"
+    is_incident: false
+    task: "Audit an isolated nginx mTLS endpoint with openssl s_client and disable TLS 1.0/1.1/1.2 weak ciphers."
+    why: "Compliance requires verifiable cryptographic transport posture, not assumptions."
+    rubric:
+      - "Captures handshake output showing TLSv1.3 and client cert requirement"
+      - "Includes remediation for expired cert alarm"
+  - day: 10
+    title: "INCIDENT #2: Expired Intermediate CA Breaks Mobile Payments"
+    is_incident: true
+    severity: "SEV-1"
+    task: "At 02:14 UTC, all DMZ->Payments mTLS calls fail with certificate verify failed. Author containment, recovery, and monitoring memo."
+    why: "Unmonitored certificate expiry is one of the most frequent real-world Tier 0 banking outages."
+    rubric:
+      - "Diagnoses intermediate CA expiry without disabling TLS verification globally"
+      - "Defines staged re-issuance + rollback plan"
+      - "Adds automated 30/14/7-day expiry alerting"
+  - day: 11
+    title: "ISO 20022 pacs.008 Payload Mapping"
+    is_incident: false
+    task: "Annotate a fictional pacs.008 JSON/XML instruction mapping debtor, creditor, amount, currency, and MsgId."
+    why: "Enterprise architects bridge banking domain language and technical payload contracts."
+    rubric:
+      - "Maps mandatory identifiers and amount minor units cleanly"
+      - "Uses fictional IBANs only"
+  - day: 12
+    title: "Idempotency Key State Machine"
+    is_incident: false
+    task: "Design the state transitions (STARTED -> SUCCEEDED / FAILED) and SHA-256 request fingerprint check."
+    why: "Safe client retries prevent double-charging during flaky mobile networks."
+    rubric:
+      - "Rejects reused key with mismatched payload hash"
+      - "Defines retention TTL aligned to dispute window"
+  - day: 13
+    title: "Transactional Outbox Relay Worker"
+    is_incident: false
+    task: "Implement/document a polling worker using FOR UPDATE SKIP LOCKED with partial index."
+    why: "Solves dual-write loss without brittle distributed 2PC locks."
+    rubric:
+      - "Demonstrates safe concurrent workers"
+      - "Includes dead-letter handling after max retries"
+  - day: 14
+    title: "Clearing vs Settlement Runbook"
+    is_incident: false
+    task: "Write a 1-page reconciliation checklist comparing submitted pacs.008 vs received pacs.002 vs camt.053."
+    why: "Operational teams must detect stuck in-flight obligations before settlement cutoff."
+    rubric:
+      - "Defines break-type classification and escalation owner"
+  - day: 15
+    title: "INCIDENT #3: Duplicate Outgoing SEPA Transfers"
+    is_incident: true
+    severity: "SEV-1"
+    task: "A queue consumer restarts mid-batch and emits 420 duplicate payment messages to clearing. Draft incident response and remediation memo."
+    why: "At-least-once brokers inevitably redeliver; architecture must assume replays happen."
+    rubric:
+      - "Halts outbound relay safely and quantifies unique vs duplicate MsgIds"
+      - "Explains recall/reversal coordination (no silent deletion)"
+      - "Introduces consumer deduplication table + unique constraint"
+  - day: 16
+    title: "PostgreSQL Streaming Replication Topology"
+    is_incident: false
+    task: "Diagram Primary -> Sync Standby (AZ-1) -> Async Standby (DR) with WAL archive."
+    why: "Balances RPO=0 durability with realistic inter-site commit latency."
+    rubric:
+      - "States latency impact of synchronous_commit"
+      - "Shows separate backup repo"
+  - day: 17
+    title: "Split-Brain & Fencing ADR"
+    is_incident: false
+    task: "Document quorum + STONITH fencing choices preventing dual-primary writes."
+    why: "Unfenced auto-failover corrupts ledgers permanently."
+    rubric:
+      - "Explains why DNS TTL alone fails"
+      - "Compares 2-node vs 3-node witness quorum"
+  - day: 18
+    title: "Point-in-Time Recovery (PITR) Drill"
+    is_incident: false
+    task: "Draft exact commands to restore a fictional backup to T-15 minutes inside an isolated KVM VM."
+    why: "Untested backups are merely optimistic assumptions."
+    rubric:
+      - "Verifies SHA-256 and checks restored net_cents balance = 0"
+  - day: 19
+    title: "OAuth 2.1 + PKCE Banking Flow"
+    is_incident: false
+    task: "Diagram authorization code + PKCE + short-lived JWT + sender-constrained refresh token flow."
+    why: "Follows RFC 9700 to block token replay and code interception."
+    rubric:
+      - "Marks implicit flow as forbidden"
+      - "Defines token lifetimes and revocation path"
+  - day: 20
+    title: "INCIDENT #4: Dual-Primary Split-Brain After WAN Flap"
+    is_incident: true
+    severity: "SEV-1"
+    task: "A 90-second dark-fiber flap left DC-A and DC-B both accepting writes for 112 accounts. Author triage & reconciliation memo."
+    why: "Split-brain is the hardest database recovery scenario in banking operations."
+    rubric:
+      - "Immediately fences both writers / switches to read-only before reconciliation"
+      - "Uses transaction logs and business reference IDs to reconcile divergent entries"
+      - "Specifies automated quorum + witness fix"
+  - day: 21
+    title: "Immutable Audit Log Hash Chain"
+    is_incident: false
+    task: "Specify append-only audit event schema linking prev_hash -> sha256(event + prev_hash)."
+    why: "Makes log deletion or alteration cryptographically detectable."
+    rubric:
+      - "Excludes PAN/secrets from logged payload"
+      - "Documents external WORM export"
+  - day: 22
+    title: "Kubernetes/k3s Hardening Baseline"
+    is_incident: false
+    task: "Create a Pod Security Restricted + default-deny NetworkPolicy checklist for payment microservices."
+    why: "Default Kubernetes clusters permit unrestricted east-west pod traffic."
+    rubric:
+      - "Disables privileged pods, enforces readOnlyRootFilesystem and non-root UID"
+  - day: 23
+    title: "Broadcom VCF vs Proxmox vs KVM Matrix"
+    is_incident: false
+    task: "Score all three platforms on licensing predictability, live migration, ecosystem maturity, skills, and exit cost."
+    why: "EU banking regulators increasingly scrutinize concentration and vendor lock-in risk."
+    rubric:
+      - "Marks unverified license fees [UNVERIFIED]"
+      - "Recommends fit-for-purpose workload placement"
+  - day: 24
+    title: "Active-Active vs Active-Passive Trade-off"
+    is_incident: false
+    task: "Classify 6 banking services into Active-Active vs Active-Passive with CAP rationale."
+    why: "Blindly choosing Active-Active for stateful balances multiplies split-brain risk."
+    rubric:
+      - "Justifies CP posture for core balances"
+  - day: 25
+    title: "INCIDENT #5: Ransomware Alert on Jump Host & Audit Tampering"
+    is_incident: true
+    severity: "SEV-1"
+    task: "EDR flags suspicious lateral SSH attempts from an admin bastion and a 4-minute gap in central logs. Draft containment memo."
+    why: "DORA requires rapid containment, clean forensic preservation, and formal regulatory notification timelines."
+    rubric:
+      - "Isolates bastion without destroying volatile forensic evidence"
+      - "Triggers immutable offline backup verification and credential rotation"
+      - "Flags EU DORA major-incident reporting assessment (exact national deadlines [UNVERIFIED])"
+  - day: 26
+    title: "EU DORA Control Traceability Table"
+    is_incident: false
+    task: "Map 10 Nordic Meridian Bank controls to DORA pillars (ICT Risk, Incident Mgmt, Testing, Third-Party)."
+    why: "Architects translate legal texts into concrete auditable engineering deliverables."
+    rubric:
+      - "Marks any unverified article cross-reference [UNVERIFIED]"
+  - day: 27
+    title: "BCBS 239 Risk Data Lineage Graph"
+    is_incident: false
+    task: "Trace data flow from Core Ledger -> Outbox -> Risk Warehouse -> Regulatory Report."
+    why: "Eliminates undocumented spreadsheet hops that fail supervisor inspections."
+    rubric:
+      - "Identifies reconciliation checkpoints at every hop"
+  - day: 28
+    title: "5-Year On-Prem FinOps TCO Workbook"
+    is_incident: false
+    task: "Estimate compute, storage, power, licensing, backups, and staff hours for peak TPS + 40% headroom."
+    why: "Architecture proposals without credible cost numbers fail executive review."
+    rubric:
+      - "Explicitly labels assumptions and marks unverified prices [UNVERIFIED]"
+  - day: 29
+    title: "Strangler-Fig Legacy Core Migration Plan"
+    is_incident: false
+    task: "Design a 3-wave cutover for moving Retail Standing Orders off a monolith with shadow-mode verification."
+    why: "Incremental validation minimizes downtime and customer harm."
+    rubric:
+      - "Defines shadow diff check, kill switch, and rollback time"
+  - day: 30
+    title: "INCIDENT #6: Peak Payroll Friday Latency Collapse & ARB Postmortem"
+    is_incident: true
+    severity: "SEV-1"
+    task: "At 08:55 on payroll Friday, synchronous DB replication saturates WAN links and p99 API latency spikes from 45 ms to 12 s. Deliver executive postmortem & architecture fix."
+    why: "Combines capacity planning, replication trade-offs, backpressure, and executive communication."
+    rubric:
+      - "Identifies sync-commit queueing and missing backpressure/rate limiting"
+      - "Separates immediate stabilization from long-term architecture changes"
+      - "Updates Nordic Meridian Bank portfolio completeness checklist"

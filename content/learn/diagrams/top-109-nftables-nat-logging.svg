@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">Stateful nftables Hooks, NAT and Rate-Limited Drop Logging</title>
+  <desc id="desc">Diagram showing a packet passing through nftables prerouting, forward filter hook with default-drop policy and rate-limited drop logging, and postrouting masquerade NAT inside an isolated router namespace.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Stateful nftables Hooks, NAT &amp; Drop Logging</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Packet journey inside an isolated router namespace · Rate-limit logs to avoid filling /var/log</text>
+
+  <!-- Stage 1 -->
+  <rect x="28" y="84" width="166" height="106" rx="6" fill="#f7f8fa" stroke="#475569" stroke-width="1.5"/>
+  <text x="42" y="106" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">1. Prerouting Hook</text>
+  <text x="42" y="126" font-family="DejaVu Sans Mono, monospace" font-size="8.8" fill="#0b3b66">type nat priority -100</text>
+  <text x="42" y="144" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Optional DNAT rewrite</text>
+  <text x="42" y="160" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">before route lookup</text>
+  <text x="42" y="177" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#64748b">conntrack tracks flow</text>
+
+  <line x1="194" y1="137" x2="226" y2="137" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="226,132 236,137 226,142" fill="#0b3b66"/>
+
+  <!-- Stage 2 -->
+  <rect x="236" y="72" width="292" height="130" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="2"/>
+  <text x="252" y="95" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#0b3b66">2. Forward Filter Hook (policy drop)</text>
+  <text x="252" y="116" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#047857">1) ct state established,related accept</text>
+  <text x="252" y="133" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#b91c1c">2) ct state invalid drop</text>
+  <text x="252" y="150" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#047857">3) Explicit saddr/daddr/dport accept</text>
+  <text x="252" y="167" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#b91c1c">4) limit rate 5/minute log prefix "DROP:"</text>
+  <text x="252" y="184" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#b91c1c">5) counter drop</text>
+
+  <line x1="528" y1="137" x2="560" y2="137" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="560,132 570,137 560,142" fill="#0b3b66"/>
+
+  <!-- Stage 3 -->
+  <rect x="570" y="84" width="222" height="106" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="584" y="106" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#047857">3. Postrouting Hook (NAT)</text>
+  <text x="584" y="126" font-family="DejaVu Sans Mono, monospace" font-size="8.8" fill="#0f172a">type nat priority 100</text>
+  <text x="584" y="144" font-family="DejaVu Sans Mono, monospace" font-size="8.8" fill="#047857">oifname "veth-wan" masquerade</text>
+  <text x="584" y="162" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Rewrites source IP on egress</text>
+  <text x="584" y="177" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#64748b">Use SNAT for static IPs</text>
+
+  <!-- Footer -->
+  <rect x="28" y="220" width="764" height="64" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="243" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#0f172a">Why Rate-Limit Drop Logs?</text>
+  <text x="44" y="261" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#334155">Unthrottled drop logging during a port scan can flood journald and fill disk. Pair `limit rate 5/minute` with an unthrottled `counter` so counts stay exact.</text>
+  <text x="44" y="275" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#64748b">Syntax check safely before loading with: nft -c -f &lt;file&gt;</text>
+</svg>

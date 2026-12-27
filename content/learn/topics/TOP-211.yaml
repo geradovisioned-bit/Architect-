@@ -1,0 +1,433 @@
+schema_version: "1.0"
+id: "TOP-211"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "IAM & Audit"
+title: "Sender-Constrained Tokens (mTLS / DPoP)"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Eliminate stolen-token replay risk in banking APIs by binding OAuth access tokens to a client's private key using **mTLS certificate-bound tokens (RFC 8705)** or **DPoP proof-of-possession (RFC 9449)**, and verify `cnf` thumbprints reliably at the API layer."
+  prerequisites:
+    - "Understanding of TLS 1.3 & mTLS handshakes (TOP-111) and OAuth 2.0 Security BCP / RFC 9700 (TOP-210)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline thumbprint/proof verification lab)."
+  why_bank_cares: "A normal **bearer token** works like cash: if an attacker steals it from a proxy log, browser bug, or compromised pod, they can spend it from anywhere on the internet until it expires. **Sender-constrained tokens** work like a chip card requiring your private key: a stolen token alone returns **HTTP 401**."
+  concepts:
+    - heading: "1. Bearer tokens vs sender-constrained tokens"
+      body: "With a **bearer token** (`Authorization: Bearer <jwt>`), the API asks only *'Is this JWT valid?'*. With a **sender-constrained token**, the API asks two questions: *'Is this JWT valid?'* **AND** *'Did the caller prove possession of the exact private key recorded inside the token's `cnf` claim?'*."
+    - heading: "2. The `cnf` (confirmation) claim"
+      body: "When the Authorization Server issues a bound token, it embeds a **cryptographic hash (thumbprint)** of the client's public key or certificate inside the JWT's `cnf` claim — so the API can verify ownership without storing session state."
+    - heading: "3. Option A — mTLS certificate-bound tokens (RFC 8705)"
+      body: "Best for **server-to-server** and Open Banking partner APIs. The client presents an X.509 client certificate during the mTLS handshake. The AS stores its SHA-256 thumbprint in `cnf.x5t#S256`. On every API call, the API hashes the live mTLS peer cert and rejects any mismatch."
+    - heading: "4. Option B — DPoP (RFC 9449)"
+      body: "Best for **SPAs, browsers, and mobile apps** where managing client X.509 certificates is hard. The client generates a key pair locally and sends a fresh signed **`DPoP` HTTP header** (binding `htm` = HTTP method, `htu` = target URI, `jti` = unique ID, `iat` = timestamp, and `ath` = hash of access token) on each call. The AS embeds the public key JWK thumbprint in `cnf.jkt`."
+    - heading: "5. Reverse-proxy trust caveat (critical banking pitfall)"
+      body: "If TLS terminates at an ingress proxy/WAF before reaching the backend API, the API cannot see the client certificate directly. Only accept a forwarded certificate header (e.g., `X-Client-Cert`) if the proxy **strips client-supplied values** and connects over trusted internal mTLS/network isolation."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Choosing mTLS vs DPoP"
+    scenario: "Nordic Meridian Bank secures two channels: (A) a backend partner bank calling the SEPA payment API, and (B) a retail customer SPA checking balances."
+    steps:
+      - "Step 1: Channel A (backend partner bank) uses **mTLS (RFC 8705)** — hardware/HSM-backed client cert, `cnf.x5t#S256` checked on every payment call."
+      - "Step 2: Channel B (browser SPA) uses **DPoP (RFC 9449)** — non-extractable WebCrypto key pair, fresh `DPoP` proof per request with `htm`, `htu`, `jti`, `ath` checks, `cnf.jkt` verified by API."
+      - "Step 3: Negative test — copy the exact valid access token onto a second laptop without the private key and replay it. Both APIs return **HTTP 401**."
+      - "Step 4: Monitor `cnf_mismatch` and `dpop_replay_jti` metrics in audit logs as high-severity token-theft indicators."
+  diagram_path: "diagrams/top-211-sender-constrained-tokens.svg"
+  diagram_caption: "Figure 1: Bearer token replay succeeds for attackers, whereas mTLS (x5t#S256) and DPoP (jkt) cnf bindings reject stolen tokens with HTTP 401."
+  common_mistakes:
+    - "Accepting `Authorization: Bearer` as a silent fallback on an API meant to enforce mTLS or DPoP."
+    - "Forgetting to strip spoofed `X-Client-Cert` / `SSL-Client-Cert` headers at the edge proxy."
+    - "Skipping `htm` (method), `htu` (URL), `jti` (replay cache), or `ath` (token hash) checks in DPoP proofs."
+    - "Reusing the exact same DPoP key pair across unrelated origins or logging raw proof headers."
+    - "Binding access tokens with mTLS while leaving refresh tokens unbound."
+  key_terms:
+    - "TERM-BEARER-TOKEN"
+    - "TERM-CNF-CLAIM"
+    - "TERM-DPOP"
+    - "TERM-RFC-8705"
+    - "TERM-SENDER-CONSTRAINED"
+  summary:
+    - "Bearer tokens act like cash; sender-constrained tokens bind the JWT to a private key via the `cnf` claim."
+    - "Use **mTLS (RFC 8705, `x5t#S256`)** for server-to-server APIs and **DPoP (RFC 9449, `jkt`)** for SPAs and mobile apps."
+    - "Always disable Bearer fallback and sanitize forwarded certificate headers at the TLS-terminating proxy."
+  sources:
+    - title: "IETF RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens"
+      url: "https://datatracker.ietf.org/doc/html/rfc8705"
+      status: "Verified"
+      cost: "Free"
+    - title: "IETF RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+      url: "https://datatracker.ietf.org/doc/html/rfc9449"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python offline simulator inside `/tmp/sender_constrained_lab` that verifies `cnf.x5t#S256` (mTLS thumbprint) and `cnf.jkt` + `htm`/`htu`/`jti`/`ath` (DPoP checks), proving legitimate clients receive `200 OK` while stolen-token and wrong-URL replays return `401`."
+  time_needed: "45 minutes (create verifier + valid mTLS/DPoP checks + replay/spoof negative tests + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/sender_constrained_lab`)."
+    software:
+      - "Python 3.11+ standard library (`base64`, `hashlib`, `json`, `hmac`)"
+  isolation_warning: "Runs completely offline with synthetic test certificates and keys in `/tmp/sender_constrained_lab` — never touches `/etc/ssl` or live APIs."
+  setup:
+    - "Create `/tmp/sender_constrained_lab`."
+  steps:
+    - step: 1
+      title: "Verify RFC 8705 mTLS `x5t#S256` thumbprint matching vs attacker replay"
+      command: |
+        mkdir -p /tmp/sender_constrained_lab && python3 - <<'PY'
+        import base64, hashlib
+        def thumbprint(cert_bytes: bytes) -> str:
+            return base64.urlsafe_b64encode(hashlib.sha256(cert_bytes).digest()).rstrip(b'=').decode()
+        real_cert = b'MOCK_CLIENT_CERT_DER_NORDIC_01'
+        attacker_cert = b'MOCK_ATTACKER_CERT_DER_EVIL_99'
+        token = {'sub': 'partner-bank-1', 'cnf': {'x5t#S256': thumbprint(real_cert)}}
+        def api_check(tok, peer_cert):
+            return 200 if peer_cert and thumbprint(peer_cert) == tok['cnf']['x5t#S256'] else 401
+        print('REAL_CLIENT:', api_check(token, real_cert))
+        print('STOLEN_NO_CERT:', api_check(token, None))
+        print('STOLEN_WRONG_CERT:', api_check(token, attacker_cert))
+        PY
+      expected_output: "Prints 'REAL_CLIENT: 200', 'STOLEN_NO_CERT: 401', and 'STOLEN_WRONG_CERT: 401' (not yet run on your host)."
+    - step: 2
+      title: "Simulate DPoP proof checks (`jkt`, `htm`, `htu`, `ath`, and `jti` replay cache)"
+      command: |
+        python3 - <<'PY'
+        import base64, hashlib
+        b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+        jkt = b64u(hashlib.sha256(b'{"crv":"P-256","kty":"EC","x":"AA","y":"BB"}').digest())
+        access_tok = 'at-demo-123'
+        ath = b64u(hashlib.sha256(access_tok.encode()).digest())
+        seen_jti = set()
+        def verify_dpop(proof, method, uri, tok, expected_jkt):
+            if proof['jkt'] != expected_jkt: return 401
+            if proof['htm'] != method or proof['htu'] != uri: return 401
+            if proof['ath'] != b64u(hashlib.sha256(tok.encode()).digest()): return 401
+            if proof['jti'] in seen_jti: return 401
+            seen_jti.add(proof['jti'])
+            return 200
+        good = {'jkt': jkt, 'htm': 'POST', 'htu': 'https://api.bank.test/pay', 'ath': ath, 'jti': 'id-001'}
+        print('GOOD_CALL:', verify_dpop(good, 'POST', 'https://api.bank.test/pay', access_tok, jkt))
+        print('REPLAY_SAME_JTI:', verify_dpop(good, 'POST', 'https://api.bank.test/pay', access_tok, jkt))
+        wrong_uri = dict(good, jti='id-002', htu='https://api.bank.test/admin')
+        print('WRONG_HTU:', verify_dpop(wrong_uri, 'POST', 'https://api.bank.test/pay', access_tok, jkt))
+        PY
+      expected_output: "Prints 'GOOD_CALL: 200', 'REPLAY_SAME_JTI: 401', and 'WRONG_HTU: 401' (not yet run on your host)."
+    - step: 3
+      title: "Confirm proxy header-spoofing block rule"
+      command: |
+        python3 - <<'PY'
+        def ingress_sanitize(incoming_headers, verified_tls_peer_fp):
+            h = {k: v for k, v in incoming_headers.items() if k.lower() != 'x-client-cert-sha256'}
+            if verified_tls_peer_fp:
+                h['X-Client-Cert-SHA256'] = verified_tls_peer_fp
+            return h
+        spoofed = {'X-Client-Cert-SHA256': 'FAKE_VICTIM_FP', 'Authorization': 'DPoP xyz'}
+        print('SANITIZED_NO_TLS_CERT:', ingress_sanitize(spoofed, None))
+        PY
+      expected_output: "Prints sanitized headers with the spoofed X-Client-Cert-SHA256 stripped (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/sender_constrained_lab"
+    expected_output: "Confirms /tmp/sender_constrained_lab exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/sender_constrained_lab"
+    note: "Deletes only the disposable /tmp/sender_constrained_lab directory."
+  injected_fault:
+    title: "Silent Bearer Fallback Defeats mTLS Binding"
+    broken_snippet: |
+      # API middleware migration flag left ON in production:
+      if (req.clientCertThumbprint) {
+        verifyCnfMatch(token, req.clientCertThumbprint);
+      } else {
+        // Temporary fallback for "legacy clients":
+        allowAsBearer(token);
+      }
+    symptom: "Attacker steals an mTLS-bound token, connects over plain TLS **without presenting any client cert**, skips the `if` branch, and gets `200 OK`."
+    diagnosis_prompt: "Why does the `else` fallback completely erase RFC 8705 protection, and how should the middleware fail?"
+    fix: "Remove `allowAsBearer()` for any token carrying a `cnf` claim (and enforce fail-closed: **if `cnf` is present OR route requires sender-constraining, missing client cert/proof MUST return HTTP 401**)."
+
+practical:
+  title: "mTLS vs DPoP Binding Architecture Decision Note (Nordic Meridian Bank)"
+  brief: "Draft a concise architecture note comparing **mTLS (RFC 8705)** vs **DPoP (RFC 9449)** for Nordic Meridian Bank's (1) partner-bank SEPA API, (2) internal microservice-to-ledger API, and (3) retail customer browser SPA. Specify the exact `cnf` claim format, proof checks, reverse-proxy header rule, and fail-closed HTTP status code on mismatch."
+  constraints:
+    - "No silent Bearer fallback allowed."
+    - "Address certificate/key rotation cleanly without outage."
+    - "Include one concrete alert metric for stolen-token attempts."
+  deliverables:
+    - "Channel-by-channel selection table (mTLS vs DPoP)."
+    - "Verification checklist (AS side + API side + Proxy side)."
+    - "Rotation & alerting rule."
+  rubric:
+    - criterion: "Selects mTLS (RFC 8705) for server-to-server/partner APIs and DPoP (RFC 9449) for browser SPA with clear rationale"
+      points: 25
+    - criterion: "Exact `cnf` claim formats (`x5t#S256` and `jkt`) plus DPoP claims (`htm`, `htu`, `jti`, `iat`, `ath`)"
+      points: 25
+    - criterion: "Reverse-proxy header stripping & trusted ingress isolation rule"
+      points: 20
+    - criterion: "Fail-closed HTTP 401 enforcement with zero silent Bearer fallback"
+      points: 15
+    - criterion: "Rotation strategy & high-severity `cnf_mismatch` / replay alerting"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Channel Selection**
+    - **Partner-bank SEPA API & Internal Ledger API:** **mTLS (RFC 8705)** — hardware/HSM-backed X.509 certs, `cnf: { "x5t#S256": "<base64url SHA-256 cert thumbprint>" }`.
+    - **Retail Customer Browser SPA:** **DPoP (RFC 9449)** — ephemeral non-extractable WebCrypto key pair, `cnf: { "jkt": "<base64url SHA-256 JWK thumbprint>" }`.
+
+    **2. Mandatory Checks (Fail-Closed -> HTTP 401)**
+    - **mTLS API:** Require client cert; hash peer cert DER; match `cnf.x5t#S256`. Reject any `cnf`-bearing token lacking a client cert.
+    - **DPoP API:** Require `Authorization: DPoP <token>` + `DPoP: <proof-jwt>`; validate proof signature, `cnf.jkt`, `htm` (method), `htu` (exact URI without query/fragment), `ath` (SHA-256 of access token), `iat` freshness window, and single-use `jti` replay cache.
+    - **Edge Proxy:** Always strip untrusted incoming `X-Client-Cert*` headers before injecting the verified TLS peer fingerprint over internal mTLS.
+
+    **3. Rotation & Alerting**
+    Overlap old/new partner certs cleanly (client acquires new tokens with new cert before retiring old one). Emit immediate high-severity alerts on `cnf_thumbprint_mismatch` or `dpop_jti_replay` spikes — these directly signal stolen-token replay attempts.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T211-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Bearer Token Analogy"
+      prompt: "Why is a plain OAuth Bearer token risky for high-value banking APIs?"
+      options:
+        - "It acts like cash — anyone who steals the token string can replay it until it expires"
+        - "It only works with mTLS"
+        - "It cannot be sent over HTTPS"
+        - "It expires in 1 millisecond"
+      correct_index: 0
+      explanation: "Sender-constraining binds tokens to a private key so theft alone is useless."
+    - id: "T211-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "mTLS Claim"
+      prompt: "Which `cnf` member holds the SHA-256 certificate thumbprint in RFC 8705 (mTLS)?"
+      options:
+        - "`x5t#S256`"
+        - "`jkt`"
+        - "`md5`"
+        - "`sub`"
+      correct_index: 0
+      explanation: "`x5t#S256` stores the base64url SHA-256 hash of the DER-encoded client certificate."
+    - id: "T211-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "DPoP Claim"
+      prompt: "Which `cnf` member holds the JWK public-key thumbprint in RFC 9449 (DPoP)?"
+      options:
+        - "`jkt`"
+        - "`x5t#S256`"
+        - "`iss`"
+        - "`aud`"
+      correct_index: 0
+      explanation: "`jkt` binds the access token to the client's DPoP public key."
+    - id: "T211-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Choosing mTLS vs DPoP"
+      prompt: "Which sender-constraining method fits a customer-facing browser SPA best?"
+      options:
+        - "DPoP (RFC 9449) using a local non-extractable WebCrypto key pair"
+        - "Installing a banking X.509 client cert on every customer's browser manually"
+        - "Plain Bearer token in URL query string"
+        - "Basic HTTP Auth"
+      correct_index: 0
+      explanation: "DPoP brings proof-of-possession to browsers and mobile apps without X.509 UX pain."
+    - id: "T211-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "DPoP Replay"
+      prompt: "An attacker captures both a valid `Authorization: DPoP` token AND its `DPoP` proof header from a `GET /balance` call, then tries to replay it on `POST /transfer`. Which proof claims stop it?"
+      options:
+        - "`htm` (HTTP method), `htu` (exact target URI), and single-use `jti` (replay cache)"
+        - "`sub` only"
+        - "`exp` of 24 hours"
+        - "CSS headers"
+      correct_index: 0
+      explanation: "Method, URL, token hash (`ath`), freshness (`iat`), and unique `jti` lock each proof to one call."
+    - id: "T211-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Missing Client Cert"
+      prompt: "A stolen token contains `cnf.x5t#S256`, and the attacker sends it over standard TLS without a client certificate. Correct API status code?"
+      options:
+        - "HTTP `401 Unauthorized` (fail closed)"
+        - "HTTP `200 OK` via Bearer fallback"
+        - "HTTP `302 Redirect`"
+        - "HTTP `500` after paying"
+      correct_index: 0
+      explanation: "Never fall back to Bearer when a token is sender-constrained."
+    - id: "T211-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Proxy Header Spoofing"
+      prompt: "An external attacker sends a fake `X-Client-Cert-SHA256: <victim-hash>` header to your TLS-terminating proxy. What MUST the proxy do?"
+      options:
+        - "Unconditionally strip any client-supplied cert header before setting the verified TLS peer fingerprint"
+        - "Trust the client header if it looks hex"
+        - "Append both headers"
+        - "Forward it directly"
+      correct_index: 0
+      explanation: "Untrusted forwarded identity headers completely bypass mTLS binding."
+    - id: "T211-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Cert Rotation"
+      prompt: "A partner bank rotates its mTLS client certificate, and suddenly existing cached access tokens start returning `401`. Why?"
+      options:
+        - "The old tokens' `cnf.x5t#S256` matches the OLD cert thumbprint, not the newly presented cert"
+        - "PostgreSQL ran out of WAL"
+        - "DNS expired"
+        - "DPoP broke TLS"
+      correct_index: 0
+      explanation: "When rotating a client cert, obtain a fresh token bound to the new certificate."
+    - id: "T211-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "ath Claim"
+      prompt: "What does the `ath` claim inside a DPoP proof protect against?"
+      options:
+        - "Swapping a proof generated for one access token onto a different access token"
+        - "Clock skew over 1 year"
+        - "Slow SSDs"
+        - "Open redirectors"
+      correct_index: 0
+      explanation: "`ath` is the base64url SHA-256 hash of the exact access token accompanying the proof."
+    - id: "T211-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-211` mock verifier workspace?"
+      options:
+        - "rm -rf /tmp/sender_constrained_lab"
+        - "rm -rf /etc/ssl/certs"
+        - "rm -rf /usr/lib/python3"
+        - "systemctl stop ssh"
+      correct_index: 0
+      explanation: "Clean up only `/tmp/sender_constrained_lab`."
+
+    - id: "T211-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "RFC 8705"
+      prompt: "Which standard defines OAuth 2.0 Mutual-TLS certificate-bound access tokens?"
+      options:
+        - "RFC 8705"
+        - "RFC 7636"
+        - "RFC 1918"
+        - "BCBS 239"
+      correct_index: 0
+      explanation: "RFC 8705 is standard for server-to-server and Open Banking APIs."
+    - id: "T211-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "RFC 9449"
+      prompt: "Which standard defines DPoP (Demonstrating Proof of Possession)?"
+      options:
+        - "RFC 9449"
+        - "RFC 8705"
+        - "RFC 9207"
+        - "PCI DSS v4.0.1"
+      correct_index: 0
+      explanation: "RFC 9449 enables application-layer proof-of-possession using ephemeral asymmetric keys."
+    - id: "T211-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "cnf Meaning"
+      prompt: "What does the JWT `cnf` claim stand for?"
+      options:
+        - "Confirmation — confirming which cryptographic key or certificate is allowed to use the token"
+        - "Configuration"
+        - "Confidence"
+        - "Connection-name-field"
+      correct_index: 0
+      explanation: "`cnf` is defined in RFC 7800 for proof-of-possession key confirmation."
+    - id: "T211-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DPoP Refresh Binding"
+      prompt: "When a public client requests a refresh token using DPoP, what does binding the refresh token to the same DPoP key prevent?"
+      options:
+        - "An attacker who steals the refresh token from minting fresh access tokens without the private key"
+        - "Database deadlocks"
+        - "DNS spoofing"
+        - "Browser timeouts"
+      correct_index: 0
+      explanation: "Binding refresh tokens closes silent long-term account takeover."
+    - id: "T211-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Auth Scheme Header"
+      prompt: "Which `Authorization` scheme signals a DPoP-bound access token?"
+      options:
+        - "`Authorization: DPoP <access_token>`"
+        - "`Authorization: Basic <access_token>`"
+        - "`Authorization: Plain <access_token>`"
+        - "`Cookie: bearer=<token>`"
+      correct_index: 0
+      explanation: "Using the `DPoP` scheme avoids confusing bearer and proof-of-possession tokens."
+    - id: "T211-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Server-to-Server Choice"
+      prompt: "Two European banks connect backend-to-backend over an existing private PKI with HSM client certs. Preferred token binding?"
+      options:
+        - "mTLS certificate-bound tokens (RFC 8705)"
+        - "Plain Bearer tokens"
+        - "Cookies"
+        - "HTTP query strings"
+      correct_index: 0
+      explanation: "mTLS pairs naturally with existing enterprise PKI and HSMs."
+    - id: "T211-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Private Key Exposure"
+      prompt: "In a browser SPA using DPoP, how should the WebCrypto private key be stored?"
+      options:
+        - "Non-extractable key inside browser WebCrypto / IndexedDB handle so scripts cannot read raw private key bytes"
+        - "Plaintext inside `localStorage`"
+        - "Hardcoded in Git"
+        - "Sent in the JWT payload"
+      correct_index: 0
+      explanation: "Non-extractable keys make exfiltrating the private key far harder."
+    - id: "T211-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Security Alert Signal"
+      prompt: "A sudden spike of `401 cnf_thumbprint_mismatch` events hits the Payments API from an unknown IP. Meaning?"
+      options:
+        - "Likely active replay of a leaked/stolen access token — investigate source IP, token origin, and revoke affected client/session"
+        - "Normal weekend traffic"
+        - "Backup verification succeeded"
+        - "Disable alerts"
+      correct_index: 0
+      explanation: "Sender-constraining turns silent theft into a visible, blocked alert signal."
+    - id: "T211-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Clock Skew"
+      prompt: "DPoP proofs start failing `iat` freshness checks after a server reboot. First thing to check?"
+      options:
+        - "Host NTP / `chrony` time synchronization between client, AS, and API servers"
+        - "PostgreSQL indexes"
+        - "Disk checksums"
+        - "SVG dimensions"
+      correct_index: 0
+      explanation: "Short `iat` windows need synchronized clocks across API nodes."
+    - id: "T211-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "No Silent Fallback"
+      prompt: "During an mTLS rollout, a team wants to keep a global flag allowing Bearer tokens on the same Payments endpoint indefinitely. Good idea?"
+      options:
+        - "No — migrate clients on a deadline and reject unbound tokens fail-closed so attackers cannot simply downgrade"
+        - "Yes — leave it forever"
+        - "Only allow Bearer on POST /transfer"
+        - "Turn off TLS"
+      correct_index: 0
+      explanation: "Permanent downgrade paths defeat the security guarantee."

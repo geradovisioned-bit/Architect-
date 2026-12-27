@@ -1,0 +1,451 @@
+schema_version: "1.0"
+id: "TOP-104"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Core Integrity"
+title: "ACID Isolation Levels, MVCC & Write-Skew Anomalies"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Compare PostgreSQL's isolation levels, reproduce a real write-skew overdraft bug under snapshot reads, and fix it cleanly with `SERIALIZABLE` retries or deterministic row locks."
+  prerequisites:
+    - "Completed LES-101 (Double-Entry Ledger Integrity in PostgreSQL)."
+    - "Ability to open two parallel `psql` terminals connected to KVM guest `ea-lab-pg01`."
+  why_bank_cares: "A single-user test almost never catches race conditions. In production, thousands of payments, card holds, and transfers hit the ledger in the same millisecond. Choosing the wrong isolation level lets two valid-looking withdrawals run in parallel and push a customer account below zero."
+  concepts:
+    - heading: "1. How MVCC keeps readers and writers fast"
+      body: "MVCC (Multi-Version Concurrency Control) saves multiple versions of a row instead of overwriting it in place. When Transaction A updates a balance row, readers in Transaction B still see the older committed snapshot. That makes reads fast because readers do not block writers, and writers do not block readers."
+    - heading: "2. The three isolation levels PostgreSQL actually enforces"
+      body: "The SQL standard names four levels, including `READ UNCOMMITTED`. In PostgreSQL, `READ UNCOMMITTED` behaves like `READ COMMITTED`, so dirty reads (seeing another transaction's uncommitted changes) never happen. The three distinct levels are `READ COMMITTED` (each statement sees a fresh snapshot), `REPEATABLE READ` (one snapshot for the whole transaction — PostgreSQL's snapshot isolation), and `SERIALIZABLE` (strictest level, behaving as if transactions ran one after another)."
+    - heading: "3. Why REPEATABLE READ still allows write skew"
+      body: "Write skew happens when two transactions read the same starting snapshot, each checks a rule that passes on its own, and each writes a different row (or inserts a new posting row). Because neither transaction modifies the exact same existing row, snapshot isolation lets BOTH commit. The combined result breaks a banking rule such as 'balance must stay >= 0'."
+    - heading: "4. How SERIALIZABLE (SSI) catches write skew"
+      body: "PostgreSQL implements `SERIALIZABLE` using SSI (Serializable Snapshot Isolation). It records lightweight `SIReadLock` markers on rows and indexes a transaction reads. If two parallel transactions form a dangerous read-write conflict cycle, PostgreSQL aborts one at `COMMIT` with SQLSTATE `40001` (`serialization_failure`). The client must retry the whole transaction safely from `BEGIN`."
+    - heading: "5. Choosing between SERIALIZABLE and SELECT ... FOR UPDATE"
+      body: "Use `SELECT ... FOR UPDATE` on the parent `accounts` row (always sorted by ascending `account_id`) when you want hot accounts to queue briefly without retry spikes. Use `SERIALIZABLE` plus idempotent retry loops when business checks span multiple tables or rows that cannot be locked easily through one parent row."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Two EUR 80.00 ATM Withdrawals"
+    scenario: "Account A holds EUR 100.00 (`10000` cents). At the exact same moment, ATM 1 and Card Payment 2 each try to withdraw EUR 80.00 (`8000` cents)."
+    steps:
+      - "Under `READ COMMITTED` (or `REPEATABLE READ`) without locking: TX-1 sums `ledger_postings`, sees `10000 >= 8000`. TX-2 does the same, also sees `10000 >= 8000`."
+      - "TX-1 inserts a new `-8000` posting row and commits. TX-2 inserts a DIFFERENT new `-8000` posting row and commits. Neither overwrote the same row, so PostgreSQL sees zero write conflict."
+      - "Final balance is `-6000` cents (`-EUR 60.00`) — an illegal overdraft!"
+      - "Repeat under `SERIALIZABLE`: both transactions record `SIReadLock` markers while summing postings. TX-1 commits first. When TX-2 calls `COMMIT`, PostgreSQL detects the conflict and aborts TX-2 with SQLSTATE `40001`."
+      - "TX-2's client retries from `BEGIN`, now reads the updated balance of `2000` cents (`EUR 20.00`), and cleanly declines the EUR 80.00 withdrawal."
+  diagram_path: "diagrams/top-104-mvcc-write-skew.svg"
+  diagram_caption: "Figure 1: Side-by-side timeline comparing an unsafe READ COMMITTED write-skew overdraft against safe SERIALIZABLE detection with SQLSTATE 40001."
+  common_mistakes:
+    - "Assuming `REPEATABLE READ` stops write skew — it does NOT in PostgreSQL's snapshot isolation."
+    - "Enabling `SERIALIZABLE` in the database without adding a retry loop for SQLSTATE `40001` in application code."
+    - "Wrapping only the `SELECT` in `SERIALIZABLE` and running the `INSERT` in a second transaction (breaks protection)."
+    - "Forgetting to lock `accounts` in sorted `account_id` order when using `SELECT ... FOR UPDATE`, causing deadlocks."
+    - "Thinking PostgreSQL allows dirty reads when someone writes `SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED`."
+  key_terms:
+    - "TERM-ACID"
+    - "TERM-DIRTY-READ"
+    - "TERM-MVCC"
+    - "TERM-READ-COMMITTED"
+    - "TERM-REPEATABLE-READ"
+    - "TERM-SERIALIZABLE"
+    - "TERM-SIREAD-LOCK"
+    - "TERM-SNAPSHOT-ISOLATION"
+    - "TERM-SQLSTATE-40001"
+    - "TERM-SSI"
+    - "TERM-WRITE-SKEW"
+  summary:
+    - "MVCC gives readers consistent snapshots without blocking writers, and PostgreSQL never permits dirty reads."
+    - "Both `READ COMMITTED` and `REPEATABLE READ` allow write skew when checks inspect rows that do not collide on updates."
+    - "Fix write skew with `SERIALIZABLE` (plus retry logic on SQLSTATE `40001`) or sorted `SELECT ... FOR UPDATE` on parent account rows."
+    - "Always test concurrency anomalies with two real parallel sessions inside your KVM lab VM."
+  sources:
+    - title: "PostgreSQL 17 Documentation — Section 13.2 (Transaction Isolation)"
+      url: "https://www.postgresql.org/docs/17/transaction-iso.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "PostgreSQL 17 Documentation — Section 13.2.3 (Serializable Isolation Level)"
+      url: "https://www.postgresql.org/docs/17/transaction-iso.html#XACT-SERIALIZABLE"
+      status: "Verified"
+      cost: "Free"
+    - title: "PostgreSQL 17 Documentation — Appendix A (Error Code 40001 serialization_failure)"
+      url: "https://www.postgresql.org/docs/17/errcodes-appendix.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Reproduce a real write-skew overdraft across two parallel `psql` sessions inside KVM guest `ea-lab-pg01`, then confirm `SERIALIZABLE` rejects the second withdrawal with SQLSTATE `40001`."
+  time_needed: "90 minutes (setup + two-terminal race reproduction + SERIALIZABLE fix + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (32 cores, 64 GB RAM, 1 TB SSD). Lab guest `ea-lab-pg01`: 2 vCPU, 4 GB RAM, 20 GB qcow2 disk."
+    software:
+      - "Ubuntu 24.04 LTS (host and guest)"
+      - "PostgreSQL 17 (`postgresql-17`, `postgresql-client-17`) inside `ea-lab-pg01`"
+      - "Two SSH terminal windows connected to `ea-lab-pg01`"
+  isolation_warning: "Run strictly inside KVM guest `ea-lab-pg01` using disposable database `meridian_iso_lab`."
+  setup:
+    - "Open Terminal 1 and Terminal 2, both SSHed into `labuser@192.168.122.21`."
+    - "Ensure `meridian_iso_lab` does not collide with earlier lessons."
+  steps:
+    - step: 1
+      title: "Create disposable isolation lab schema with EUR 100.00 seed"
+      command: |
+        ssh labuser@192.168.122.21 "createdb meridian_iso_lab && psql -v ON_ERROR_STOP=1 -d meridian_iso_lab" <<'SQL'
+        CREATE TABLE demo_postings (
+          id SERIAL PRIMARY KEY,
+          account_code TEXT NOT NULL,
+          delta_cents BIGINT NOT NULL CHECK (delta_cents <> 0),
+          note TEXT NOT NULL
+        );
+        INSERT INTO demo_postings (account_code, delta_cents, note) VALUES ('ACCT-A', 10000, 'seed-balance');
+        SQL
+      expected_output: "CREATE TABLE, INSERT 0 1 (not yet run on your host)."
+    - step: 2
+      title: "Reproduce write skew under REPEATABLE READ (run T1 and T2 interleaved)"
+      command: |
+        # Terminal 1:
+        psql -d meridian_iso_lab -c "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT SUM(delta_cents) FROM demo_postings WHERE account_code='ACCT-A';"
+        # Terminal 2 (while Terminal 1 is still open):
+        psql -d meridian_iso_lab -c "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT SUM(delta_cents) FROM demo_postings WHERE account_code='ACCT-A';"
+        # Both see 10000. Now BOTH insert -8000 and COMMIT in their open interactive sessions:
+        INSERT INTO demo_postings (account_code, delta_cents, note) VALUES ('ACCT-A', -8000, 'atm-tx'); COMMIT;
+      expected_output: "Both interactive sessions commit without error; final SUM(delta_cents) drops to -6000 (not yet run on your host)."
+    - step: 3
+      title: "Reset seed row and repeat under SERIALIZABLE"
+      command: |
+        psql -d meridian_iso_lab -c "TRUNCATE demo_postings; INSERT INTO demo_postings (account_code, delta_cents, note) VALUES ('ACCT-A', 10000, 'seed-balance');"
+        # Now open two interactive psql sessions:
+        # Session 1 & Session 2: BEGIN ISOLATION LEVEL SERIALIZABLE;
+        # Session 1 & Session 2: SELECT SUM(delta_cents) FROM demo_postings WHERE account_code='ACCT-A';
+        # Session 1 & Session 2: INSERT INTO demo_postings (account_code, delta_cents, note) VALUES ('ACCT-A', -8000, 'serial-tx');
+        # Session 1: COMMIT;   -> succeeds
+        # Session 2: COMMIT;   -> aborted
+      expected_output: "Session 1 prints COMMIT. Session 2 fails with ERROR: could not serialize access due to read/write dependencies among transactions (SQLSTATE 40001) (not yet run on your host)."
+  verification:
+    command: "ssh labuser@192.168.122.21 \"psql -d meridian_iso_lab -c 'SELECT SUM(delta_cents) AS final_cents, COUNT(*) AS rows FROM demo_postings;'\""
+    expected_output: "After Step 3, final_cents = 2000 and rows = 2 (never -6000) (not yet run on your host)."
+  rollback:
+    command: "ssh labuser@192.168.122.21 'dropdb --if-exists meridian_iso_lab'"
+    note: "Drops only the disposable isolation lab database inside the KVM guest."
+  injected_fault:
+    title: "Upgraded to REPEATABLE READ and Stopped There"
+    broken_snippet: |
+      async function withdraw(client, acct, amountCents) {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        const bal = await client.query('SELECT SUM(delta_cents) AS b FROM demo_postings WHERE account_code=$1', [acct]);
+        if (Number(bal.rows[0].b) < amountCents) throw new Error('Insufficient funds');
+        await client.query('INSERT INTO demo_postings (account_code, delta_cents, note) VALUES ($1,$2,$3)', [acct, -amountCents, 'w']);
+        await client.query('COMMIT');
+      }
+    symptom: "Load testing shows occasional negative balances (-EUR 60.00) even though every withdrawal runs inside `REPEATABLE READ`."
+    diagnosis_prompt: "Why did `REPEATABLE READ` fail to block concurrent withdrawals, and what are the two complete fixes (including app-layer retry behavior)?"
+    fix: "`REPEATABLE READ` provides snapshot isolation, which catches write-write conflicts on the same row but misses write skew across separate new inserts. Fix 1: change to `BEGIN ISOLATION LEVEL SERIALIZABLE` and add a bounded retry loop catching SQLSTATE `40001` (with jittered backoff + idempotency key). Fix 2: keep `READ COMMITTED` and lock the parent `accounts` row with `SELECT ... FOR UPDATE` in sorted `account_id` order before summing balances."
+
+practical:
+  title: "Overdraft-Proof Concurrent Transfer Handler (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank's fictional instant-transfer endpoint experiences sporadic overdrafts during peak payroll hour when two transfers hit the same account within 5 milliseconds. Choose ONE primary isolation strategy (`SERIALIZABLE` + retry OR sorted `SELECT ... FOR UPDATE`), justify the trade-off against the alternative, write the SQL transaction flow, and describe a repeatable two-session test proving overdrafts cannot occur. Do NOT use step-by-step hints."
+  constraints:
+    - "Must block write skew even when balance is computed via `SUM()` over append-only `ledger_postings`."
+    - "Must prevent deadlocks when Account A transfers to B at the same time B transfers to A."
+    - "If choosing `SERIALIZABLE`, must include exact retry rules for SQLSTATE `40001`."
+    - "If choosing `SELECT ... FOR UPDATE`, must explain why locking `ledger_postings` directly is insufficient and you must lock the parent `accounts` row."
+    - "Must use exact integer cents (`BIGINT`)."
+  deliverables:
+    - "Architecture decision note (max 150 words) comparing both strategies for hot payroll accounts."
+    - "SQL transaction sequence for transferring `amount_cents` from `sender_id` to `receiver_id`."
+    - "Client retry or lock-timeout handling rules."
+    - "Deterministic 2-session verification script/steps."
+  rubric:
+    - criterion: "Correctly explains why `REPEATABLE READ` alone allows write skew"
+      points: 20
+    - criterion: "Chosen strategy completely prevents concurrent overdrafts on append-only postings"
+      points: 25
+    - criterion: "Deadlock prevention addressed (sorted UUID lock order or retry loop on 40P01/40001)"
+      points: 20
+    - criterion: "Exact error code handling (`40001` bounded retry with backoff + idempotency key, or `lock_timeout`)"
+      points: 20
+    - criterion: "Repeatable two-session test checks final sum >= 0 and exact row count"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **Strategy: Deterministic Row Locking (`SELECT ... FOR UPDATE`) on Hot Accounts**
+    For hot payroll accounts with many concurrent transfers, `SELECT ... FOR UPDATE` on the parent `accounts` row avoids excessive `40001` abort/retry storms. (`REPEATABLE READ` fails because parallel `INSERT`s into `ledger_postings` do not conflict on any existing row.)
+
+    **SQL Sequence:**
+    ```sql
+    BEGIN;
+    SET LOCAL lock_timeout = '3s';
+    -- Lock BOTH accounts in ascending UUID order to break deadlock cycles:
+    SELECT account_id FROM accounts
+    WHERE account_id IN ($1, $2)
+    ORDER BY account_id
+    FOR UPDATE;
+
+    -- Re-read committed balance AFTER acquiring the lock:
+    SELECT COALESCE(SUM(CASE WHEN direction='D' THEN amount_cents ELSE -amount_cents END), 0) AS bal
+    FROM ledger_postings
+    WHERE account_id = $1;
+    -- Application verifies bal >= $3 (BIGINT cents); if not, ROLLBACK.
+
+    INSERT INTO journal_entries (entry_id, reference) VALUES ($4, $5);
+    INSERT INTO ledger_postings (entry_id, account_id, amount_cents, direction) VALUES
+      ($4, $1, $3, 'C'),
+      ($4, $2, $3, 'D');
+    COMMIT;
+    ```
+
+    **Client Handling:**
+    Treat `55P03` (`lock_not_available` from `lock_timeout`) as retryable with small jittered backoff using the same `idempotency_key`. On `SERIALIZABLE` endpoints, retry `40001` up to 3–5 times from `BEGIN`.
+
+    **Verification:**
+    Seed Account A with `10000` cents. Launch Session 1 and Session 2 both transferring `8000` cents. Assert one commits, the other blocks then sees `2000` cents and rejects, leaving final balance `2000`.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T104-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Dirty Reads"
+      prompt: "Does PostgreSQL allow dirty reads when you set isolation level to `READ UNCOMMITTED`?"
+      options:
+        - "Yes, uncommitted rows are always visible"
+        - "No — PostgreSQL treats `READ UNCOMMITTED` as `READ COMMITTED`, so dirty reads never happen"
+        - "Only on BIGINT columns"
+        - "Only inside KVM guests"
+      correct_index: 1
+      explanation: "PostgreSQL's MVCC architecture prevents dirty reads at every isolation level."
+    - id: "T104-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "SQLSTATE 40001"
+      prompt: "Which error code does PostgreSQL return when `SERIALIZABLE` aborts a conflicting transaction?"
+      options:
+        - "23505"
+        - "40001 (serialization_failure)"
+        - "42P01"
+        - "28P01"
+      correct_index: 1
+      explanation: "40001 signals a serialization failure that safe client code should retry from BEGIN."
+    - id: "T104-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "MVCC Benefit"
+      prompt: "What is the key concurrency benefit of MVCC?"
+      options:
+        - "Readers do not block writers, and writers do not block readers"
+        - "Zero disk space is used for updates"
+        - "Indexes are no longer needed"
+        - "Transactions run without logging WAL"
+      correct_index: 0
+      explanation: "Keeping row snapshots allows consistent reads alongside ongoing writes."
+    - id: "T104-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Snapshot Isolation"
+      prompt: "Two transfers run concurrently under `REPEATABLE READ` without locks. Both check `SUM(delta_cents) >= 8000` (sees `10000`) and each inserts a new `-8000` row. What happens?"
+      options:
+        - "PostgreSQL blocks the second insert automatically"
+        - "Both commit, creating a write-skew overdraft of -6000 cents"
+        - "The database switches to FLOAT"
+        - "The first transaction is rolled back"
+      correct_index: 1
+      explanation: "New inserts do not collide on a single updated row, so snapshot isolation misses write skew."
+    - id: "T104-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "SSI Mechanism"
+      prompt: "How does PostgreSQL's Serializable Snapshot Isolation (SSI) detect write skew without blocking readers?"
+      options:
+        - "By locking the entire database cluster exclusively"
+        - "By tracking lightweight `SIReadLock` markers and aborting a transaction when a dangerous conflict cycle forms"
+        - "By disabling MVCC"
+        - "By running only one CPU core"
+      correct_index: 1
+      explanation: "SIReadLocks track read dependencies without blocking concurrent reads."
+    - id: "T104-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Lock Target"
+      prompt: "If you use `SELECT ... FOR UPDATE` with an append-only `ledger_postings` table, which row should you lock before summing a customer's balance?"
+      options:
+        - "Only the newest posting row"
+        - "The stable parent row in `accounts` (sorted by `account_id` when locking multiple accounts)"
+        - "No row — just run `SELECT SUM()`"
+        - "Every row in the entire database"
+      correct_index: 1
+      explanation: "Locking the single parent `accounts` row serializes all balance checks for that account cleanly."
+    - id: "T104-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Client Retry"
+      prompt: "Your `SERIALIZABLE` transfer hits SQLSTATE `40001`. What must the retry loop re-run?"
+      options:
+        - "Only the final `COMMIT` statement"
+        - "The entire transaction from `BEGIN` (re-checking the latest balance and rule)"
+        - "Only the `SELECT` query"
+        - "Drop and recreate the table"
+      correct_index: 1
+      explanation: "Retrying from BEGIN evaluates business rules against fresh committed data."
+    - id: "T104-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Unexpected 40001"
+      prompt: "After switching transfers to `SERIALIZABLE`, customers start seeing HTTP 500 errors during busy hours. Logs show `ERROR: could not serialize access`. What is missing?"
+      options:
+        - "An application retry loop catching SQLSTATE `40001` with bounded attempts and jittered backoff"
+        - "Bigger fonts on the web page"
+        - "Switching back to `FLOAT`"
+        - "Deleting the primary key"
+      correct_index: 0
+      explanation: "SERIALIZABLE requires callers to expect and retry occasional `40001` aborts."
+    - id: "T104-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Deadlock Cycle"
+      prompt: "Transfer A->B locks A then B. Transfer B->A locks B then A. One crashes with a deadlock. How do you eliminate this cycle?"
+      options:
+        - "Always sort account IDs (`ORDER BY account_id`) before locking with `FOR UPDATE`"
+        - "Turn off ACID"
+        - "Allow negative balances"
+        - "Use two separate databases"
+      correct_index: 0
+      explanation: "Global ascending lock ordering makes circular wait deadlocks impossible."
+    - id: "T104-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Hot Account Contention"
+      prompt: "One central fee-collection account receives 200 writes per second. Under `SERIALIZABLE`, retry rates spike. Which trade-off helps?"
+      options:
+        - "Delete the fee account"
+        - "Use deterministic row locking or shard fee postings into multiple buckets reconciled at end of day"
+        - "Disable all triggers"
+        - "Set isolation to `READ UNCOMMITTED`"
+      correct_index: 1
+      explanation: "Sharded accumulator buckets or explicit locking reduce serialization retry storms on hot rows."
+
+    - id: "T104-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "READ COMMITTED"
+      prompt: "In PostgreSQL's default `READ COMMITTED` mode, when is a new snapshot taken?"
+      options:
+        - "Once per day"
+        - "At the start of each individual SQL statement"
+        - "Once per database restart"
+        - "Never"
+      correct_index: 1
+      explanation: "Because each statement sees a fresh snapshot, two SELECTs in one transaction can return different committed totals."
+    - id: "T104-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "REPEATABLE READ"
+      prompt: "In PostgreSQL's `REPEATABLE READ` mode, when is the snapshot taken?"
+      options:
+        - "At the first non-transaction-control statement, reused for the whole transaction"
+        - "After `COMMIT`"
+        - "On every row"
+        - "Only for `DELETE` statements"
+      correct_index: 0
+      explanation: "A single transaction-wide snapshot keeps reads repeatable, yet still permits write skew."
+    - id: "T104-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Write Skew Definition"
+      prompt: "What makes write skew different from a simple lost update on one row?"
+      options:
+        - "Write skew happens across disjoint rows/inserts that violate a shared multi-row invariant"
+        - "Write skew only happens in Excel"
+        - "Write skew requires dropping a table"
+        - "Write skew only occurs with UUIDs"
+      correct_index: 0
+      explanation: "Each transaction writes a different row, slipping past row-level conflict checks."
+    - id: "T104-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Read-Only Anomaly"
+      prompt: "A bank closes an account only if no active cards remain. TX-1 disables Card 1, TX-2 disables Card 2 concurrently after both read '2 active cards'. What isolation level blocks leaving 0 active cards?"
+      options:
+        - "READ UNCOMMITTED"
+        - "READ COMMITTED without locks"
+        - "SERIALIZABLE (plus 40001 retry)"
+        - "Autocommit off with no BEGIN"
+      correct_index: 2
+      explanation: "This is the classic disjoint-row write-skew problem, prevented by `SERIALIZABLE` or locking the parent account."
+    - id: "T104-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Lock Timeout"
+      prompt: "Why set `SET LOCAL lock_timeout = '3s'` inside a `FOR UPDATE` payment transaction?"
+      options:
+        - "To stop a stalled session from hanging application connection pools indefinitely"
+        - "To turn off locking after 3 seconds and allow overdrafts"
+        - "To delete locked rows"
+        - "To flush WAL"
+      correct_index: 0
+      explanation: "Bounded lock waits protect service availability during contention incidents."
+    - id: "T104-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Single Transaction"
+      prompt: "A developer runs `SELECT SUM(...)` in Transaction 1, commits, checks `bal >= 8000` in Node.js, and then runs `INSERT -8000` in Transaction 2. Is this safe under `SERIALIZABLE`?"
+      options:
+        - "Yes, because both used `SERIALIZABLE`"
+        - "No — the balance check and the insert MUST happen inside the same single transaction"
+        - "Yes, if you use `BIGINT`"
+        - "Yes, if the server has 32 CPU cores"
+      correct_index: 1
+      explanation: "Splitting read and write across two separate transactions creates a check-then-act race window."
+    - id: "T104-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Idempotent Retry"
+      prompt: "Why should a `40001` retry loop always reuse the transaction's `idempotency_key`?"
+      options:
+        - "So even if an ambiguous network error hides whether the prior commit succeeded, retrying cannot double-post"
+        - "Because PostgreSQL deletes keys after 1 second"
+        - "To shrink the WAL file"
+        - "To bypass unique indexes"
+      correct_index: 0
+      explanation: "Combining `40001` retries with idempotency keeps retry logic safe end-to-end."
+    - id: "T104-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "False Sense of Safety"
+      prompt: "Someone says: 'Our SQL unit tests run sequentially and passed 100%, so write skew is impossible.' What is wrong with that claim?"
+      options:
+        - "Nothing — sequential tests prove concurrency safety"
+        - "Write skew only appears when two transactions overlap in time; you must test with parallel sessions"
+        - "Unit tests only fail on Linux"
+        - "BIGINT prevents all race conditions"
+      correct_index: 1
+      explanation: "Concurrency anomalies require overlapping transactions to reproduce and verify."
+    - id: "T104-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stale Retry Limit"
+      prompt: "What happens if your `40001` retry loop uses `while (true)` with zero sleep and zero max attempts?"
+      options:
+        - "It guarantees zero CPU usage"
+        - "During heavy contention it can spin tightly, amplify load, and worsen an outage"
+        - "It automatically switches to `FOR UPDATE`"
+        - "It fixes the network cable"
+      correct_index: 1
+      explanation: "Always cap retries and add small jittered backoff to avoid retry storms."
+    - id: "T104-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "After completing TOP-104 in `ea-lab-pg01`, what cleanly removes the demo table and database?"
+      options:
+        - "dropdb --if-exists meridian_iso_lab (inside the KVM guest)"
+        - "rm -rf /etc/postgresql on the host"
+        - "killall -9 postgres on production"
+        - "sudo ip netns flush"
+      correct_index: 0
+      explanation: "Drop only the disposable `meridian_iso_lab` database inside the guest VM."

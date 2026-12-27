@@ -1,0 +1,412 @@
+schema_version: "1.0"
+id: "LES-202"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Database HA"
+title: "Point-in-Time Recovery (PITR) Drills with WAL Archiving"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Perform a repeatable Point-in-Time Recovery (PITR) drill onto an isolated KVM restore host using a full base backup plus continuous off-host WAL archiving, and prove the recovered ledger passes zero-sum balance checks."
+  prerequisites:
+    - "Understanding of PostgreSQL WAL and streaming replication from LES-201."
+    - "Isolated KVM guests `ea-lab-pg01` (`192.168.122.21`) and `ea-lab-restore01` (`192.168.122.23`)."
+  why_bank_cares: "High availability replicates mistakes just as fast as good data. If a bad batch job wipes or corrupts ledger rows at 14:22, both the primary and standby reflect the bad update immediately. Only a verified Point-in-Time Recovery (PITR) lets a bank rewind cleanly to 14:21 — and under EU DORA resilience rules, an untested backup is not valid evidence."
+  concepts:
+    - heading: "1. Why nightly dumps alone fail banks"
+      body: "A nightly `pg_dump` taken at 02:00 leaves a huge loss gap if corruption hits at 14:22. Twelve hours of customer payments vanish. **PITR** solves that gap by pairing a **base backup** with every **WAL segment** generated since then."
+    - heading: "2. How WAL archiving makes rewind possible"
+      body: "When PostgreSQL finishes filling a WAL segment file, it runs `archive_command` to copy that file to a separate, protected **backup repository** (such as a `pgBackRest` stanza on a different host or immutable object store). Never store backups only on the primary's own disk."
+    - heading: "3. Named restore points (`pg_create_restore_point`)"
+      body: "Before risky changes or end-of-day batches, engineers can drop a readable bookmark inside WAL using `SELECT pg_create_restore_point('pre_batch_20261227');`. During recovery, PostgreSQL replays WAL and stops cleanly at that exact marker instead of guessing timestamps."
+    - heading: "4. Measure both RTO and financial integrity"
+      body: "A green backup job icon proves almost nothing. A real drill measures **RTO** (Recovery Time Objective — actual minutes from start of restore to healthy database) and verifies the recovered data: `pg_is_in_recovery() = false` and double-entry `net_cents = 0`."
+    - heading: "5. The fatal `/bin/true` trap"
+      body: "Never set `archive_command = '/bin/true'` except in throwaway scratch tests. That command silently reports success (`exit 0`) while throwing away every WAL file — making PITR completely impossible during a real outage."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Rewinding Around a Bad Fee Batch"
+    scenario: "A scheduled fee batch runs at 14:22 UTC on `ea-lab-pg01` and accidentally posts duplicate charges. Operations created `pre_batch_20261227` right before the job started."
+    steps:
+      - "Step 1 (Isolate restore): Never restore directly over the live primary. Boot isolated guest `ea-lab-restore01` (`192.168.122.23`)."
+      - "Step 2 (Start timer): Record UTC start time (`date -u`) so real elapsed RTO is measured honestly."
+      - "Step 3 (Restore base + WAL): Run `pgbackrest --stanza=meridian --type=name --target='pre_batch_20261227' --target-action=promote restore`."
+      - "Step 4 (Verify ledger): Confirm `pg_is_in_recovery()` is `false`, rows before the marker exist, bad 14:22 batch rows are absent, and `net_cents = 0`."
+      - "Step 5 (Record evidence): Stop timer, record RTO minutes, archive drill log in Git for DORA audit evidence."
+  diagram_path: "diagrams/les-202-pitr-wal-archiving.svg"
+  diagram_caption: "Figure 1: Replaying archived off-host WAL segments on top of a base backup inside an isolated restore VM to halt right before bad batch writes."
+  common_mistakes:
+    - "Setting `archive_command = '/bin/true'`, which silently throws away WAL files while pretending archiving works."
+    - "Storing base backups and WAL archives on the same host volume as the primary database."
+    - "Restoring directly over the only live database instead of a separate isolated restore VM."
+    - "Never running `pgbackrest verify` or an actual restore drill to prove backups are readable and uncorrupted."
+    - "Forgetting to check double-entry balance (`net_cents = 0`) after the database promotes."
+  key_terms:
+    - "TERM-ARCHIVE-COMMAND"
+    - "TERM-BASE-BACKUP"
+    - "TERM-PGBACKREST"
+    - "TERM-PITR"
+    - "TERM-RESTORE-POINT"
+    - "TERM-RTO"
+  summary:
+    - "PITR combines a full base backup + continuous off-host WAL archiving to rewind to any timestamp or named marker."
+    - "Never use `archive_command = '/bin/true'` or keep backups on the primary disk."
+    - "Restore onto an isolated host, record real RTO, and verify zero-sum ledger integrity (`net_cents = 0`)."
+  sources:
+    - title: "PostgreSQL 17 Documentation — Continuous Archiving and Point-in-Time Recovery (Ch. 25.3)"
+      url: "https://www.postgresql.org/docs/17/continuous-archiving.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "pgBackRest Official User Guide"
+      url: "https://pgbackrest.org/user-guide.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "EUR-Lex — Regulation (EU) 2022/2554 (DORA)"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Create a named restore point, execute a verified `pgBackRest` backup, restore onto isolated KVM guest `ea-lab-restore01`, and verify zero-sum ledger balance and elapsed RTO."
+  time_needed: "90 minutes (restore point + backup + verify + isolated restore + balance check + cleanup)"
+  environment:
+    hardware: "Isolated KVM guests `ea-lab-pg01` (192.168.122.21) and `ea-lab-restore01` (192.168.122.23) plus separate backup storage path/host."
+    software:
+      - "Ubuntu 24.04 LTS inside KVM guests"
+      - "PostgreSQL 17 + `pgBackRest` [UNVERIFIED exact package versions on your host]"
+  isolation_warning: "Restore strictly into separate guest `ea-lab-restore01` (`192.168.122.23`) so active lab data on `ea-lab-pg01` is never overwritten."
+  setup:
+    - "Confirm `meridian` stanza is configured in `pgbackrest.conf` pointing to a separate backup repository (not `/var/lib/postgresql/17/main`)."
+    - "Check disk headroom on `ea-lab-restore01` before restoring."
+  steps:
+    - step: 1
+      title: "Dry-run check disk headroom on isolated restore guest"
+      command: |
+        ssh labuser@192.168.122.23 'echo "[DRY-RUN] Checking restore disk headroom" && df -h /var/lib/postgresql'
+      expected_output: "Shows available disk space under /var/lib/postgresql on ea-lab-restore01 (not yet run on your host)."
+    - step: 2
+      title: "Create a named restore point before a simulated bad batch"
+      command: |
+        ssh labuser@192.168.122.21 "psql -d meridian_ledger_lab -c \"SELECT pg_create_restore_point('pre_batch_20261227');\""
+      expected_output: "Returns a WAL LSN confirming restore point pre_batch_20261227 is recorded (not yet run on your host)."
+    - step: 3
+      title: "Run full stanza backup via pgBackRest and verify repository checksums"
+      command: |
+        ssh labuser@192.168.122.21 'sudo -u postgres pgbackrest --stanza=meridian --type=full backup && sudo -u postgres pgbackrest --stanza=meridian verify'
+      expected_output: "Completes full backup and reports zero checksum or missing WAL errors (not yet run on your host)."
+    - step: 4
+      title: "Restore onto isolated guest ea-lab-restore01 targeting pre_batch_20261227"
+      command: |
+        ssh labuser@192.168.122.23 "date -u && sudo systemctl stop postgresql && sudo -u postgres pgbackrest --stanza=meridian --type=name --target='pre_batch_20261227' --target-action=promote restore && sudo systemctl start postgresql && date -u"
+      expected_output: "Replays WAL up to pre_batch_20261227, promotes cleanly, and prints start/end UTC timestamps for RTO (not yet run on your host)."
+  verification:
+    command: |
+      ssh labuser@192.168.122.23 "psql -d meridian_ledger_lab -c \"SELECT pg_is_in_recovery() AS in_recovery, COALESCE(SUM(CASE WHEN direction='D' THEN amount_cents ELSE -amount_cents END),0) AS net_cents FROM ledger_postings;\""
+    expected_output: "Prints in_recovery = f and net_cents = 0 (not yet run on your host)."
+  rollback:
+    command: |
+      ssh labuser@192.168.122.23 "sudo systemctl stop postgresql && sudo rm -rf /var/lib/postgresql/17/main/*"
+    note: "Clears only the disposable restore directory on ea-lab-restore01."
+  injected_fault:
+    title: "Fake WAL Archiving & Same-Disk Backup Trap"
+    broken_snippet: |
+      archive_command = '/bin/true'
+      pg_basebackup -D /var/lib/postgresql/17/backups/full
+    symptom: "Nightly backup cron jobs report green exit code `0`, yet a single disk controller failure destroys both the primary DB and backups — and PITR has zero WAL segments to replay."
+    diagnosis_prompt: "Identify BOTH fatal recovery flaws in the snippet above and describe how to fix them."
+    fix: "(1) `archive_command = '/bin/true'` lies to PostgreSQL that WAL segments were archived while discarding them — replace with a real archiving command such as `pgbackrest --stanza=meridian archive-push %p`. (2) Writing backups to the primary's own disk breaks failure isolation — store encrypted, checksum-verified backups on separate off-host/immutable storage and test restores regularly."
+
+practical:
+  title: "DORA Restore Drill Evidence Report (Nordic Meridian Bank)"
+  brief: "A regulator asks for proof that Nordic Meridian Bank can recover its Core Ledger within a 60-minute RTO target after an operator runs a destructive batch update at 14:22 UTC. Write a concise backup & PITR drill evidence template covering repository isolation, archiving settings, step-by-step recovery proof criteria, RTO timing, and double-entry integrity checks. Do NOT use step-by-step hints."
+  constraints:
+    - "Target `RTO <= 60 min` and label any unexecuted live timings `[UNVERIFIED]` / `not yet run`."
+    - "Must verify both checksum health and financial zero-sum integrity."
+    - "Never assume backups stay healthy without scheduled automated checks."
+  deliverables:
+    - "Backup & WAL repository architecture summary (3-2-1 or off-host immutable isolation)."
+    - "PITR recovery target & isolation rule."
+    - "Audit evidence table with Pass/Fail criteria (including `net_cents = 0` and RTO timestamp fields)."
+  rubric:
+    - criterion: "Off-host / immutable repository isolation separating primary, backup host, and restore target"
+      points: 25
+    - criterion: "Valid continuous WAL archiving (explicitly forbids `/bin/true`) and checksum verification"
+      points: 20
+    - criterion: "Isolated restore target selection using named restore point or exact UTC timestamp"
+      points: 20
+    - criterion: "Measured RTO start/end fields + `pg_is_in_recovery() = false` + `net_cents = 0` proof"
+      points: 25
+    - criterion: "Honest labeling of unexecuted timings as `not yet run` / `[UNVERIFIED]`"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Repository Isolation**
+    - Primary DB: `ea-lab-pg01` (Room A).
+    - Backup Repo: Separate immutable/off-host storage stanza (`meridian`) with checksum verification (`pgbackrest verify`).
+    - Restore Target: Isolated guest `ea-lab-restore01` (never overwrite primary).
+
+    **2. Continuous WAL Archiving**
+    - `archive_mode = on`
+    - `archive_command = 'pgbackrest --stanza=meridian archive-push %p'` (explicitly forbid `/bin/true`).
+    - Alert on any archive failure > 5 minutes.
+
+    **3. Drill Evidence Criteria Table**
+    - Base backup + `pgbackrest verify`: *Pass* = zero checksum/missing-WAL errors.
+    - Recovery target: `pre_batch_20261227` (or exact UTC timestamp before 14:22).
+    - Promotion check: `SELECT pg_is_in_recovery();` returns `f`.
+    - Financial integrity: `net_cents = 0` across `ledger_postings` + bad batch rows absent.
+    - Timing (RTO): Start UTC = `[not yet run]`, End UTC = `[not yet run]`, Elapsed <= 60 min (`[UNVERIFIED]` until executed).
+
+    **4. Cadence**
+    Run full checksum verify weekly and full isolated restore drill quarterly (or per DORA policy `[UNVERIFIED exact bank schedule]`), storing signed drill logs in Git.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L202-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "PITR Definition"
+      prompt: "What does PITR let a database team do that a nightly `pg_dump` alone cannot?"
+      options:
+        - "Replay archived WAL segments onto a base backup to stop at an exact UTC timestamp or named restore point"
+        - "Replace all network firewalls"
+        - "Stop users from mistyping passwords"
+        - "Run SQL queries faster without indexes"
+      correct_index: 0
+      explanation: "PITR fills the gap between full backups down to seconds or named markers."
+    - id: "L202-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "RTO vs RPO"
+      prompt: "What does RTO (Recovery Time Objective) measure?"
+      options:
+        - "The maximum acceptable time to restore service after a failure"
+        - "The maximum acceptable amount of lost data"
+        - "The length of a TLS key"
+        - "The number of CPU cores"
+      correct_index: 0
+      explanation: "RTO measures downtime duration; RPO measures data-loss window."
+    - id: "L202-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Named Restore Point"
+      prompt: "Which PostgreSQL function creates a named bookmark inside WAL before a risky batch job?"
+      options:
+        - "pg_create_restore_point('name')"
+        - "pg_drop_wal('name')"
+        - "pg_save_table('name')"
+        - "pg_reset_backup('name')"
+      correct_index: 0
+      explanation: "Named markers prevent guessing approximate timestamps during stressful incidents."
+    - id: "L202-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "HA vs Backups"
+      prompt: "An operator accidentally deletes 5,000 ledger rows on a healthy synchronous cluster. Does the standby save you?"
+      options:
+        - "No — synchronous replication immediately copies the DELETE to the standby; you need PITR"
+        - "Yes — standbys ignore DELETEs"
+        - "Yes — standby automatically rewinds itself"
+        - "Yes — DNS blocks the DELETE"
+      correct_index: 0
+      explanation: "HA protects against hardware crashes, not human or batch data corruption."
+    - id: "L202-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "archive_command Trap"
+      prompt: "What happens if an engineer sets `archive_command = '/bin/true'` in production?"
+      options:
+        - "PostgreSQL thinks WAL archiving succeeded while every WAL file is silently discarded, breaking PITR"
+        - "WAL files compress 10× faster"
+        - "Backups replicate twice"
+        - "Nothing harmful"
+      correct_index: 0
+      explanation: "Returning exit code 0 without copying the file destroys your recovery chain."
+    - id: "L202-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Isolated Restore"
+      prompt: "Why must you restore onto a separate guest (`ea-lab-restore01`) during a drill?"
+      options:
+        - "So you never risk overwriting live data and can compare pre-corruption rows safely"
+        - "Because PostgreSQL only restores on odd IP addresses"
+        - "To double disk cost"
+        - "To disable WAL"
+      correct_index: 0
+      explanation: "Isolated restore protects active systems and produces clean audit evidence."
+    - id: "L202-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Post-Restore Check"
+      prompt: "After a ledger restore completes, which SQL check confirms financial balance integrity?"
+      options:
+        - "SUM of debits minus credits (`net_cents = 0`) plus confirming bad batch rows are absent"
+        - "Checking the hostname only"
+        - "Counting total bytes on disk"
+        - "Running `ls -la /tmp`"
+      correct_index: 0
+      explanation: "A running database does not guarantee balanced books — always verify accounting invariants."
+    - id: "L202-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Same-Disk Backup"
+      prompt: "A backup script saves full backups into `/var/lib/postgresql/17/backups/`. What fails if the primary SSD dies?"
+      options:
+        - "Both the live database and every backup are lost together"
+        - "Only the logs vanish"
+        - "PostgreSQL switches to cloud RAM"
+        - "Nothing fails"
+      correct_index: 0
+      explanation: "Backups must live in a separate failure domain from the primary storage."
+    - id: "L202-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Still In Recovery"
+      prompt: "After restoring, `SELECT pg_is_in_recovery();` returns `t` (true), and apps cannot write. What caused it?"
+      options:
+        - "PostgreSQL was not promoted (`--target-action=promote` or manual promote missing)"
+        - "The disk is too fast"
+        - "Wrong font installed"
+        - "TLS 1.3 is enabled"
+      correct_index: 0
+      explanation: "Promoting exits recovery mode so the restored DB opens for normal read-write checks."
+    - id: "L202-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Verify Checksums"
+      prompt: "Which `pgBackRest` command checks that stored backups and WAL segments are complete and uncorrupted?"
+      options:
+        - "pgbackrest --stanza=meridian verify"
+        - "pgbackrest --stanza=meridian delete-all"
+        - "pgbackrest --stanza=meridian skip-wal"
+        - "echo ok"
+      correct_index: 0
+      explanation: "`verify` catches bit rot and missing archive gaps before an emergency hits."
+
+    - id: "L202-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Base Backup Role"
+      prompt: "What are the two ingredients required for PostgreSQL PITR?"
+      options:
+        - "A consistent full base backup AND a continuous unbroken chain of archived WAL segments"
+        - "Only a screenshot of pgAdmin"
+        - "Only `postgresql.conf`"
+        - "Two empty VMs"
+      correct_index: 0
+      explanation: "Without both pieces, you cannot replay forward to a specific point in time."
+    - id: "L202-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "DORA Rule"
+      prompt: "Under banking resilience rules like DORA, why is a nightly 'backup succeeded' email NOT enough proof?"
+      options:
+        - "Only tested restores measuring real RTO and data integrity prove the backup can actually recover the bank"
+        - "Emails use too much bandwidth"
+        - "DORA bans databases"
+        - "Backups must be printed on paper"
+      correct_index: 0
+      explanation: "Untested backups often hide missing WAL, expired keys, or broken scripts."
+    - id: "L202-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "target-action"
+      prompt: "What does `--target-action=promote` do during a `pgBackRest` PITR restore?"
+      options:
+        - "Automatically brings the database out of recovery mode once the target marker is reached"
+        - "Deletes the backup repository"
+        - "Formats the host disk"
+        - "Disables checksums"
+      correct_index: 0
+      explanation: "It transitions the restored instance cleanly to read-write after stopping at the target."
+    - id: "L202-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Missing WAL Segment"
+      prompt: "You have Monday's base backup and WAL segments 001, 002, and 004 — segment 003 is missing. What happens?"
+      options:
+        - "Recovery stops at the end of segment 002 and cannot safely replay segment 004"
+        - "PostgreSQL guesses segment 003"
+        - "Nothing — WAL is optional"
+        - "It doubles balance rows"
+      correct_index: 0
+      explanation: "WAL replay requires an unbroken sequence; alert on archive failures immediately."
+    - id: "L202-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "RTO Timing"
+      prompt: "A bank has a 60-minute RTO target, and a real isolated restore drill took 95 minutes. What should happen?"
+      options:
+        - "Record the honest 95-minute gap, investigate bottlenecks (network/I/O/parallelism), and re-drill until <= 60 min"
+        - "Edit the clock report to say 55 minutes"
+        - "Delete the restore test"
+        - "Ignore the SLA"
+      correct_index: 0
+      explanation: "Honest drill numbers reveal bottlenecks before a real crisis."
+    - id: "L202-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Ransomware Protection"
+      prompt: "Why keep an immutable (append-only / object-lock) copy of backups off-host?"
+      options:
+        - "So even a compromised primary admin account cannot delete or overwrite historical backups"
+        - "To speed up CSS rendering"
+        - "To avoid using passwords"
+        - "To disable replication"
+      correct_index: 0
+      explanation: "Immutability protects recovery evidence against insider errors and ransomware."
+    - id: "L202-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Before Batch Change"
+      prompt: "What simple command helps you rewind cleanly if a planned schema or fee batch goes wrong?"
+      options:
+        - "SELECT pg_create_restore_point('pre_batch_YYYYMMDD');"
+        - "VACUUM FULL;"
+        - "DROP INDEX ALL;"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Bookmarking WAL right before risky changes cuts guesswork during rollback."
+    - id: "L202-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stale Restore Target"
+      prompt: "You accidentally target a timestamp 2 minutes AFTER the bad batch ran. What will you see after restore?"
+      options:
+        - "The bad batch rows are still present — restore again to an isolated dir targeting before 14:22"
+        - "PostgreSQL auto-deletes bad rows"
+        - "Zero tables exist"
+        - "The backup is corrupted"
+      correct_index: 0
+      explanation: "Always confirm exact UTC timestamp or use a named restore point created BEFORE the batch."
+    - id: "L202-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Archive Disk Full"
+      prompt: "Your backup server fills up and `archive_command` begins returning non-zero errors. What happens on the primary?"
+      options:
+        - "PostgreSQL keeps retrying and retains unarchived WAL locally until archive succeeds (risking primary disk-full)"
+        - "PostgreSQL stops logging errors silently"
+        - "Primary deletes its data directory"
+        - "Nothing changes"
+      correct_index: 0
+      explanation: "Safe archiving never drops WAL silently — monitor backup repo headroom closely."
+    - id: "L202-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup Scope"
+      prompt: "Which rollback command cleans up the disposable restore drill safely?"
+      options:
+        - "Stop PostgreSQL on `ea-lab-restore01` and remove only `/var/lib/postgresql/17/main/*` there"
+        - "Delete `/var/lib/postgresql/17/main/*` on `ea-lab-pg01`"
+        - "Delete the off-host backup repo"
+        - "Drop `ledger_postings` on primary"
+      correct_index: 0
+      explanation: "Keep cleanup scoped strictly to the isolated restore guest."

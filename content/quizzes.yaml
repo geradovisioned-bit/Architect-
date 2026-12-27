@@ -1,0 +1,2992 @@
+schema_version: "1.0"
+version: "1.4.0"
+quizzes:
+  - id: "QUIZ-LES-101"
+    title: "Double-Entry Ledger Integrity Check"
+    lesson_id: "LES-101"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q101-P1"
+        pool: "primary"
+        topic: "Numeric Precision"
+        prompt: "Which PostgreSQL column type prevents binary floating-point rounding drift when storing EUR ledger amounts?"
+        options:
+          - "DOUBLE PRECISION"
+          - "BIGINT storing integer minor units (cents)"
+          - "REAL"
+          - "VARCHAR storing formatted strings"
+        correct_index: 1
+        explanation: "Integer minor units (BIGINT) or exact NUMERIC avoid IEEE-754 binary rounding anomalies."
+      - id: "Q101-P2"
+        pool: "primary"
+        topic: "Deferred Constraints"
+        prompt: "Why must a zero-sum balance trigger on ledger_postings use DEFERRABLE INITIALLY DEFERRED?"
+        options:
+          - "It skips checking balances during high load"
+          - "It lets PostgreSQL run the trigger in parallel across CPUs"
+          - "It delays balance verification until COMMIT when both debit and credit rows exist"
+          - "It disables foreign key validation inside transactions"
+        correct_index: 2
+        explanation: "Evaluating row-by-row before both legs are inserted would always see a non-zero sum."
+      - id: "Q101-P3"
+        pool: "primary"
+        topic: "Immutability"
+        prompt: "A bank mistakenly over-credited an account by EUR 50.00 yesterday. What is the compliant ledger fix?"
+        options:
+          - "Run UPDATE ledger_postings to reduce amount_cents by 5000"
+          - "DELETE the original posting and insert a fresh entry"
+          - "Post a new reversing/compensating journal entry referencing the original entry_id"
+          - "Truncate the partition and reload from CSV"
+        correct_index: 2
+        explanation: "Banking ledgers are append-only for audit lineage; corrections use compensating entries."
+      - id: "Q101-A1"
+        pool: "retest_a"
+        topic: "Concurrency"
+        prompt: "Two transfers simultaneously debit account A (balance 100) for 80 each under READ COMMITTED without row locks. What anomaly can occur?"
+        options:
+          - "Double-spend overdraft / lost update"
+          - "Automatic deadlock resolution freeing funds"
+          - "Syntax error on integer overflow"
+          - "WAL truncation"
+        correct_index: 0
+        explanation: "Without SELECT ... FOR UPDATE or SERIALIZABLE isolation, both read 100 and approve 80."
+      - id: "Q101-A2"
+        pool: "retest_a"
+        topic: "Deadlock Avoidance"
+        prompt: "Transfer 1 locks account A then B; Transfer 2 locks B then A. What design eliminates this circular deadlock?"
+        options:
+          - "Disable transaction logging"
+          - "Always acquire account locks in canonical ascending account_id order"
+          - "Use autocommit mode for debits"
+          - "Increase work_mem to 16 GB"
+        correct_index: 1
+        explanation: "Consistent lock ordering breaks the circular-wait condition required for deadlocks."
+      - id: "Q101-A3"
+        pool: "retest_a"
+        topic: "Privilege Hardening"
+        prompt: "Which database privilege restriction enforces append-only behavior for the application role on ledger_postings?"
+        options:
+          - "Grant INSERT and SELECT only; revoke UPDATE, DELETE, and TRUNCATE"
+          - "Grant SUPERUSER to the API service account"
+          - "Set default_transaction_read_only = on globally"
+          - "Drop the primary key index"
+        correct_index: 0
+        explanation: "Least privilege prevents application bugs or SQLi from silently mutating history."
+      - id: "Q101-B1"
+        pool: "retest_b"
+        topic: "Reconciliation"
+        prompt: "In a balanced multi-currency double-entry ledger, how should the zero-sum invariant be scoped?"
+        options:
+          - "Globally across mixed EUR and USD raw numbers"
+          - "Per journal entry and per currency code"
+          - "Only once per fiscal year at close"
+          - "Only on accounts created in the last 24 hours"
+        correct_index: 1
+        explanation: "Summing EUR cents and USD cents together violates dimensional integrity."
+      - id: "Q101-B2"
+        pool: "retest_b"
+        topic: "BCBS 239 Lineage"
+        prompt: "Which field best ties a ledger posting back to its upstream business instruction for audit traceability?"
+        options:
+          - "Client browser User-Agent string"
+          - "Unique immutable entry_id + external reference/correlation ID"
+          - "Server CPU temperature at commit"
+          - "Randomly overwritten memo text"
+        correct_index: 1
+        explanation: "BCBS 239 requires accurate, traceable lineage from source events to reported figures."
+      - id: "Q101-B3"
+        pool: "retest_b"
+        topic: "Isolation Levels"
+        prompt: "Under PostgreSQL SERIALIZABLE isolation, what must application code be prepared to handle?"
+        options:
+          - "Silent skipping of debit legs"
+          - "Serialization failure errors (SQLSTATE 40001) requiring idempotent retry"
+          - "Manual rebuilding of B-tree indexes"
+          - "Changing BIGINT columns to TEXT"
+        correct_index: 1
+        explanation: "SSI detects conflicts and aborts with 40001 so the client safely retries the transaction."
+
+  - id: "QUIZ-LES-102"
+    title: "ISO 20022 Idempotency & Outbox Check"
+    lesson_id: "LES-102"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q102-P1"
+        pool: "primary"
+        topic: "Dual-Write Problem"
+        prompt: "Why is writing to PostgreSQL and then directly publishing to Kafka/RabbitMQ unsafe for payment instructions?"
+        options:
+          - "Message brokers cannot serialize UTF-8"
+          - "A crash between DB commit and broker publish leaves the two systems inconsistent"
+          - "PostgreSQL forbids TCP sockets inside payment services"
+          - "ISO 20022 requires FTP polling exclusively"
+        correct_index: 1
+        explanation: "Without a single atomic boundary (outbox) or 2PC, partial failures drop or duplicate messages."
+      - id: "Q102-P2"
+        pool: "primary"
+        topic: "Worker Concurrency"
+        prompt: "What does FOR UPDATE SKIP LOCKED accomplish in an outbox relay worker query?"
+        options:
+          - "Allows multiple relay workers to claim disjoint pending rows without blocking each other"
+          - "Skips broken JSON payloads permanently"
+          - "Deletes committed journal rows after 10 seconds"
+          - "Bypasses TLS verification to the broker"
+        correct_index: 0
+        explanation: "Each worker locks and processes uncontended rows concurrently without double-claiming."
+      - id: "Q102-P3"
+        pool: "primary"
+        topic: "ISO 20022 Messages"
+        prompt: "Which ISO 20022 message family carries an interbank customer credit transfer instruction?"
+        options:
+          - "pacs.008"
+          - "dns.zone"
+          - "smtp.relay"
+          - "snmp.trap"
+        correct_index: 0
+        explanation: "pacs.008 represents FIToFICustomerCreditTransfer in ISO 20022."
+      - id: "Q102-A1"
+        pool: "retest_a"
+        topic: "Idempotency Conflict"
+        prompt: "A client retries an idempotency_key with a DIFFERENT payment amount. What is the safest API behavior?"
+        options:
+          - "Overwrite the original transfer with the new amount"
+          - "Return HTTP 409 Conflict / 422 because the canonical payload hash mismatches"
+          - "Process both transfers immediately"
+          - "Silently drop the key and return 200 OK"
+        correct_index: 1
+        explanation: "Comparing payload SHA-256 hashes prevents accidental key reuse from masking fraud or bugs."
+      - id: "Q102-A2"
+        pool: "retest_a"
+        topic: "Delivery Guarantees"
+        prompt: "A transactional outbox relay paired with an idempotent consumer achieves which effective semantic?"
+        options:
+          - "Best-effort UDP fire-and-forget"
+          - "At-least-once transport yielding effectively-once state transition"
+          - "At-most-once with guaranteed zero retries"
+          - "Eventual loss under failover"
+        correct_index: 1
+        explanation: "Retries guarantee delivery; receiver deduplication makes repeated application harmless."
+      - id: "Q102-A3"
+        pool: "retest_a"
+        topic: "Statement Reporting"
+        prompt: "Which ISO 20022 message is used for bank-to-customer end-of-day account statements?"
+        options:
+          - "camt.053"
+          - "ldap.bind"
+          - "bgp.update"
+          - "ssh.kex"
+        correct_index: 0
+        explanation: "camt.053 carries BankToCustomerStatement records."
+      - id: "Q102-B1"
+        pool: "retest_b"
+        topic: "Index Design"
+        prompt: "Why define a partial index `WHERE status = 'PENDING'` on payment_outbox?"
+        options:
+          - "To keep the relay polling index tiny even after millions of SENT rows accumulate"
+          - "To encrypt payload columns automatically"
+          - "To disable vacuuming on the table"
+          - "To replicate only failed rows"
+        correct_index: 0
+        explanation: "Partial indexes bound scan cost strictly to active backlog rows."
+      - id: "Q102-B2"
+        pool: "retest_b"
+        topic: "Clearing vs Settlement"
+        prompt: "What distinguishes clearing from settlement in interbank payment rails?"
+        options:
+          - "Clearing exchanges/reconciles instructions and computes net positions; settlement irrevocably moves funds"
+          - "Clearing encrypts TLS traffic; settlement rotates SSH keys"
+          - "They are strictly identical synonyms"
+          - "Settlement happens before a customer initiates payment"
+        correct_index: 0
+        explanation: "Finality of funds transfer occurs at settlement, whereas clearing prepares/nets obligations."
+      - id: "Q102-B3"
+        pool: "retest_b"
+        topic: "Status Feedback"
+        prompt: "Which ISO 20022 message communicates positive or negative payment status feedback between institutions?"
+        options:
+          - "pacs.002"
+          - "ntp.sync"
+          - "icmp.echo"
+          - "arp.reply"
+        correct_index: 0
+        explanation: "pacs.002 represents FIToFIPaymentStatusReport."
+
+  - id: "QUIZ-LES-103"
+    title: "Zone Segmentation & nftables Check"
+    lesson_id: "LES-103"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q103-P1"
+        pool: "primary"
+        topic: "Lab Isolation"
+        prompt: "Where must experimental firewall rules be applied so your Ubuntu host and KVM NAT remain unaffected?"
+        options:
+          - "Directly in the host inet filter table"
+          - "Inside a dedicated Linux network namespace via `ip netns exec`"
+          - "By disabling systemd-networkd on the host"
+          - "Inside /etc/fstab"
+        correct_index: 1
+        explanation: "Network namespaces isolate routing stacks and nftables rule sets per virtual zone."
+      - id: "Q103-P2"
+        pool: "primary"
+        topic: "Stateful Rules"
+        prompt: "What happens if a default-drop forward chain omits `ct state established,related accept`?"
+        options:
+          - "Return packets for allowed outbound flows are dropped, breaking TCP handshakes"
+          - "All traffic bypasses the firewall"
+          - "Packets are compressed automatically"
+          - "Only ICMP ping stops working"
+        correct_index: 0
+        explanation: "Without stateful tracking acceptance, return packets fail the forward policy drop."
+      - id: "Q103-P3"
+        pool: "primary"
+        topic: "Zone Principle"
+        prompt: "In a DMZ -> Payments -> Core architecture, which flow violates PCI DSS / zero-trust segmentation?"
+        options:
+          - "DMZ to Payments on mTLS TCP/8443"
+          - "Payments to Core on TCP/5432"
+          - "Direct DMZ to Core Ledger on TCP/5432"
+          - "Established return packets matching active sessions"
+        correct_index: 2
+        explanation: "Skip-tier access from internet-facing DMZ directly to Core exposes the crown jewels."
+      - id: "Q103-A1"
+        pool: "retest_a"
+        topic: "Rollback"
+        prompt: "You accidentally loaded a drop table named `meridian_fw` on the host instead of a namespace. Which command cleanly removes it?"
+        options:
+          - "sudo nft delete table inet meridian_fw"
+          - "sudo rm -rf /proc/net"
+          - "sudo ip link set lo down"
+          - "sudo apt purge kernel"
+        correct_index: 0
+        explanation: "Deleting only the named inet table removes the mistaken rules cleanly without disturbing host tables."
+      - id: "Q103-A2"
+        pool: "retest_a"
+        topic: "East-West Risk"
+        prompt: "Why do banking architectures enforce logging on default-drop firewall counters?"
+        options:
+          - "To detect unexpected lateral movement and prove control effectiveness during audits"
+          - "To speed up DNS lookups"
+          - "To eliminate the need for TLS certificates"
+          - "To allow DHCP leases across VLANs"
+        correct_index: 0
+        explanation: "Dropped cross-zone probes provide vital incident-detection telemetry and audit evidence."
+      - id: "Q103-A3"
+        pool: "retest_a"
+        topic: "CDE Scoping"
+        prompt: "How does strict network segmentation reduce PCI DSS v4.0.1 audit scope?"
+        options:
+          - "It isolates cardholder data flows so out-of-scope systems cannot reach the CDE"
+          - "It exempts payment apps from TLS 1.3"
+          - "It removes the requirement for logging"
+          - "It replaces key rotation"
+        correct_index: 0
+        explanation: "Verified segmentation shrinks the systems subject to full PCI DSS control validation."
+      - id: "Q103-B1"
+        pool: "retest_b"
+        topic: "VRF Concepts"
+        prompt: "What problem do Linux VRFs (Virtual Routing and Forwarding) solve in enterprise banking switches/routers?"
+        options:
+          - "Maintaining separate isolated routing tables on shared infrastructure"
+          - "Compressing PostgreSQL WAL files"
+          - "Replacing HSM hardware"
+          - "Generating Mermaid diagrams"
+        correct_index: 0
+        explanation: "VRFs partition routing planes (e.g., Corporate vs Core vs OOB Management) cleanly."
+      - id: "Q103-B2"
+        pool: "retest_b"
+        topic: "mTLS"
+        prompt: "What distinguishes mutual TLS (mTLS) from standard one-way HTTPS?"
+        options:
+          - "Both server and client authenticate each other with X.509 certificates"
+          - "mTLS skips encryption to save CPU"
+          - "mTLS uses HTTP/1.0 basic auth headers"
+          - "mTLS forbids certificate expiration dates"
+        correct_index: 0
+        explanation: "Service-to-service banking flows rely on cryptographic client identity via mTLS."
+      - id: "Q103-B3"
+        pool: "retest_b"
+        topic: "Egress Control"
+        prompt: "Why should air-gapped Core Ledger subnets block unrestricted outbound internet egress?"
+        options:
+          - "To limit data exfiltration and prevent unauthorized command-and-control callbacks"
+          - "To increase SSD wear leveling"
+          - "To allow local Ollama updates"
+          - "To speed up BGP convergence"
+        correct_index: 0
+        explanation: "Strict egress allowlisting sharply reduces post-compromise blast radius."
+
+  - id: "EXAM-BELT-WHITE"
+    title: "White Belt Certification Exam (3x Question Bank)"
+    lesson_id: null
+    draw_count: 8
+    pass_mark_pct: 75
+    cooldown_seconds: 60
+    questions:
+      # Pool: primary (8 items)
+      - id: "WB-P1"
+        pool: "primary"
+        topic: "Ledger Integrity"
+        prompt: "Why must account balances in a core banking system be derivable from an immutable posting journal?"
+        options:
+          - "To allow unlogged manual edits during month-end"
+          - "To guarantee full auditability, reconciliation, and replayable point-in-time state"
+          - "To avoid creating database indexes"
+          - "To reduce RAM usage below 512 MB"
+        correct_index: 1
+        explanation: "Reconstructing balances from append-only postings proves accuracy for regulators and auditors."
+      - id: "WB-P2"
+        pool: "primary"
+        topic: "ISO 20022"
+        prompt: "Which pairing correctly matches ISO 20022 message types to their roles?"
+        options:
+          - "pacs.008 = credit transfer; pacs.002 = payment status; camt.053 = account statement"
+          - "pacs.008 = statement; pacs.002 = DNS zone; camt.053 = transfer"
+          - "camt.053 = credit card PIN; pacs.008 = audit log"
+          - "All three are interchangeable binary blobs"
+        correct_index: 0
+        explanation: "pacs covers clearing/settlement instructions and status; camt covers cash management reporting."
+      - id: "WB-P3"
+        pool: "primary"
+        topic: "Outbox Pattern"
+        prompt: "What core failure mode does the transactional outbox eliminate?"
+        options:
+          - "Slow CSS layout painting"
+          - "Dual-write inconsistency between database commit and message broker publication"
+          - "CPU thermal throttling"
+          - "Expired SSH host keys"
+        correct_index: 1
+        explanation: "Committing business state and event intent in one ACID transaction eliminates split-writes."
+      - id: "WB-P4"
+        pool: "primary"
+        topic: "Network Segmentation"
+        prompt: "Which zone placement minimizes blast radius for a Core Banking Ledger?"
+        options:
+          - "Same flat VLAN as employee Wi-Fi"
+          - "DMZ behind a public load balancer"
+          - "Internal restricted zone reachable only via explicitly permitted Payments tier flows"
+          - "Directly attached to a developer laptop bridge"
+        correct_index: 2
+        explanation: "Defense-in-depth places high-value data behind tiered default-drop zone boundaries."
+      - id: "WB-P5"
+        pool: "primary"
+        topic: "IAM Security"
+        prompt: "According to RFC 9700 (OAuth 2.0 Security BCP), why is PKCE recommended even for confidential clients?"
+        options:
+          - "It mitigates authorization code interception and injection attacks"
+          - "It hides TLS certificate expiration"
+          - "It replaces database backups"
+          - "It removes the need for HTTPS"
+        correct_index: 0
+        explanation: "PKCE binds the authorization code to the initiating client cryptographically."
+      - id: "WB-P6"
+        pool: "primary"
+        topic: "EA Governance"
+        prompt: "What is the primary value of a Markdown Architectural Decision Record (ADR)?"
+        options:
+          - "Storing raw user passwords in Git"
+          - "Capturing context, options considered, decision rationale, and consequences over time"
+          - "Replacing automated unit tests"
+          - "Generating marketing slide decks"
+        correct_index: 1
+        explanation: "ADRs preserve architectural intent so future teams know why trade-offs were accepted."
+      - id: "WB-P7"
+        pool: "primary"
+        topic: "EU DORA"
+        prompt: "Under EU DORA Regulation (EU) 2022/2554 (applicable since Jan 17, 2025), which pillar is a core focus?"
+        options:
+          - "Digital operational resilience: ICT risk management, incident reporting, resilience testing, and third-party risk"
+          - "Replacing all Linux servers with mainframes"
+          - "Eliminating encryption inside EU borders"
+          - "Mandatory public cloud migration"
+        correct_index: 0
+        explanation: "DORA establishes harmonized ICT operational resilience controls across EU financial entities."
+      - id: "WB-P8"
+        pool: "primary"
+        topic: "TLS & PKI"
+        prompt: "Why do regulated banks isolate Root CA private keys offline (often in an HSM) rather than on application servers?"
+        options:
+          - "Root CA compromise allows forging trusted certificates across the entire enterprise"
+          - "HSMs make YAML files load faster"
+          - "Application servers cannot read ASCII text"
+          - "TLS 1.3 forbids subordinate CAs"
+        correct_index: 0
+        explanation: "Keeping the Root CA air-gapped limits blast radius to rotatable issuing CAs."
+
+      # Pool: retest_a (8 distinct non-paraphrased items)
+      - id: "WB-A1"
+        pool: "retest_a"
+        topic: "Ledger Integrity"
+        prompt: "If debit sum is 10050 cents and credit sum is 10049 cents at COMMIT, what MUST a strict ledger do?"
+        options:
+          - "Round up silently by 1 cent"
+          - "Abort and roll back the entire transaction"
+          - "Post the 1 cent to an arbitrary customer account"
+          - "Commit and wait for next month's spreadsheet"
+        correct_index: 1
+        explanation: "Even a single-cent imbalance indicates a defect and must fail atomically."
+      - id: "WB-A2"
+        pool: "retest_a"
+        topic: "HA Databases"
+        prompt: "Why does synchronous replication in PostgreSQL require careful latency planning across sites?"
+        options:
+          - "Primary waits for standby WAL flush acknowledgement before confirming COMMIT"
+          - "Standby nodes run garbage collection on client browsers"
+          - "It disables SQL syntax checks"
+          - "It automatically halves disk size"
+        correct_index: 0
+        explanation: "RTT between regions adds directly to every write commit latency under sync commit."
+      - id: "WB-A3"
+        pool: "retest_a"
+        topic: "Split-Brain"
+        prompt: "What prevents two database nodes from both believing they are primary during a network partition?"
+        options:
+          - "Disabling health checks"
+          - "Quorum consensus paired with STONITH/fencing before promotion"
+          - "Higher CPU clock speed"
+          - "Shorter DNS TTL alone"
+        correct_index: 1
+        explanation: "DNS caching cannot stop an old primary from accepting writes; fencing + quorum is required."
+      - id: "WB-A4"
+        pool: "retest_a"
+        topic: "PCI DSS"
+        prompt: "Which practice best aligns with PCI DSS v4.0.1 handling of Primary Account Numbers (PANs) in application logs?"
+        options:
+          - "Log full PANs for easier debugging"
+          - "Mask/redact PANs so sensitive authentication data is never written to plain logs"
+          - "Email raw log excerpts weekly"
+          - "Store unencrypted PANs inside CSV attachments"
+        correct_index: 1
+        explanation: "Sensitive card data must never leak into logs or unencrypted debug sinks."
+      - id: "WB-A5"
+        pool: "retest_a"
+        topic: "CAP Theorem"
+        prompt: "During a cross-DC network partition, a core bank processing account debits must favor which trade-off?"
+        options:
+          - "Availability at the cost of double-spending balances"
+          - "Consistency (CP) — reject or queue writes rather than fork balances"
+          - "Random selection per HTTP header"
+          - "No durability"
+        correct_index: 1
+        explanation: "Money conservation invariants demand strong consistency over uncoordinated divergent writes."
+      - id: "WB-A6"
+        pool: "retest_a"
+        topic: "PITR"
+        prompt: "What two artifacts are required together to perform PostgreSQL Point-in-Time Recovery (PITR)?"
+        options:
+          - "A base backup and a continuous sequence of archived WAL segments up to target time"
+          - "Only the postgresql.conf file"
+          - "A PNG screenshot of pgAdmin"
+          - "Two identical CSV exports from last quarter"
+        correct_index: 0
+        explanation: "PITR replays WAL changes atop a consistent base backup to reach a precise timestamp."
+      - id: "WB-A7"
+        pool: "retest_a"
+        topic: "Security Boundaries"
+        prompt: "Why must uploaded portfolio files never be served from the executable application root with raw HTML rendering?"
+        options:
+          - "Risk of stored XSS, path traversal, or unintended script execution"
+          - "Web browsers cannot display Markdown text"
+          - "UUID filenames break SQLite sorting"
+          - "To keep CSS gradients brighter"
+        correct_index: 0
+        explanation: "Isolation outside web root, strict allowlists, UUID naming, and escaping neutralize upload risks."
+      - id: "WB-A8"
+        pool: "retest_a"
+        topic: "Backup Hygiene"
+        prompt: "Before swapping a restored SQLite database into production, which check confirms file and structural integrity?"
+        options:
+          - "Check file icon color"
+          - "Verify SHA-256 manifest checksum AND run PRAGMA integrity_check on a staged copy"
+          - "Rename the file twice"
+          - "Skip verification to save 2 seconds"
+        correct_index: 1
+        explanation: "Cryptographic hash plus SQLite internal B-tree check guards against corrupt or tampered backups."
+
+      # Pool: retest_b (8 distinct non-paraphrased items)
+      - id: "WB-B1"
+        pool: "retest_b"
+        topic: "Idempotency"
+        prompt: "A mobile banking app times out while waiting for a EUR 250 transfer response and retries. What ensures EUR 250 is charged once?"
+        options:
+          - "Client-supplied unique idempotency key enforced by a UNIQUE DB constraint"
+          - "Increasing HTTP timeout to 10 minutes"
+          - "Turning off TLS session tickets"
+          - "Rounding amounts down"
+        correct_index: 0
+        explanation: "Atomic database uniqueness on the idempotency key guarantees retry safety."
+      - id: "WB-B2"
+        pool: "retest_b"
+        topic: "C4 Model"
+        prompt: "Which C4 diagram level specifically illustrates deployable services, databases, and message queues inside a bank system?"
+        options:
+          - "Container diagram (Level 2)"
+          - "Code UML class diagram (Level 4)"
+          - "Hardware rack elevation photo"
+          - "Executive budget pie chart"
+        correct_index: 0
+        explanation: "C4 Level 2 Container diagrams show applications, data stores, and network protocols."
+      - id: "WB-B3"
+        pool: "retest_b"
+        topic: "Modernization"
+        prompt: "What defines the strangler-fig modernization pattern for a legacy banking monolith?"
+        options:
+          - "Big-bang weekend cutover with zero fallback"
+          - "Incrementally routing specific slices of traffic to new services behind a facade until the monolith retires"
+          - "Deleting legacy backups before migration starts"
+          - "Running two completely un-reconciled databases forever"
+        correct_index: 1
+        explanation: "Strangler-fig limits operational risk via phased capability extraction and reversible routing."
+      - id: "WB-B4"
+        pool: "retest_b"
+        topic: "Resilience Metrics"
+        prompt: "A payments tier has RPO = 0 and RTO = 15 minutes. What do these figures constrain?"
+        options:
+          - "Zero committed data loss allowed; service must recover within 15 minutes after outage"
+          - "Zero latency allowed; 15 backups per day"
+          - "Maximum 15 users allowed concurrently"
+          - "No firewall rules may exceed 15 lines"
+        correct_index: 0
+        explanation: "RPO bounds acceptable data loss window; RTO bounds maximum recovery duration."
+      - id: "WB-B5"
+        pool: "retest_b"
+        topic: "Audit Logging"
+        prompt: "What property makes an immutable audit log stronger against insider tampering?"
+        options:
+          - "Append-only external WORM storage and cryptographic hash chaining of records"
+          - "Storing logs in /tmp with chmod 777"
+          - "Allowing app admins to delete yesterday's log rows"
+          - "Turning off NTP time synchronization"
+        correct_index: 0
+        explanation: "Hash chaining plus write-once retention exposes any deleted or modified entry immediately."
+      - id: "WB-B6"
+        pool: "retest_b"
+        topic: "CPU LLM Guardrails"
+        prompt: "Why pin OLLAMA_MAX_LOADED_MODELS=1 and a CPU thread cap on a 32-core / 64 GB lab workstation?"
+        options:
+          - "To keep app + LLM <=16 GB RAM and reserve >=48 GB RAM + cores for KVM banking labs"
+          - "Because SQLite requires 40 GB RAM"
+          - "To disable offline execution"
+          - "To double GPU VRAM"
+        correct_index: 0
+        explanation: "Resource guardrails prevent local LLM inference from starving multi-VM HA labs."
+      - id: "WB-B7"
+        pool: "retest_b"
+        topic: "Dispute Governance"
+        prompt: "In a hardened learning system, what happens when a learner logs a dispute against a failed exam question?"
+        options:
+          - "The 75% gate is immediately bypassed"
+          - "An immutable SQLite dispute record is logged; fixing a flawed question bumps YAML version and requires a clean retest"
+          - "All previous attempts are erased"
+          - "The local AI model overrides the score"
+        correct_index: 1
+        explanation: "Separation of duties ensures neither disputes nor AI commentary silently bypass objective gating."
+      - id: "WB-B8"
+        pool: "retest_b"
+        topic: "FinOps & TCO"
+        prompt: "When comparing Broadcom VCF vs KVM/Proxmox on-prem over 5 years, which hidden cost is most often overlooked?"
+        options:
+          - "Hardware power/cooling, recurring subscription licensing renewals, and specialist admin staffing"
+          - "Monitor bezel color"
+          - "Mouse pad thickness"
+          - "PDF font licenses for Markdown ADRs"
+        correct_index: 0
+        explanation: "True TCO includes recurring vendor licensing, facilities, support tiers, and scarce operational skills."
+
+  - id: "QUIZ-LES-201"
+    title: "Streaming Replication & Fencing Check"
+    lesson_id: "LES-201"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q201-P1"
+        pool: "primary"
+        topic: "Sync Replication"
+        prompt: "What guarantee does `synchronous_commit = on` with `FIRST 1 (pg02_sync)` provide for a payment COMMIT?"
+        options:
+          - "Primary waits for standby WAL flush before acknowledging COMMIT to the client"
+          - "Standby executes SQL queries twice as fast"
+          - "Database skips writing to local disk"
+          - "TLS certificates never expire"
+        correct_index: 0
+        explanation: "Synchronous commit eliminates committed-transaction loss if the primary crashes immediately after ACK."
+      - id: "Q201-P2"
+        pool: "primary"
+        topic: "Split-Brain"
+        prompt: "Why can a 2-node cluster without a 3rd witness NOT safely auto-failover during a network partition?"
+        options:
+          - "PostgreSQL prohibits TCP connections from odd numbers"
+          - "Neither isolated node can prove it holds strict majority quorum over its peer"
+          - "SQL syntax breaks across subnets"
+          - "WAL segments exceed 4 KB"
+        correct_index: 1
+        explanation: "A 1-vs-1 split yields no majority; both sides risk promoting and corrupting balances."
+      - id: "Q201-P3"
+        pool: "primary"
+        topic: "Replication Slots"
+        prompt: "What operational risk occurs if a physical replication slot remains orphaned after a standby dies permanently?"
+        options:
+          - "Primary retains WAL files indefinitely until disk fills up and crashes PostgreSQL"
+          - "Standby automatically re-attaches via DNS"
+          - "Read queries switch to JSON"
+          - "Primary reduces shared_buffers to zero"
+        correct_index: 0
+        explanation: "Unused replication slots block WAL recycling; monitor lag and cap with `max_slot_wal_keep_size`."
+      - id: "Q201-A1"
+        pool: "retest_a"
+        topic: "Sync Latency"
+        prompt: "Moving a synchronous standby from 1 ms same-city fiber to 25 ms cross-continent RTT causes what direct effect?"
+        options:
+          - "Every write transaction pays at least +25 ms RTT latency before COMMIT returns"
+          - "Read-only SELECT queries on localhost stall for 25 seconds"
+          - "Indexes automatically rebuild every minute"
+          - "Zero impact on COMMIT time"
+        correct_index: 0
+        explanation: "Network round-trip time sits squarely on the critical path of synchronous commits."
+      - id: "Q201-A2"
+        pool: "retest_a"
+        topic: "Fencing"
+        prompt: "What is the purpose of STONITH / watchdog fencing during failover?"
+        options:
+          - "Forcibly halt or isolate the old primary so it can never accept stale writes after a new primary promotes"
+          - "Speed up pg_dump compression"
+          - "Encrypt client browser cookies"
+          - "Rotate YAML lesson versions"
+        correct_index: 0
+        explanation: "Hard fencing enforces the single-writer invariant even against hung kernels or pooled TCP clients."
+      - id: "Q201-A3"
+        pool: "retest_a"
+        topic: "Monitoring"
+        prompt: "Which PostgreSQL system view reports active standbys, `sync_state`, and replay lag?"
+        options:
+          - "pg_stat_replication"
+          - "pg_tablespace_info"
+          - "information_schema.css"
+          - "pg_user_mappings"
+        correct_index: 0
+        explanation: "pg_stat_replication exposes streaming connection state, sync role, and LSN lag."
+      - id: "Q201-B1"
+        pool: "retest_b"
+        topic: "Least Privilege"
+        prompt: "Why create a dedicated `replicator` role instead of streaming with the `postgres` superuser?"
+        options:
+          - "Limits blast radius if replication credentials are exposed; grants REPLICATION without full DDL/admin rights"
+          - "Superusers cannot read WAL records"
+          - "Speeds up Ethernet frame forwarding"
+          - "Bypasses pg_hba.conf"
+        correct_index: 0
+        explanation: "Least privilege restricts credentials strictly to the minimal capability needed."
+      - id: "Q201-B2"
+        pool: "retest_b"
+        topic: "Hybrid Topology"
+        prompt: "Why do European banks often run Sync Standby in a nearby AZ and Async Standby at a distant DR site?"
+        options:
+          - "Achieves RPO = 0 locally with low latency while protecting against regional disasters without stalling commits"
+          - "Because async replication is encrypted while sync is plaintext"
+          - "To disable backups at the DR site"
+          - "To skip firewall checks"
+        correct_index: 0
+        explanation: "Tiered replication balances regional durability against realistic write-latency budgets."
+      - id: "Q201-B3"
+        pool: "retest_b"
+        topic: "Read-Only Safety"
+        prompt: "When a banking standby is healthy and streaming, what happens if an application accidentally sends an INSERT to it?"
+        options:
+          - "PostgreSQL rejects the write because the standby is in hot-standby recovery mode"
+          - "Standby silently drops the row and returns OK"
+          - "Standby overwrites the primary automatically"
+          - "Ledger balances double"
+        correct_index: 0
+        explanation: "Physical standbys refuse write transactions until explicitly promoted."
+
+  - id: "QUIZ-LES-202"
+    title: "PITR & WAL Archiving Check"
+    lesson_id: "LES-202"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q202-P1"
+        pool: "primary"
+        topic: "PITR Mechanics"
+        prompt: "What happens if `archive_command = '/bin/true'` is configured on a production PostgreSQL bank cluster?"
+        options:
+          - "WAL files are falsely marked archived and discarded, silently destroying Point-in-Time Recovery capability"
+          - "Backups upload twice as fast to immutable storage"
+          - "Restore points automatically verify SHA-256"
+          - "Zero risk because pg_basebackup covers everything"
+        correct_index: 0
+        explanation: "PostgreSQL trusts exit code 0; returning /bin/true throws away the continuous WAL chain."
+      - id: "Q202-P2"
+        pool: "primary"
+        topic: "Storage Isolation"
+        prompt: "Why must PITR base backups and WAL archives reside off-host on separate immutable storage?"
+        options:
+          - "Survives primary host disk loss, host compromise, or ransomware wiping local volumes"
+          - "Makes SELECT queries faster on the primary"
+          - "Eliminates the need for primary keys"
+          - "Reduces CPU core count"
+        correct_index: 0
+        explanation: "Co-located backups share the same failure domain as the database they protect."
+      - id: "Q202-P3"
+        pool: "primary"
+        topic: "Restore Target"
+        prompt: "Why call `pg_create_restore_point('pre_batch_...')` before executing a risky financial migration?"
+        options:
+          - "Creates a deterministic named recovery marker so PITR stops cleanly right before the migration"
+          - "Locks all customer accounts permanently"
+          - "Deletes historical WAL segments"
+          - "Disables foreign keys during migration"
+        correct_index: 0
+        explanation: "Named restore points remove clock-skew guesswork during high-pressure incident rollbacks."
+      - id: "Q202-A1"
+        pool: "retest_a"
+        topic: "Verification"
+        prompt: "Which two post-restore checks prove a recovered banking ledger DB is both readable AND financially sound?"
+        options:
+          - "Database exits recovery (`pg_is_in_recovery() = false`) AND zero-sum posting check equals 0"
+          - "Disk icon turns blue AND hostname changed"
+          - "Only checking that port 5432 is listening"
+          - "Checking file modification timestamp"
+        correct_index: 0
+        explanation: "Operational startup alone does not catch subtle logical or partial-recovery defects."
+      - id: "Q202-A2"
+        pool: "retest_a"
+        topic: "DORA Testing"
+        prompt: "Why schedule regular automated restore drills onto an isolated guest VM rather than trusting green backup logs?"
+        options:
+          - "Measures real RTO, catches missing WAL gaps early, and supplies auditable DORA resilience evidence"
+          - "Green backup logs mathematically guarantee restores succeed"
+          - "Restores wipe the production host automatically"
+          - "Saves SSD space by filling RAM"
+        correct_index: 0
+        explanation: "Backup jobs only prove write succeeded; restore drills prove recovery works under deadline."
+      - id: "Q202-A3"
+        pool: "retest_a"
+        topic: "RPO vs Dump"
+        prompt: "A bank takes one nightly `pg_dump` at 02:00 UTC and suffers a fatal corruption at 14:00 UTC. What is the effective data loss?"
+        options:
+          - "Up to 12 hours of committed banking transactions (violating strict RPO targets)"
+          - "Zero seconds"
+          - "Exactly 1 millisecond"
+          - "Only unindexed rows"
+        correct_index: 0
+        explanation: "Periodic dumps cannot recover transactions written after the last snapshot without WAL archiving."
+      - id: "Q202-B1"
+        pool: "retest_b"
+        topic: "Timeline History"
+        prompt: "What prevents accidental corruption of production when performing a PITR test drill?"
+        options:
+          - "Restoring strictly into a separate isolated target host/VM with no outbound payment relay connections"
+          - "Running `rm -rf` on the primary first"
+          - "Enabling payment outbox relays on the test restore"
+          - "Sharing the same IP address as production"
+        correct_index: 0
+        explanation: "Isolated restore targets also prevent replayed outbox rows from accidentally emitting live payments."
+      - id: "Q202-B2"
+        pool: "retest_b"
+        topic: "Checksums"
+        prompt: "Why run `pgbackrest --stanza=meridian verify` after taking a backup?"
+        options:
+          - "Validates repository file integrity and cryptographic checksums against silent bit-rot"
+          - "Drops unused indexes on the live database"
+          - "Updates Ubuntu kernel packages"
+          - "Generates OAuth client secrets"
+        correct_index: 0
+        explanation: "Verification detects missing WAL segments or corrupted backup blobs before an emergency."
+      - id: "Q202-B3"
+        pool: "retest_b"
+        topic: "Retention Policy"
+        prompt: "What governs how long archived WAL segments and full backups must be retained in a regulated EU bank?"
+        options:
+          - "Legal/regulatory retention obligations, fraud/dispute windows, and tested recovery SLOs"
+          - "Available mouse-scroll speed"
+          - "Random deletion whenever disk hits 50%"
+          - "Developer preference only"
+        correct_index: 0
+        explanation: "Retention balances regulatory audit mandates against storage budgets and immutability caps."
+
+  - id: "QUIZ-LES-203"
+    title: "OAuth 2.1, PKCE & Audit Hash-Chain Check"
+    lesson_id: "LES-203"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q203-P1"
+        pool: "primary"
+        topic: "RFC 9700"
+        prompt: "Which OAuth 2.0 flow is explicitly deprecated by RFC 9700 because tokens leak via browser URL fragments?"
+        options:
+          - "Implicit grant (`response_type=token`)"
+          - "Authorization Code flow with PKCE S256"
+          - "Client Credentials over mTLS"
+          - "Device Authorization with polling"
+        correct_index: 0
+        explanation: "Implicit flow exposes bearer access tokens in URLs, referrer headers, and history."
+      - id: "Q203-P2"
+        pool: "primary"
+        topic: "PKCE"
+        prompt: "Why must `code_challenge_method=S256` be enforced instead of `plain`?"
+        options:
+          - "`plain` exposes the verifier directly; `S256` transmits only its SHA-256 hash so intercepted auth URLs cannot redeem the code"
+          - "`S256` disables TLS requirement"
+          - "`plain` is incompatible with PostgreSQL"
+          - "`S256` makes tokens last 10 years"
+        correct_index: 0
+        explanation: "Hashing the verifier cryptographically binds code exchange to the originating client."
+      - id: "Q203-P3"
+        pool: "primary"
+        topic: "Audit Hash Chain"
+        prompt: "How does including `prev_hash` in each audit row's SHA-256 digest protect against insider tampering?"
+        options:
+          - "Modifying or deleting any historical row invalidates every downstream hash in the chain"
+          - "It compresses JSON logs by 95%"
+          - "It hides timestamps from auditors"
+          - "It removes the need for NTP"
+        correct_index: 0
+        explanation: "Cryptographic chaining makes silent retroactive edits mathematically detectable."
+      - id: "Q203-A1"
+        pool: "retest_a"
+        topic: "PCI DSS Logging"
+        prompt: "Which data element must NEVER be stored inside application or audit logs even after transaction authorization?"
+        options:
+          - "Card verification value (CVV/CVC) and unmasked raw PAN"
+          - "Internal UUID correlation ID"
+          - "HTTP status code"
+          - "UTC timestamp"
+        correct_index: 0
+        explanation: "PCI DSS v4.0.1 prohibits storing sensitive authentication data post-authorization."
+      - id: "Q203-A2"
+        pool: "retest_a"
+        topic: "Sender-Constrained Tokens"
+        prompt: "What risk do sender-constrained tokens (mTLS-bound or DPoP) mitigate compared to plain bearer tokens?"
+        options:
+          - "Stolen token replay from a different host lacking the bound private key"
+          - "PostgreSQL vacuum bloat"
+          - "Slow DNS propagation"
+          - "Duplicate CSS rules"
+        correct_index: 0
+        explanation: "Proof-of-possession ensures a leaked token string alone cannot be replayed by an attacker."
+      - id: "Q203-A3"
+        pool: "retest_a"
+        topic: "External WORM"
+        prompt: "Why ship hash-chained audit logs to a separate WORM repository instead of keeping them only inside the app DB?"
+        options:
+          - "Prevents a root/DBA compromise on the app DB from rewriting both rows and the entire hash chain together"
+          - "WORM storage eliminates authentication"
+          - "App DBs cannot store TEXT columns"
+          - "Reduces mTLS certificate count"
+        correct_index: 0
+        explanation: "Trust separation requires anchoring digests outside the attacker's blast radius."
+      - id: "Q203-B1"
+        pool: "retest_b"
+        topic: "Token Lifetime"
+        prompt: "Why pair short-lived access tokens (e.g., 5–15 min) with revocable refresh tokens in banking APIs?"
+        options:
+          - "Shrinks exposure window of a stolen access token while enabling immediate session revocation on refresh"
+          - "Eliminates HTTPS completely"
+          - "Allows infinite offline token reuse"
+          - "Removes OIDC subject validation"
+        correct_index: 0
+        explanation: "Short TTLs limit stateless JWT revocation lag."
+      - id: "Q203-B2"
+        pool: "retest_b"
+        topic: "Redirect URI"
+        prompt: "Per RFC 9700, how must OAuth redirect URIs be validated on the authorization server?"
+        options:
+          - "Exact string match against pre-registered allowlist (no open wildcards)"
+          - "Allow any subdomain matching `*.com`"
+          - "Accept redirect URL from an unsigned query parameter"
+          - "Disable validation on mobile clients"
+        correct_index: 0
+        explanation: "Exact matching blocks open-redirector authorization code theft."
+      - id: "Q203-B3"
+        pool: "retest_b"
+        topic: "Clock Sync"
+        prompt: "Why is reliable NTP time synchronization mandatory across banking IAM and audit tiers?"
+        options:
+          - "Ensures accurate incident timelines, JWT `exp`/`nbf` checks, and DORA event reconstruction"
+          - "Increases SSD capacity"
+          - "Compresses WAL segments"
+          - "Turns off firewall logging"
+        correct_index: 0
+        explanation: "Drifting clocks break token validity windows and corrupt cross-system forensic ordering."
+
+  - id: "EXAM-BELT-YELLOW"
+    title: "Yellow Belt Certification Exam (3x Question Bank)"
+    lesson_id: null
+    draw_count: 8
+    pass_mark_pct: 75
+    cooldown_seconds: 60
+    questions:
+      # Pool: primary (8 items)
+      - id: "YB-P1"
+        pool: "primary"
+        topic: "Sync Replication"
+        prompt: "Which PostgreSQL setting ensures a payment transaction waits until a standby flushes WAL to durable storage before COMMIT succeeds?"
+        options:
+          - "synchronous_commit = on with synchronous_standby_names"
+          - "fsync = off"
+          - "work_mem = 64MB"
+          - "autovacuum = off"
+        correct_index: 0
+        explanation: "Synchronous commit binds durability acknowledgement to standby WAL flush."
+      - id: "YB-P2"
+        pool: "primary"
+        topic: "Split-Brain"
+        prompt: "Which deployment shape gives genuine majority quorum across failures in an active-passive banking HA cluster?"
+        options:
+          - "2 nodes total with no witness"
+          - "3 separate failure domains (Primary, Standby, Witness/DCS quorum) plus hard fencing"
+          - "1 node with two network cards"
+          - "Round-robin DNS across 4 uncoordinated writers"
+        correct_index: 1
+        explanation: "Odd-numbered failure domains break ties deterministically under partition."
+      - id: "YB-P3"
+        pool: "primary"
+        topic: "PITR"
+        prompt: "Why is `archive_command = '/bin/true'` dangerous even when nightly base backups finish cleanly?"
+        options:
+          - "It falsely acknowledges and deletes WAL segments, breaking continuous PITR replay"
+          - "It encrypts WAL files twice"
+          - "It slows down CSS rendering"
+          - "It blocks SSH login"
+        correct_index: 0
+        explanation: "Missing WAL gaps render base backups incapable of rolling forward to the failure point."
+      - id: "YB-P4"
+        pool: "primary"
+        topic: "RFC 9700"
+        prompt: "What happens if an authorization server accepts wildcard redirect URIs like `https://*.bank-partner.example/`?"
+        options:
+          - "Attackers can exploit open redirects on any subdomain to steal authorization codes"
+          - "TLS 1.3 handshake becomes twice as fast"
+          - "PKCE hashes become reversible"
+          - "Audit logs shrink by half"
+        correct_index: 0
+        explanation: "RFC 9700 demands exact redirect URI string matching."
+      - id: "YB-P5"
+        pool: "primary"
+        topic: "Audit Integrity"
+        prompt: "If an attacker gains DBA rights inside the app database, why alone is an internal SQL hash chain insufficient?"
+        options:
+          - "The attacker could alter historical rows AND recompute the entire downstream hash chain; external WORM anchoring is required"
+          - "SHA-256 cannot hash JSON strings"
+          - "PostgreSQL forbids `REVOKE UPDATE`"
+          - "Audit logs cannot contain timestamps"
+        correct_index: 0
+        explanation: "Off-box immutable anchoring prevents rewriting history undetected."
+      - id: "YB-P6"
+        pool: "primary"
+        topic: "Outbox Safety"
+        prompt: "During a DR restore drill of a payments database onto a test VM, which outbound integration MUST be disabled before starting services?"
+        options:
+          - "Live clearing / payment outbox relay workers"
+          - "Local PostgreSQL loopback socket"
+          - "SSH console access"
+          - "SHA-256 verification"
+        correct_index: 0
+        explanation: "Replaying un-sent test outbox rows into production rails would emit duplicate real transfers."
+      - id: "YB-P7"
+        pool: "primary"
+        topic: "Idempotency"
+        prompt: "An API client retries `POST /payments` with identical `idempotency_key` and identical body hash after a timeout. What should the server return?"
+        options:
+          - "The original recorded transaction result without debiting the account a second time"
+          - "A second debit entry"
+          - "HTTP 500 deleting the first transfer"
+          - "An empty random UUID"
+        correct_index: 0
+        explanation: "Idempotency returns cached outcome strictly when both key and canonical payload match."
+      - id: "YB-P8"
+        pool: "primary"
+        topic: "Replication Slots"
+        prompt: "What safeguard prevents an offline standby from filling the primary's disk via retained WAL segments?"
+        options:
+          - "Alerting on slot lag and setting `max_slot_wal_keep_size` alongside reliable backup archiving"
+          - "Disabling disk monitoring"
+          - "Running `TRUNCATE` on `pg_wal`"
+          - "Doubling browser cache"
+        correct_index: 0
+        explanation: "Bounded WAL retention prevents cascading primary outage while keeping archiving intact."
+
+      # Pool: retest_a (8 distinct items)
+      - id: "YB-A1"
+        pool: "retest_a"
+        topic: "HA Commit Trade-Off"
+        prompt: "A bank switches from async to sync commit across a 40 ms WAN link and payroll API p99 spikes severely. What caused it?"
+        options:
+          - "Each write waits synchronously for WAN RTT flush ack, holding DB connections longer under concurrency"
+          - "SQLite replaced PostgreSQL automatically"
+          - "NTP stopped adjusting leap seconds"
+          - "TLS ciphers became asymmetric"
+        correct_index: 0
+        explanation: "Longer commit latency multiplies active connection pool hold times (Little's Law)."
+      - id: "YB-A2"
+        pool: "retest_a"
+        topic: "Fencing"
+        prompt: "Which component actually guarantees an old hung primary cannot write to shared block storage after failover?"
+        options:
+          - "Hard fencing (STONITH power-off / SCSI reservation / storage revocation)"
+          - "Updating a Slack message"
+          - "Lowering DNS TTL to 5 seconds"
+          - "Restarting Grafana"
+        correct_index: 0
+        explanation: "Only infrastructure-level revocation halts a stalled node reliably."
+      - id: "YB-A3"
+        pool: "retest_a"
+        topic: "PITR Drill"
+        prompt: "Which `pgBackRest` command verifies backup repository checksums without altering the live database?"
+        options:
+          - "pgbackrest --stanza=meridian verify"
+          - "pgbackrest --stanza=meridian delete-all"
+          - "dropdb meridian_ledger_lab"
+          - "nft flush ruleset"
+        correct_index: 0
+        explanation: "verify audits archive manifests and checksums read-only."
+      - id: "YB-A4"
+        pool: "retest_a"
+        topic: "PKCE"
+        prompt: "Why does RFC 9700 recommend PKCE even for server-side confidential clients that possess a client secret?"
+        options:
+          - "Blocks authorization code injection attacks where an attacker swaps codes during redirect"
+          - "Removes the need for TLS certificates"
+          - "Eliminates database backups"
+          - "Forces HTTP/1.0"
+        correct_index: 0
+        explanation: "Defense-in-depth protects the code exchange independently of client secret auth."
+      - id: "YB-A5"
+        pool: "retest_a"
+        topic: "PCI DSS Logging"
+        prompt: "What should replace raw PANs inside structured payment audit JSON records?"
+        options:
+          - "Tokenized surrogate ID or masked last-4 digits only (never CVV)"
+          - "Base64-encoded full PAN and CVV"
+          - "Plaintext PAN reversed"
+          - "ROT13 card number"
+        correct_index: 0
+        explanation: "Reversible obfuscation like Base64 or ROT13 still exposes cardholder data."
+      - id: "YB-A6"
+        pool: "retest_a"
+        topic: "Replication Role"
+        prompt: "Which minimal PostgreSQL attribute is required for a user running `pg_basebackup`?"
+        options:
+          - "REPLICATION"
+          - "SUPERUSER"
+          - "BYPASSRLS"
+          - "CREATEDB"
+        correct_index: 0
+        explanation: "Dedicated REPLICATION roles minimize lateral damage if leaked."
+      - id: "YB-A7"
+        pool: "retest_a"
+        topic: "ISO 20022 Reconciliation"
+        prompt: "During daily payment cut-off, you sent 1,000 `pacs.008` messages but received only 996 `pacs.002` responses. What must operations do?"
+        options:
+          - "Flag the 4 unmatched MsgIds as in-flight exceptions for investigation before closing the settlement window"
+          - "Silently re-send all 1,000 messages without idempotency keys"
+          - "Delete the 4 ledger entries manually"
+          - "Ignore until year-end audit"
+        correct_index: 0
+        explanation: "Reconciliation catches stalled obligations without triggering duplicates."
+      - id: "YB-A8"
+        pool: "retest_a"
+        topic: "Token Binding"
+        prompt: "How does mTLS-bound OAuth access token validation stop a stolen token intercepted from memory?"
+        options:
+          - "The API server checks the token's `cnf` thumbprint against the caller's actual mTLS client certificate"
+          - "The API disables certificate checks"
+          - "The API stores passwords in cookies"
+          - "It lengthens token expiry to 90 days"
+        correct_index: 0
+        explanation: "Replay fails without the corresponding client private key."
+
+      # Pool: retest_b (8 distinct items)
+      - id: "YB-B1"
+        pool: "retest_b"
+        topic: "WAL Archiving"
+        prompt: "A restored PITR database refuses connections saying it is still in recovery. What flag promotes it for testing once target time is reached?"
+        options:
+          - "--target-action=promote"
+          - "--skip-checksums"
+          - "--disable-wal"
+          - "--force-drop"
+        correct_index: 0
+        explanation: "Promoting exits recovery mode so post-restore validation queries and writes can execute safely in isolation."
+      - id: "YB-B2"
+        pool: "retest_b"
+        topic: "Backup 3-2-1"
+        prompt: "In banking backup architecture, why include at least one immutable/air-gapped copy?"
+        options:
+          - "Prevents ransomware or rogue admins with compromised backup credentials from deleting all recovery points"
+          - "Reduces CPU load during midday peaks"
+          - "Replaces TLS 1.3"
+          - "Avoids YAML schema checks"
+        correct_index: 0
+        explanation: "Logical or physical immutability protects the last line of recovery."
+      - id: "YB-B3"
+        pool: "retest_b"
+        topic: "Sync Standby Failure"
+        prompt: "With `synchronous_standby_names = 'FIRST 1 (pg02_sync)'` and NO backup standby online, what happens to new writes if `pg02` crashes?"
+        options:
+          - "Commits block indefinitely waiting for a sync ack unless quorum/policy fails over or operator explicitly adjusts policy"
+          - "PostgreSQL silently loses committed rows"
+          - "Read-only replicas start accepting writes"
+          - "Disk partitions shrink"
+        correct_index: 0
+        explanation: "Strict RPO=0 trades write availability when zero sync standbys remain reachable; plan 2 standbys (`ANY 1 (s1, s2)`)."
+      - id: "YB-B4"
+        pool: "retest_b"
+        topic: "Hash Chain Verify"
+        prompt: "An automated verifier finds row #412's `prev_hash` does not match row #411's `row_hash`. What is the correct interpretation?"
+        options:
+          - "Evidence of tampering, deletion, or write corruption between rows 411 and 412 — trigger security incident triage"
+          - "Normal PostgreSQL vacuuming behavior"
+          - "Safe to overwrite row #411 silently"
+          - "Ignore unless customer complains"
+        correct_index: 0
+        explanation: "Hash-chain breaks must be treated as high-priority forensic integrity events."
+      - id: "YB-B5"
+        pool: "retest_b"
+        topic: "OAuth Secret Hygiene"
+        prompt: "Where should confidential OAuth client secrets or signing keys live in a hardened backend?"
+        options:
+          - "Server-side environment / HSM / KMS vault, never committed to Git or exposed in browser JS"
+          - "Hardcoded inside client-side React components"
+          - "Inside public Markdown README files"
+          - "In browser `localStorage`"
+        correct_index: 0
+        explanation: "Client bundles are readable by every end user; private keys belong strictly server-side."
+      - id: "YB-B6"
+        pool: "retest_b"
+        topic: "DR Evidence"
+        prompt: "Which metric recorded during a PITR drill directly tests whether the bank meets a 30-minute recovery promise?"
+        options:
+          - "Measured wall-clock RTO from restore trigger until health & zero-sum checks pass"
+          - "Total lines of Markdown written"
+          - "Number of open browser tabs"
+          - "Monitor refresh rate"
+        correct_index: 0
+        explanation: "Only timed end-to-end recovery verifies RTO compliance."
+      - id: "YB-B7"
+        pool: "retest_b"
+        topic: "JWT Validation"
+        prompt: "Why must a banking resource server validate JWT `iss`, `aud`, `exp`, and pinned signature algorithm?"
+        options:
+          - "Blocks token substitution across services, expired replay, and `alg: none` / key-confusion forgeries"
+          - "Makes JSON payloads shorter"
+          - "Disables audit logging"
+          - "Skips database transactions"
+        correct_index: 0
+        explanation: "Incomplete JWT claim checks enable cross-API privilege escalation."
+      - id: "YB-B8"
+        pool: "retest_b"
+        topic: "Connection Pooling"
+        prompt: "Why place a pooler (like PgBouncer) carefully in front of banking PostgreSQL HA clusters during spikes?"
+        options:
+          - "Caps backend process count so 400 TPS bursts queue predictably instead of exhausting RAM/CPU"
+          - "Eliminates the need for primary keys"
+          - "Turns synchronous replication into UDP"
+          - "Disables row locking"
+        correct_index: 0
+        explanation: "Bounded backend concurrency prevents collapse under sudden payroll or holiday bursts."
+
+  - id: "QUIZ-LES-301"
+    title: "k3s Hardening & NetworkPolicy Check"
+    lesson_id: "LES-301"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q301-P1"
+        pool: "primary"
+        topic: "NetworkPolicy"
+        prompt: "By default, before any NetworkPolicy is applied in Kubernetes, what east-west traffic is allowed between namespaces?"
+        options:
+          - "All pod-to-pod traffic across all namespaces is allowed"
+          - "All traffic is blocked by default"
+          - "Only HTTPS port 443 is allowed"
+          - "Only traffic signed by an HSM"
+        correct_index: 0
+        explanation: "Kubernetes networks are flat and open until explicit NetworkPolicies isolate namespaces."
+      - id: "Q301-P2"
+        pool: "primary"
+        topic: "Pod Security"
+        prompt: "Which namespace label enforces Kubernetes Pod Security Standards blocking privileged containers and root UIDs?"
+        options:
+          - "pod-security.kubernetes.io/enforce=restricted"
+          - "security.bank/allow-root=true"
+          - "netpol.io/bypass=yes"
+          - "app.kubernetes.io/mode=privileged"
+        correct_index: 0
+        explanation: "The built-in Pod Security Admission controller enforces the `restricted` profile automatically."
+      - id: "Q301-P3"
+        pool: "primary"
+        topic: "Egress Filtering"
+        prompt: "Why must a banking default-deny NetworkPolicy list BOTH `Ingress` and `Egress` under `policyTypes`?"
+        options:
+          - "Omitting `Egress` leaves outbound data exfiltration and C2 callbacks unrestricted"
+          - "Omitting `Egress` deletes the namespace"
+          - "`Ingress` automatically blocks outbound DNS"
+          - "YAML requires at least 2 entries in every array"
+        correct_index: 0
+        explanation: "Default-deny must explicitly cover both traffic directions."
+      - id: "Q301-A1"
+        pool: "retest_a"
+        topic: "DNS Exception"
+        prompt: "After applying a default-deny Egress NetworkPolicy, internal service lookups suddenly fail. What minimal egress rule is needed?"
+        options:
+          - "Allow UDP/TCP port 53 strictly to the cluster DNS (CoreDNS) pods"
+          - "Delete the NetworkPolicy entirely"
+          - "Allow 0.0.0.0/0 on all ports"
+          - "Hardcode pod IPs inside client React code"
+        correct_index: 0
+        explanation: "Least-privilege egress permits CoreDNS resolution without reopening arbitrary outbound routes."
+      - id: "Q301-A2"
+        pool: "retest_a"
+        topic: "Filesystem Hardening"
+        prompt: "What container setting reduces persistence risk after an application-level exploit inside a payment microservice?"
+        options:
+          - "readOnlyRootFilesystem: true with explicit narrow writable volumes only if needed"
+          - "Mounting host `/` as read-write"
+          - "Running `chmod 777 /app`"
+          - "Enabling SSH daemon inside every container"
+        correct_index: 0
+        explanation: "Immutable container root filesystems block dropping ad-hoc malware binaries or patching code in place."
+      - id: "Q301-A3"
+        pool: "retest_a"
+        topic: "CNI Requirement"
+        prompt: "If a cluster deploys NetworkPolicy YAML objects yet pods can still reach blocked ports, what is the most common root cause?"
+        options:
+          - "The installed CNI plugin does not enforce NetworkPolicies (or policy selector labels mismatch)"
+          - "PostgreSQL WAL archiving is disabled"
+          - "The YAML file lacked trailing spaces"
+          - "Browser cache is full"
+        correct_index: 0
+        explanation: "Always verify policy enforcement with real blocked-probe tests inside the lab cluster."
+      - id: "Q301-B1"
+        pool: "retest_b"
+        topic: "Capabilities"
+        prompt: "Under Pod Security `restricted`, how should Linux kernel capabilities be configured for normal API pods?"
+        options:
+          - "Drop ALL capabilities and add back none (unless narrowly justified for a specific non-root need)"
+          - "Grant `SYS_ADMIN` to all services"
+          - "Grant `NET_ADMIN` to frontend pods"
+          - "Run as UID 0 for convenience"
+        correct_index: 0
+        explanation: "Dropping all capabilities eliminates most container-escape primitives."
+      - id: "Q301-B2"
+        pool: "retest_b"
+        topic: "Host Isolation"
+        prompt: "Why should payment pods NEVER enable `hostNetwork: true` or `hostPID: true`?"
+        options:
+          - "They collapse isolation between pod and host network/process namespaces, enabling sniffing and lateral attacks"
+          - "They reduce RAM below 64 MB"
+          - "They break ISO 20022 XML formatting"
+          - "They force CPU frequency to 800 MHz"
+        correct_index: 0
+        explanation: "Sharing host namespaces defeats container boundary isolation."
+      - id: "Q301-B3"
+        pool: "retest_b"
+        topic: "Lab Isolation"
+        prompt: "Why run k3s training clusters inside isolated KVM guest VMs instead of directly on the Ubuntu workstation?"
+        options:
+          - "Protects host networking, iptables/nftables, disk partitions, and enables instant atomic VM rollback"
+          - "k3s refuses to run on Linux"
+          - "VMs double physical SSD bandwidth"
+          - "Prevents local SQLite backups"
+        correct_index: 0
+        explanation: "Hypervisor boundaries keep lab experiments completely disposable and host-safe."
+
+  - id: "QUIZ-LES-302"
+    title: "VCF vs Proxmox vs KVM Architecture Check"
+    lesson_id: "LES-302"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q302-P1"
+        pool: "primary"
+        topic: "Exit Strategy"
+        prompt: "Why does EU DORA scrutiny make virtualization vendor exit planning mandatory for banks?"
+        options:
+          - "Banks must mitigate ICT concentration risk and prove critical services can transition without prolonged outage"
+          - "DORA bans all commercial hypervisors in Europe"
+          - "Exit plans replace database backups"
+          - "To avoid documenting architecture decisions"
+        correct_index: 0
+        explanation: "Regulators require actionable, tested exit paths from critical ICT third-party dependencies."
+      - id: "Q302-P2"
+        pool: "primary"
+        topic: "Trade-Offs"
+        prompt: "What is the primary operational advantage of Broadcom VCF compared to assembling raw KVM/QEMU + FRR + Ceph yourself?"
+        options:
+          - "Tightly integrated vendor-supported SDDC control plane (vSphere/NSX/vSAN) reducing custom integration burden"
+          - "Zero recurring licensing cost"
+          - "No staff training required"
+          - "Eliminates hardware failure"
+        correct_index: 0
+        explanation: "VCF trades recurring licensing cost and lock-in for cohesive enterprise integration."
+      - id: "Q302-P3"
+        pool: "primary"
+        topic: "Migration Strategy"
+        prompt: "Which migration sequence minimizes Tier-0 banking risk when introducing a new KVM/k3s platform?"
+        options:
+          - "Start with stateless/low-criticality workloads, prove HA/backups/runbooks, keep rollback intact before migrating Tier-0 DBs"
+          - "Migrate the Core Ledger first on a Friday night without backups"
+          - "Cancel old support contracts before building a pilot cluster"
+          - "Disable monitoring during cutover"
+        correct_index: 0
+        explanation: "Risk-tiered migration builds real operational muscle safely."
+      - id: "Q302-A1"
+        pool: "retest_a"
+        topic: "Cost Accuracy"
+        prompt: "When comparing Broadcom VCF vs Proxmox VE vs KVM in an ADR without vendor quotes in hand, how should pricing be labeled?"
+        options:
+          - "Explicitly marked `[UNVERIFIED]` with transparent cost-driver assumptions"
+          - "Invented exact euro figures presented as guaranteed quotes"
+          - "Left blank while claiming zero cost"
+          - "Copied from a 2014 blog post as current fact"
+        correct_index: 0
+        explanation: "Honest uncertainty flags prevent misleading executive investment decisions."
+      - id: "Q302-A2"
+        pool: "retest_a"
+        topic: "Staffing TCO"
+        prompt: "Even with zero hypervisor license fees on raw KVM, which recurring cost must still appear in a realistic 5-year TCO model?"
+        options:
+          - "Engineering/SRE staffing, automated tooling maintenance, hardware refresh, power/cooling, and backup storage"
+          - "Paperclip color"
+          - "Browser bookmarks"
+          - "Open-source font licensing"
+        correct_index: 0
+        explanation: "Free software still carries real people, hardware, and operational support costs."
+      - id: "Q302-A3"
+        pool: "retest_a"
+        topic: "Atomic Snapshots"
+        prompt: "What risk occurs if you rely on long-lived VM disk snapshots as your primary banking database backup?"
+        options:
+          - "Chain growth degrades I/O, snapshots share host storage failure domain, and they fail PITR/WAL guarantees"
+          - "Snapshots automatically replicate off-site to HSMs"
+          - "Disk usage shrinks to zero"
+          - "PostgreSQL disables transactions"
+        correct_index: 0
+        explanation: "VM snapshots are short-term rollback aids, never a substitute for off-host WAL-backed PITR."
+      - id: "Q302-B1"
+        pool: "retest_b"
+        topic: "Proxmox Fit"
+        prompt: "Where does Proxmox VE typically sit between raw KVM and Broadcom VCF?"
+        options:
+          - "Open-source KVM/LXC virtualization with integrated clustering/UI and optional commercial support subscriptions"
+          - "Proprietary mainframe operating system"
+          - "Public-cloud-only SaaS database"
+          - "Hardware HSM appliance"
+        correct_index: 0
+        explanation: "Proxmox balances accessible management UI with open KVM portability."
+      - id: "Q302-B2"
+        pool: "retest_b"
+        topic: "Workload Fit"
+        prompt: "Why do many regulated banks keep Core Ledger DBs on VMs/bare-metal rather than immediately forcing them into ephemeral containers?"
+        options:
+          - "Predictable I/O isolation, simpler kernel/storage tuning, mature fencing, and lower operational failure surface"
+          - "PostgreSQL cannot run inside Linux"
+          - "Containers cannot read UTF-8"
+          - "Bare-metal eliminates power outages"
+        correct_index: 0
+        explanation: "Match workload criticality and statefulness to the simplest resilient runtime."
+      - id: "Q302-B3"
+        pool: "retest_b"
+        topic: "Portability"
+        prompt: "What architectural habit preserves future exit optionality regardless of which hypervisor a bank chooses?"
+        options:
+          - "Infrastructure-as-Code templates, standard OCI containers, open disk images, and automated backup verification"
+          - "Hardcoding vendor-specific IP rules inside application code"
+          - "Storing config exclusively in manual GUI screenshots"
+          - "Disabling version control"
+        correct_index: 0
+        explanation: "Automation and open standards dramatically cut switching costs."
+
+  - id: "QUIZ-LES-303"
+    title: "etcd Encryption, RBAC & HSM Check"
+    lesson_id: "LES-303"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q303-P1"
+        pool: "primary"
+        topic: "etcd Security"
+        prompt: "Without `EncryptionConfiguration`, how are Kubernetes `Secret` values stored inside etcd?"
+        options:
+          - "Base64-encoded plaintext readable by anyone accessing etcd or its backup snapshot"
+          - "Post-quantum encrypted automatically"
+          - "Split across HSM hardware slots"
+          - "Deleted after pod startup"
+        correct_index: 0
+        explanation: "Base64 provides zero confidentiality; enable encryption at rest for Secrets."
+      - id: "Q303-P2"
+        pool: "primary"
+        topic: "RBAC Least Privilege"
+        prompt: "Why should a CI/CD deployment service account use a namespace `Role` instead of `cluster-admin`?"
+        options:
+          - "Contains a compromised pipeline strictly to the intended namespace and permitted resource verbs"
+          - "`cluster-admin` cannot deploy Pods"
+          - "Reduces YAML file size by 99%"
+          - "Disables TLS certificate checks"
+        correct_index: 0
+        explanation: "Narrow RBAC scoping prevents single-service compromise from owning the entire cluster."
+      - id: "Q303-P3"
+        pool: "primary"
+        topic: "HSM Custody"
+        prompt: "What core assurance does storing Root CA or KMS master keys inside a dedicated HSM provide?"
+        options:
+          - "Private key material performs cryptographic operations inside tamper-resistant hardware and cannot be exported in plaintext"
+          - "Eliminates network latency globally"
+          - "Replaces all application tests"
+          - "Automatically writes ADRs"
+        correct_index: 0
+        explanation: "Hardware boundary custody protects cryptographic crown jewels even if host OS root is compromised."
+      - id: "Q303-A1"
+        pool: "retest_a"
+        topic: "RBAC Verification"
+        prompt: "Which `kubectl` subcommand lets an architect verify whether a specific ServiceAccount is denied `secrets` listing?"
+        options:
+          - "kubectl auth can-i list secrets -n payments --as=system:serviceaccount:..."
+          - "kubectl delete all --all"
+          - "kubectl top nodes"
+          - "kubectl version"
+        correct_index: 0
+        explanation: "auth can-i deterministically tests RBAC authorization decisions without exploiting live pods."
+      - id: "Q303-A2"
+        pool: "retest_a"
+        topic: "Key Wrapping"
+        prompt: "In Kubernetes KMS envelope encryption, what is the role of the Data Encryption Key (DEK) vs Key Encryption Key (KEK)?"
+        options:
+          - "DEK encrypts the Secret data locally; KEK (held in KMS/HSM) encrypts/wraps the DEK"
+          - "They are plaintext copies stored in README.md"
+          - "KEK handles HTTP routing; DEK checks DNS"
+          - "Only Base64 is needed"
+        correct_index: 0
+        explanation: "Envelope encryption supports fast local ops and clean master-key rotation without rewriting every payload."
+      - id: "Q303-A3"
+        pool: "retest_a"
+        topic: "Secret Rotation"
+        prompt: "After turning on etcd `EncryptionConfiguration` on an existing cluster, what step ensures *previously created* Secrets are actually encrypted?"
+        options:
+          - "Rewrite/re-create existing Secrets (e.g., `kubectl get secrets --all-namespaces -o json | kubectl replace -f -`)"
+          - "Restart the web browser"
+          - "Change node wallpaper"
+          - "Nothing — old snapshots encrypt retroactively automatically"
+        correct_index: 0
+        explanation: "EncryptionConfiguration applies on write; existing Secrets stay unencrypted until rewritten."
+      - id: "Q303-B1"
+        pool: "retest_b"
+        topic: "Audit API"
+        prompt: "Which Kubernetes API server feature records who accessed or modified a Secret for banking forensics?"
+        options:
+          - "Kubernetes Audit Policy logging forwarded to immutable external storage"
+          - "Disabling kube-apiserver logs to save disk"
+          - "Printing secrets to stdout"
+          - "Enabling anonymous-auth=true"
+        correct_index: 0
+        explanation: "API audit logs provide non-repudiable attribution of cluster mutations."
+      - id: "Q303-B2"
+        pool: "retest_b"
+        topic: "Wildcard Hazard"
+        prompt: "Why do security reviews immediately reject `resources: ['*']` and `verbs: ['*']` in custom Roles?"
+        options:
+          - "Grants overly broad access including future newly installed CRDs and Secret escalation paths"
+          - "Causes YAML parser syntax errors"
+          - "Breaks container image pulls"
+          - "Increases RAM consumption to 64 GB"
+        correct_index: 0
+        explanation: "Explicit allowlists stay safe as cluster APIs evolve."
+      - id: "Q303-B3"
+        pool: "retest_b"
+        topic: "PKCS#11"
+        prompt: "What role does PKCS#11 play in on-prem banking architectures?"
+        options:
+          - "Standard cryptographic token API letting apps use HSM-protected keys without exporting raw private key bytes"
+          - "Packet-capture format replacing pcap"
+          - "SQLite online backup tool"
+          - "Frontend styling framework"
+        correct_index: 0
+        explanation: "PKCS#11 decouples signing/encryption workloads from vendor-specific HSM hardware."
+
+  - id: "EXAM-BELT-GREEN"
+    title: "Green Belt Certification Exam (3x Question Bank)"
+    lesson_id: null
+    draw_count: 8
+    pass_mark_pct: 75
+    cooldown_seconds: 60
+    questions:
+      # Pool: primary (8 items)
+      - id: "GB-P1"
+        pool: "primary"
+        topic: "NetworkPolicy"
+        prompt: "A bank deploys `default-deny-all` NetworkPolicy in `payments` covering Ingress only. Which risk remains open?"
+        options:
+          - "Compromised pods can initiate arbitrary outbound (egress) connections to Core or external C2 hosts"
+          - "Pods cannot read their own config files"
+          - "DNS breaks immediately"
+          - "etcd stops encrypting Secrets"
+        correct_index: 0
+        explanation: "Egress must be explicitly listed in `policyTypes` to stop lateral and outbound exfiltration."
+      - id: "GB-P2"
+        pool: "primary"
+        topic: "Pod Security"
+        prompt: "Which Pod Security Admission level blocks `privileged: true`, hostPath mounts, and running as root UID 0?"
+        options:
+          - "restricted"
+          - "privileged"
+          - "none"
+          - "legacy"
+        correct_index: 0
+        explanation: "`restricted` enforces modern hardened container baselines."
+      - id: "GB-P3"
+        pool: "primary"
+        topic: "etcd Encryption"
+        prompt: "Why does enabling `EncryptionConfiguration` on etcd still require rewriting previously stored Secrets?"
+        options:
+          - "New encryption applies on write; pre-existing records stay plaintext/Base64 until updated"
+          - "Old Secrets self-destruct after 10 minutes"
+          - "etcd backups cannot contain encrypted blobs"
+          - "KMS keys expire on restart"
+        correct_index: 0
+        explanation: "Existing keys remain unencrypted until rewritten through the API server."
+      - id: "GB-P4"
+        pool: "primary"
+        topic: "RBAC"
+        prompt: "A ServiceAccount holds a `ClusterRoleBinding` to `cluster-admin`. How does that undermine namespace isolation?"
+        options:
+          - "A single compromised pod can read all Secrets, alter NetworkPolicies, and hijack every namespace"
+          - "It blocks CoreDNS lookups"
+          - "It forces TLS 1.3 off"
+          - "It prevents logging"
+        correct_index: 0
+        explanation: "Cluster-wide admin rights collapse all multi-tenant and PCI DSS zone boundaries."
+      - id: "GB-P5"
+        pool: "primary"
+        topic: "HSM"
+        prompt: "Why keep an issuing CA or Root CA private key inside an HSM instead of a `.pem` file on a VM disk?"
+        options:
+          - "Prevents exfiltration of the raw private key even under OS compromise or leaked disk snapshots"
+          - "Makes JSON serialization 10× faster"
+          - "Replaces firewall zone segmentation"
+          - "Eliminates certificate expiry"
+        correct_index: 0
+        explanation: "Non-exportable hardware custody stops offline key cloning."
+      - id: "GB-P6"
+        pool: "primary"
+        topic: "VCF vs KVM"
+        prompt: "When defending a Broadcom VCF vs KVM/Proxmox ADR to a banking board, what belongs in the DORA risk section?"
+        options:
+          - "Concentration/vendor-renewal risk and a concrete, phased exit strategy with `[UNVERIFIED]` unquoted fees labeled clearly"
+          - "Invented vendor discounts"
+          - "Blank cost table"
+          - "Promise of zero downtime on big-bang cutover"
+        correct_index: 0
+        explanation: "Transparent licensing risk and testable exit plans satisfy both FinOps and DORA reviewers."
+      - id: "GB-P7"
+        pool: "primary"
+        topic: "Container Hygiene"
+        prompt: "What security benefit comes from pinning container images by immutable SHA-256 digest instead of `:latest`?"
+        options:
+          - "Prevents silent supply-chain drift and ensures exact audited binaries deploy consistently across environments"
+          - "Eliminates the need for TLS"
+          - "Shrinks etcd RAM to 10 MB"
+          - "Disables Linux capabilities"
+        correct_index: 0
+        explanation: "Mutable tags break reproducibility and invite stealth tampering."
+      - id: "GB-P8"
+        pool: "primary"
+        topic: "VM Snapshots"
+        prompt: "Why are hypervisor VM snapshots unsuitable as the sole backup mechanism for a core banking PostgreSQL DB?"
+        options:
+          - "They lack continuous WAL PITR precision, share host failure domain, and can degrade live I/O"
+          - "KVM forbids snapshots on Ubuntu"
+          - "PostgreSQL deletes tables on snapshot"
+          - "Snapshots require public internet"
+        correct_index: 0
+        explanation: "Use off-host WAL-backed PITR verified by restore drills."
+
+      # Pool: retest_a (8 distinct items)
+      - id: "GB-A1"
+        pool: "retest_a"
+        topic: "Egress Allowlist"
+        prompt: "Which two narrow egress destinations does a typical payment orchestrator pod need after default-deny is enabled?"
+        options:
+          - "Cluster DNS (UDP/TCP 53) and the authorized Core/clearing service ports (e.g., TCP 5432 / mTLS 8443)"
+          - "0.0.0.0/0 TCP/22 and SMTP"
+          - "Public package registries at runtime"
+          - "Employee Wi-Fi subnet"
+        correct_index: 0
+        explanation: "Keep egress strictly minimal to functional dependencies."
+      - id: "GB-A2"
+        pool: "retest_a"
+        topic: "Capabilities"
+        prompt: "Why does `allowPrivilegeEscalation: false` matter in a hardened Kubernetes pod spec?"
+        options:
+          - "Blocks setuid binaries or child processes from gaining more privileges than their parent process"
+          - "Turns off CPU throttling"
+          - "Enables hostNetwork automatically"
+          - "Decrypts Secrets in etcd"
+        correct_index: 0
+        explanation: "Prevents common local-root escalation chains inside containers."
+      - id: "GB-A3"
+        pool: "retest_a"
+        topic: "KMS Envelope"
+        prompt: "What is the main operational advantage of KMS envelope encryption over static key files inside kube-apiserver?"
+        options:
+          - "Master KEK stays inside an external KMS/HSM boundary with centralized rotation and audit logs"
+          - "Removes the need for etcd backups"
+          - "Allows running pods as root"
+          - "Disables RBAC"
+        correct_index: 0
+        explanation: "Separation of keys from encrypted storage minimizes snapshot breach impact."
+      - id: "GB-A4"
+        pool: "retest_a"
+        topic: "RBAC Least Privilege"
+        prompt: "If a developer only needs to inspect pod crash logs in staging, what should their Role grant?"
+        options:
+          - "`get`/`list` on `pods` and `get` on `pods/log` inside the staging namespace only (no Secrets, no exec)"
+          - "`*` on all resources cluster-wide"
+          - "Direct SSH root to every control-plane node"
+          - "etcd client certificates"
+        correct_index: 0
+        explanation: "Avoid granting `pods/exec` or `secrets` read for routine observability."
+      - id: "GB-A5"
+        pool: "retest_a"
+        topic: "Stateful Workload"
+        prompt: "Why should a banking k3s cluster keep control-plane etcd disks separate from noisy application log volumes?"
+        options:
+          - "etcd fsync latency drives cluster stability; noisy I/O spikes cause false leader elections and quorum flaps"
+          - "etcd only supports FAT32"
+          - "Log files overwrite SSH keys"
+          - "Saves electricity by disabling RAID"
+        correct_index: 0
+        explanation: "Dedicated low-latency storage prevents cascading control-plane instability."
+      - id: "GB-A6"
+        pool: "retest_a"
+        topic: "Portability"
+        prompt: "What prevents a bank from becoming trapped inside proprietary hypervisor automation during a renewal shock?"
+        options:
+          - "Terraform/OpenTofu/Ansible IaC definitions, standard OCI workloads, and tested export/import runbooks"
+          - "Storing undocumented manual clicks in email"
+          - "Running all workloads on a single unbacked host"
+          - "Avoiding open container formats"
+        correct_index: 0
+        explanation: "Repeatable IaC dramatically reduces migration labor and outage risk."
+      - id: "GB-A7"
+        pool: "retest_a"
+        topic: "Offline Registries"
+        prompt: "In an air-gapped banking cluster, where should verified container images be pulled from?"
+        options:
+          - "An internal signed mirror registry populated through a scanned, SHA-256-verified staging pipeline"
+          - "Random public tags over unproxied internet"
+          - "Developer laptops over USB with no checksum check"
+          - "Unverified HTTP mirrors"
+        correct_index: 0
+        explanation: "Mirrored signed registries preserve integrity and air-gap compliance."
+      - id: "GB-A8"
+        pool: "retest_a"
+        topic: "Non-Root UID"
+        prompt: "Why specify an explicit numeric UID (e.g., `runAsUser: 10001`, `runAsNonRoot: true`) rather than relying on image defaults?"
+        options:
+          - "Guarantees the container will not silently boot as root UID 0 after an upstream base-image change"
+          - "Makes JSON parsing faster"
+          - "Replaces NetworkPolicies"
+          - "Automatically rotates HSM keys"
+        correct_index: 0
+        explanation: "Explicit admission checks defend against accidental privileged regressions."
+
+      # Pool: retest_b (8 distinct items)
+      - id: "GB-B1"
+        pool: "retest_b"
+        topic: "Control Plane Access"
+        prompt: "Which network tier should be allowed to reach the Kubernetes API server port (`TCP/6443`) in a banking cluster?"
+        options:
+          - "Strictly isolated admin/bastion management plane and cluster nodes — never public internet or DMZ"
+          - "0.0.0.0/0 public internet for convenience"
+          - "Guest Wi-Fi VLAN"
+          - "Every anonymous mobile client"
+        correct_index: 0
+        explanation: "Exposing the Kubernetes API expands brute-force and CVE blast radius drastically."
+      - id: "GB-B2"
+        pool: "retest_b"
+        topic: "Image Scanning"
+        prompt: "Before promoting a container image into a regulated payments namespace, what artifact should accompany it?"
+        options:
+          - "SBOM (Software Bill of Materials), vulnerability scan report, and cryptographic signature"
+          - "A screenshot of local dev terminal"
+          - "Plaintext DB password inside Dockerfile ENV"
+          - "Unpinned `:latest` tag"
+        correct_index: 0
+        explanation: "Supply-chain provenance supports rapid CVE triage and DORA third-party tracking."
+      - id: "GB-B3"
+        pool: "retest_b"
+        topic: "ServiceAccount Tokens"
+        prompt: "For pods that never call the Kubernetes API, what setting cuts credential exposure inside the container?"
+        options:
+          - "automountServiceAccountToken: false"
+          - "privileged: true"
+          - "hostIPC: true"
+          - "readOnlyRootFilesystem: false"
+        correct_index: 0
+        explanation: "Removing unnecessary mounted API tokens shrinks lateral movement value if breached."
+      - id: "GB-B4"
+        pool: "retest_b"
+        topic: "Virtualization Quorum"
+        prompt: "In a 3-host Proxmox or KVM/Pacemaker cluster, what prevents two hosts from fighting over the same shared VM disk?"
+        options:
+          - "Majority quorum paired with hard node fencing (STONITH / watchdog) before disk failover"
+          - "Disabling cluster heartbeats"
+          - "Mounting ext4 read-write simultaneously on two hosts"
+          - "Shortening desktop screensaver timer"
+        correct_index: 0
+        explanation: "Concurrent non-cluster filesystem writes corrupt VM disk images irreversibly."
+      - id: "GB-B5"
+        pool: "retest_b"
+        topic: "Secrets in Env"
+        prompt: "Why prefer short-lived mounted secrets/mTLS certs over long-lived static secrets baked into container images?"
+        options:
+          - "Image layers persist in registries and caches, leaking static secrets far beyond rotation windows"
+          - "Docker images cannot hold ASCII strings"
+          - "Environment variables break DNS"
+          - "Short-lived certs disable TLS"
+        correct_index: 0
+        explanation: "Baking secrets into images leaks credentials permanently in layer history."
+      - id: "GB-B6"
+        pool: "retest_b"
+        topic: "Audit Immutability"
+        prompt: "If an attacker escalates inside a Kubernetes node, why must kube-apiserver audit logs stream off-node promptly?"
+        options:
+          - "Stops attackers from erasing local disk logs before forensic investigators capture the breach timeline"
+          - "Saves 1 MB of RAM"
+          - "Eliminates PKCS#11"
+          - "Auto-upgrades kernel modules"
+        correct_index: 0
+        explanation: "Off-host append-only sinks preserve forensic integrity."
+      - id: "GB-B7"
+        pool: "retest_b"
+        topic: "HSM Quorum"
+        prompt: "What governance practice protects HSM administrative master-key recovery in a bank?"
+        options:
+          - "M-of-N split-knowledge smartcards/custodians (dual/multi-person control) so no single insider holds full key authority"
+          - "Writing the admin password on a sticky note on the rack"
+          - "Emailing key backup shares to personal webmail"
+          - "Assigning all roles to one contractor"
+        correct_index: 0
+        explanation: "Segregation of duties prevents unilateral key exfiltration or destruction."
+      - id: "GB-B8"
+        pool: "retest_b"
+        topic: "Exit Drill"
+        prompt: "What constitutes real proof that a hypervisor exit plan works (rather than just a slide deck)?"
+        options:
+          - "Actually restoring a representative workload VM/container stack onto the alternate target platform and passing smoke/RTO checks"
+          - "A verbal promise from the vendor"
+          - "Saving a PDF titled 'Exit Plan Final v2'"
+          - "Deleting old backups"
+        correct_index: 0
+        explanation: "Only empirical migration rehearsals expose hidden driver, network, and storage gaps."
+
+  - id: "QUIZ-LES-401"
+    title: "Active-Active vs Active-Passive & CAP Check"
+    lesson_id: "LES-401"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q401-P1"
+        pool: "primary"
+        topic: "CAP Theorem"
+        prompt: "Under a network partition between two banking data centers, which property MUST core account debits prioritize?"
+        options:
+          - "Consistency (CP) — prevent divergent balances / double-spends even if the minority side pauses writes"
+          - "Availability (AP) — accept conflicting debits in both regions blindly"
+          - "Zero disk durability"
+          - "Random coin flip per API call"
+        correct_index: 0
+        explanation: "Value-conservation invariants cannot tolerate forked account balances."
+      - id: "Q401-P2"
+        pool: "primary"
+        topic: "LWW Hazard"
+        prompt: "Why does 'last-write-wins' (LWW) conflict resolution break financial checking-account balances?"
+        options:
+          - "Concurrent withdrawals overwrite each other silently, erasing committed debits"
+          - "PostgreSQL forbids timestamps"
+          - "LWW forces synchronous commits"
+          - "It blocks TLS 1.3"
+        correct_index: 0
+        explanation: "Financial mutations must compose arithmetically via append-only entries, never overwrite blindly."
+      - id: "Q401-P3"
+        pool: "primary"
+        topic: "Workload Fit"
+        prompt: "Which banking workload is the strongest candidate for stateless Active-Active across two regions?"
+        options:
+          - "Public API edge routing and read-only product/reference catalogs"
+          - "Single unsharded core balance ledger primary"
+          - "Root CA offline signing ceremony"
+          - "Single-writer physical tape archive"
+        correct_index: 0
+        explanation: "Stateless tiers scale horizontally Active-Active with zero write-divergence risk."
+      - id: "Q401-A1"
+        pool: "retest_a"
+        topic: "RTT Floor"
+        prompt: "100 sequential synchronous write commits cross a 25 ms RTT WAN link. Ignoring CPU/disk, what is the minimum latency floor?"
+        options:
+          - "2.50 seconds (100 × 25 ms)"
+          - "0.025 seconds"
+          - "100 seconds"
+          - "0 seconds"
+        correct_index: 0
+        explanation: "Physics sets a hard round-trip floor per serialized synchronous commit."
+      - id: "Q401-A2"
+        pool: "retest_a"
+        topic: "Home-Region Sharding"
+        prompt: "If a global bank must run Active-Active regional writers safely, how does it preserve single-writer integrity per account?"
+        options:
+          - "Deterministic account home-region ownership (one authoritative writer region per account shard)"
+          - "Turning off transaction isolation"
+          - "Deleting audit logs"
+          - "Using floating-point balances"
+        correct_index: 0
+        explanation: "Partitioning authority guarantees every single account stays strictly linearizable."
+      - id: "Q401-A3"
+        pool: "retest_a"
+        topic: "Read Scaling"
+        prompt: "Which read pattern tolerates a slight async replica lag (`eventual consistency`) safely in retail banking?"
+        options:
+          - "Historical monthly PDF statements and marketing offers (with clear 'as-of' timestamp)"
+          - "Available-balance overdraft authorization during ATM cash withdrawal"
+          - "Idempotency key uniqueness enforcement"
+          - "FX deal final settlement"
+        correct_index: 0
+        explanation: "Never serve authorization decisions from lagging replicas without explicit staleness guards."
+      - id: "Q401-B1"
+        pool: "retest_b"
+        topic: "Cost & Complexity"
+        prompt: "Why do many Tier-1 banks avoid full Active-Active core databases when Active-Passive meets their RTO/RPO SLA?"
+        options:
+          - "Active-Active multiplies operational complexity, testing cost, and subtle split-brain failure modes"
+          - "Active-Passive has lower uptime than a single laptop"
+          - "Active-Active forbids firewalls"
+          - "Active-Passive requires no monitoring"
+        correct_index: 0
+        explanation: "Simpler topologies fail less often and recover more predictably under stress."
+      - id: "Q401-B2"
+        pool: "retest_b"
+        topic: "Read-Your-Writes"
+        prompt: "A user submits a transfer and immediately refreshes their dashboard, hitting a lagging standby and panicking. What UX/consistency pattern fixes this?"
+        options:
+          - "Session-pinned read-your-writes (route recent writers to primary for a short window or track LSN)"
+          - "Hide account balances permanently"
+          - "Disable replicas completely"
+          - "Randomly round-robin writes to standbys"
+        correct_index: 0
+        explanation: "LSN-aware or primary-pinned short reads eliminate jarring stale-refresh UX."
+      - id: "Q401-B3"
+        pool: "retest_b"
+        topic: "Regional Outage"
+        prompt: "During an actual primary region outage in Active-Passive, what prevents split-brain before the DR site promotes?"
+        options:
+          - "Explicit runbook confirmation / quorum fencing isolating the degraded primary before promoting DR"
+          - "Letting both regions accept writes immediately"
+          - "Skipping WAL verification"
+          - "Renaming the hostname in CSS"
+        correct_index: 0
+        explanation: "Controlled single-writer handoff protects ledger consistency."
+
+  - id: "QUIZ-LES-402"
+    title: "Chaos Game Days & tc-netem Check"
+    lesson_id: "LES-402"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q402-P1"
+        pool: "primary"
+        topic: "Lab Isolation"
+        prompt: "Where must `tc qdisc ... netem` fault-injection commands be executed on a developer/lab workstation?"
+        options:
+          - "Strictly inside an isolated Linux network namespace (`ip netns exec meridian-pay`) or disposable KVM VM"
+          - "Directly on the host's primary uplink interface `eth0`"
+          - "Inside production clearing routers at peak payroll"
+          - "Inside `/etc/resolv.conf`"
+        correct_index: 0
+        explanation: "Namespace confinement guarantees zero disruption to host or unrelated lab traffic."
+      - id: "Q402-P2"
+        pool: "primary"
+        topic: "Retry Storms"
+        prompt: "Which combination prevents client retries from amplifying a brief latency blip into a total outage?"
+        options:
+          - "Finite retry cap, exponential backoff with jitter, circuit breaker, and idempotency keys"
+          - "Infinite `while true` immediate retry loop"
+          - "Disabling TLS handshakes"
+          - "Removing all request timeouts"
+        correct_index: 0
+        explanation: "Jittered backoff spreads recovery load smoothly while idempotency keeps retries safe."
+      - id: "Q402-P3"
+        pool: "primary"
+        topic: "Hypothesis-Driven Chaos"
+        prompt: "What defines a disciplined SRE chaos game day compared to reckless fault injection?"
+        options:
+          - "Written steady-state hypothesis, bounded blast radius, live stop condition, exact rollback command, and post-drill action items"
+          - "Randomly killing servers with no observers or rollback"
+          - "Hiding the exercise from on-call leads"
+          - "Running without backups"
+        correct_index: 0
+        explanation: "Controlled experiments produce actionable resilience improvements without unnecessary customer harm."
+      - id: "Q402-A1"
+        pool: "retest_a"
+        topic: "Rollback"
+        prompt: "Which command removes an injected `netem` qdisc cleanly from `veth-pay` inside `meridian-pay`?"
+        options:
+          - "sudo ip netns exec meridian-pay tc qdisc del dev veth-pay root"
+          - "sudo ip link set lo down"
+          - "sudo rm -rf /var/lib/postgresql"
+          - "sudo reboot -f"
+        correct_index: 0
+        explanation: "Deleting the root qdisc immediately restores default unthrottled forwarding."
+      - id: "Q402-A2"
+        pool: "retest_a"
+        topic: "Jitter"
+        prompt: "Why add randomized *jitter* to exponential backoff during payment gateway retries?"
+        options:
+          - "Breaks synchronized retry waves across hundreds of clients hitting the recovering database simultaneously"
+          - "Compresses JSON payloads"
+          - "Encrypts TCP headers"
+          - "Shortens certificate lifetimes"
+        correct_index: 0
+        explanation: "Without jitter, clients retrying on identical powers of two still collide in spikes."
+      - id: "Q402-A3"
+        pool: "retest_a"
+        topic: "Circuit Breaker"
+        prompt: "What does an 'open' circuit breaker do when a downstream clearing service consistently times out?"
+        options:
+          - "Fails fast locally instead of queuing threads forever, then probes gently after a cooldown (`half-open`)"
+          - "Drops the production database"
+          - "Turns off firewall policies"
+          - "Deletes idempotency keys"
+        correct_index: 0
+        explanation: "Fast failure preserves upstream thread pools and memory under partial outage."
+      - id: "Q402-B1"
+        pool: "retest_b"
+        topic: "Deadlines"
+        prompt: "Why should a payment orchestrator propagate a remaining request *deadline* to downstream calls?"
+        options:
+          - "Prevents wasting DB CPU/locks on a transaction whose caller already timed out"
+          - "Forces every query to run full table scans"
+          - "Removes authentication checks"
+          - "Speeds up SSD wear"
+        correct_index: 0
+        explanation: "Deadline propagation sheds doomed work quickly during brownouts."
+      - id: "Q402-B2"
+        pool: "retest_b"
+        topic: "Bulkheads"
+        prompt: "How does the bulkhead pattern isolate failures inside a banking API platform?"
+        options:
+          - "Separates thread/connection pools per downstream dependency so one slow partner cannot starve unrelated payments"
+          - "Shares one giant global thread pool across every endpoint"
+          - "Removes rate limits"
+          - "Merges DMZ and Core VLANs"
+        correct_index: 0
+        explanation: "Fault containment limits blast radius just like watertight ship compartments."
+      - id: "Q402-B3"
+        pool: "retest_b"
+        topic: "Observability"
+        prompt: "Why track *tail latency* (p95 / p99) instead of only average latency during chaos drills?"
+        options:
+          - "Averages hide severe slowdowns affecting the worst 1–5% of high-value or peak-hour transactions"
+          - "p99 is always smaller than the average"
+          - "Averages cannot be computed in Python"
+          - "p99 ignores timeouts"
+        correct_index: 0
+        explanation: "Queueing degradation shows up sharply in p99 long before averages move."
+
+  - id: "QUIZ-LES-403"
+    title: "EU DORA & Timed Failover Report Check"
+    lesson_id: "LES-403"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q403-P1"
+        pool: "primary"
+        topic: "DORA Date"
+        prompt: "When did EU DORA (Regulation (EU) 2022/2554) become applicable across EU financial entities?"
+        options:
+          - "January 17, 2025"
+          - "December 31, 2032"
+          - "January 1, 2012"
+          - "Not yet enacted"
+        correct_index: 0
+        explanation: "Verified directly from EUR-Lex Regulation (EU) 2022/2554."
+      - id: "Q403-P2"
+        pool: "primary"
+        topic: "Empirical Proof"
+        prompt: "What separates valid DR resilience evidence from an unacceptable paper-only estimate?"
+        options:
+          - "Timestamped live/isolated failover or restore drill logs proving actual RTO, RPO, and integrity checks"
+          - "A whiteboard photo from two years ago"
+          - "Verbal confidence from a vendor salesperson"
+          - "Skipping tests because they seem scary"
+        correct_index: 0
+        explanation: "Examiners test demonstrated capability, not aspirational slideware."
+      - id: "Q403-P3"
+        pool: "primary"
+        topic: "Accuracy Hygiene"
+        prompt: "If an architect has not confirmed the exact national NCA incident-reporting form deadline, how must it be recorded?"
+        options:
+          - "Explicitly flagged `[UNVERIFIED]` pending lookup against official regulator guidance"
+          - "Guessed as 'exactly 12 minutes' and printed as law"
+          - "Deleted from the risk register"
+          - "Left up to a local LLM to invent"
+        correct_index: 0
+        explanation: "Explicit uncertainty markers prevent compliance misreporting."
+      - id: "Q403-A1"
+        pool: "retest_a"
+        topic: "DORA Pillars"
+        prompt: "Which set correctly names core pillars of EU DORA?"
+        options:
+          - "ICT risk management, incident reporting, digital operational resilience testing, and ICT third-party risk management"
+          - "Frontend color palettes, marketing SEO, and office furniture"
+          - "Mandatory GPU clusters in every branch"
+          - "Prohibiting open-source Linux"
+        correct_index: 0
+        explanation: "DORA harmonizes operational resilience governance across EU financial institutions."
+      - id: "Q403-A2"
+        pool: "retest_a"
+        topic: "Blameless Postmortem"
+        prompt: "Why do resilient banks run blameless postmortems after failover drills and real incidents?"
+        options:
+          - "Encourages accurate root-cause reporting and systemic guardrails instead of hiding mistakes"
+          - "Eliminates keeping incident timestamps"
+          - "Removes accountability for fixing action items"
+          - "Skips regulatory notifications"
+        correct_index: 0
+        explanation: "Psychological safety surfaces hidden failure modes before major outages strike."
+      - id: "Q403-A3"
+        pool: "retest_a"
+        topic: "Action Ownership"
+        prompt: "Every gap uncovered during a timed failover drill MUST exit with which three tracking fields?"
+        options:
+          - "Concrete remediation action, named owner, and target due date"
+          - "Favorite font, screen brightness, and emoji"
+          - "No tracking needed if the drill passed once"
+          - "Anonymous wish list"
+        correct_index: 0
+        explanation: "Unowned findings recur identically at the next drill or real outage."
+      - id: "Q403-B1"
+        pool: "retest_b"
+        topic: "Pre-Cutover LSN"
+        prompt: "Comparing PostgreSQL `write_lsn` on old primary vs `replay_lsn` on promoted standby during a drill directly measures what?"
+        options:
+          - "Actual data loss / RPO gap (in WAL bytes/transactions)"
+          - "Total CPU wattage"
+          - "OAuth token expiry"
+          - "YAML line count"
+        correct_index: 0
+        explanation: "LSN difference quantifies precisely whether RPO = 0 held."
+      - id: "Q403-B2"
+        pool: "retest_b"
+        topic: "Third-Party Concentration"
+        prompt: "Under DORA ICT third-party risk management, what document records every critical external software/infra dependency?"
+        options:
+          - "Register of Information tracking third-party providers, criticality, subcontractors, and exit options"
+          - "Personal browser bookmarks"
+          - "Local CSS stylesheet"
+          - "Unindexed chat thread"
+        correct_index: 0
+        explanation: "Visibility into vendor chains is foundational to concentration-risk oversight."
+      - id: "Q403-B3"
+        pool: "retest_b"
+        topic: "Time Zone Discipline"
+        prompt: "Why record ALL drill, failover, and incident timestamps in UTC (`ISO 8601 Z`)?"
+        options:
+          - "Eliminates DST ambiguity and aligns logs cleanly across cross-border EU teams and regulators"
+          - "Makes dates look shorter"
+          - "Skips NTP syncing"
+          - "Reduces SQLite file size"
+        correct_index: 0
+        explanation: "Consistent UTC ordering prevents 1-hour timeline errors during DST shifts."
+
+  - id: "EXAM-BELT-BROWN"
+    title: "Brown Belt Certification Exam (3x Question Bank)"
+    lesson_id: null
+    draw_count: 8
+    pass_mark_pct: 75
+    cooldown_seconds: 60
+    questions:
+      # Pool: primary (8 items)
+      - id: "BB-P1"
+        pool: "primary"
+        topic: "CAP Theorem"
+        prompt: "During a cross-DC WAN sever, choosing Availability (AP) over Consistency (CP) for retail checking debits risks which failure?"
+        options:
+          - "Dual-region overdraft / double-spend balance divergence requiring painful manual reconciliation"
+          - "Slightly higher TLS handshake latency"
+          - "Cleaner audit trails"
+          - "Automatic zero-sum perfection"
+        correct_index: 0
+        explanation: "Value-conservation invariants demand CP behavior on core balance mutations."
+      - id: "BB-P2"
+        pool: "primary"
+        topic: "Retry Hygiene"
+        prompt: "A brief DB stall causes 500 mobile clients to retry simultaneously every 100 ms with no cap. What failure pattern emerges?"
+        options:
+          - "Thundering-herd retry storm keeping the recovering database pinned down indefinitely"
+          - "Instant self-healing"
+          - "Lower disk utilization"
+          - "Automatic index optimization"
+        correct_index: 0
+        explanation: "Exponential backoff with jitter, retry caps, and circuit breakers prevent self-inflicted DoS."
+      - id: "BB-P3"
+        pool: "primary"
+        topic: "tc-netem Safety"
+        prompt: "Why verify `ip netns exec meridian-pay` before applying `tc qdisc ... netem loss 10%`?"
+        options:
+          - "Prevents injecting artificial packet loss onto your Ubuntu host network or unrelated VMs"
+          - "`tc` only works in graphical mode"
+          - "Speeds up CPU boost clock"
+          - "Disables SSH auth"
+        correct_index: 0
+        explanation: "Strict namespace scoping isolates fault injection safely."
+      - id: "BB-P4"
+        pool: "primary"
+        topic: "EU DORA"
+        prompt: "Which legal reference identifies the EU Digital Operational Resilience Act?"
+        options:
+          - "Regulation (EU) 2022/2554 (applicable January 17, 2025)"
+          - "ISO 9001:1987"
+          - "RFC 1918"
+          - "IEEE 802.11b"
+        correct_index: 0
+        explanation: "EU DORA is Regulation (EU) 2022/2554."
+      - id: "BB-P5"
+        pool: "primary"
+        topic: "DR Verification"
+        prompt: "A failover drill meets wall-clock RTO = 11 minutes (target 15 min), but 240 transactions vanished after promotion. Did the bank meet its RPO = 0 SLA?"
+        options:
+          - "No — RPO failed even though RTO passed; investigate replication sync settings and WAL loss"
+          - "Yes — passing RTO automatically waives RPO"
+          - "Ignore since 240 rows is small"
+          - "Overwrite the drill timestamp"
+        correct_index: 0
+        explanation: "RTO (downtime) and RPO (data loss) are independent mandatory targets."
+      - id: "BB-P6"
+        pool: "primary"
+        topic: "Bulkheads"
+        prompt: "Slow third-party fraud-screening calls exhaust all HTTP worker threads, taking down internal balance queries. Which pattern prevents this?"
+        options:
+          - "Bulkhead isolation (separate bounded thread/connection pools per integration) plus strict timeouts"
+          - "Merging all services into one unmonitored binary"
+          - "Removing connection limits"
+          - "Disabling logging"
+        correct_index: 0
+        explanation: "Isolated resource pools contain downstream slowdowns."
+      - id: "BB-P7"
+        pool: "primary"
+        topic: "SLO & Error Budget"
+        prompt: "In SRE governance, what practical purpose does an error budget serve?"
+        options:
+          - "Balances feature-release velocity against reliability risk using objective downtime/error metrics"
+          - "Authorizes unlimited silent data corruption"
+          - "Replaces financial accounting budgets"
+          - "Bans all maintenance windows"
+        correct_index: 0
+        explanation: "Error budgets turn reliability vs speed debates into objective policy."
+      - id: "BB-P8"
+        pool: "primary"
+        topic: "UTC Logging"
+        prompt: "Why do cross-border EU DORA incident logs standardize on UTC timestamps?"
+        options:
+          - "Avoids daylight-saving gaps/duplicates and preserves exact global causal ordering"
+          - "Saves disk compression ratio by 80%"
+          - "Required by HTML5"
+          - "Prevents SQL injection"
+        correct_index: 0
+        explanation: "Uniform UTC removes ambiguity during cross-country incident triage."
+
+      # Pool: retest_a (8 distinct items)
+      - id: "BB-A1"
+        pool: "retest_a"
+        topic: "Active-Passive"
+        prompt: "A bank claims 'Active-Active Core Ledger across 2 continents with zero latency impact and RPO = 0'. What engineering red flag should the ARB raise?"
+        options:
+          - "Speed-of-light RTT contradicts zero-latency cross-continent synchronous CP commits; demand real latency & partition math"
+          - "Approve immediately without questioning"
+          - "Check only the slide font"
+          - "Ask for darker card shadows"
+        correct_index: 0
+        explanation: "Physical RTT bounds make simultaneous zero-latency global strong consistency impossible."
+      - id: "BB-A2"
+        pool: "retest_a"
+        topic: "Circuit Breaker"
+        prompt: "After a circuit breaker stays `open` during an outage, what happens in the `half-open` state?"
+        options:
+          - "Sends a small number of canary probe requests to verify recovery before restoring full traffic"
+          - "Deletes all queued payments"
+          - "Reboots the hypervisor"
+          - "Switches off TLS"
+        correct_index: 0
+        explanation: "Gradual probing avoids crashing a freshly restarted backend immediately."
+      - id: "BB-A3"
+        pool: "retest_a"
+        topic: "Chaos Stop Rule"
+        prompt: "When executing a chaos game day in staging, what triggers an immediate abort & rollback?"
+        options:
+          - "Pre-defined safety threshold breached (e.g., unintended blast radius, unexpected alert flood, or host impact)"
+          - "Wait until every disk fills completely"
+          - "Never abort under any circumstance"
+          - "Wait until Monday morning"
+        correct_index: 0
+        explanation: "Clear abort criteria keep fault-injection experiments safe and trustworthy."
+      - id: "BB-A4"
+        pool: "retest_a"
+        topic: "Backpressure"
+        prompt: "Under a 10× payroll spike, returning HTTP 429 / 503 with `Retry-After` is preferable to letting DB queues grow unbounded because:"
+        options:
+          - "Load shedding keeps the core system healthy for admitted requests instead of collapsing completely under OOM/timeout cascades"
+          - "HTTP 429 deletes customer accounts"
+          - "Customers never notice total outages"
+          - "Unbounded RAM growth speeds up CPUs"
+        correct_index: 0
+        explanation: "Controlled degradation outperforms total platform collapse."
+      - id: "BB-A5"
+        pool: "retest_a"
+        topic: "DORA Testing"
+        prompt: "Why do EU regulators emphasize resilience testing against *realistic* scenarios rather than synthetic happy-path pings?"
+        options:
+          - "Happy-path pings miss deadlocks, expired certs, broken failover scripts, and lagging WAL archives"
+          - "Pings violate GDPR"
+          - "Happy-path tests consume too much RAM"
+          - "Real failures never happen on weekends"
+        correct_index: 0
+        explanation: "Realistic failure drills expose latent single points of failure."
+      - id: "BB-A6"
+        pool: "retest_a"
+        topic: "Drill Hygiene"
+        prompt: "During a DR failover test of a payments cluster, why verify downstream partner simulators instead of live SEPA clearing?"
+        options:
+          - "Prevents accidental duplicate real money settlement while still testing end-to-end messaging contracts"
+          - "Simulators ignore XML schemas"
+          - "Live rails welcome random test money"
+          - "Saves power bills"
+        correct_index: 0
+        explanation: "Strict boundary isolation keeps tests risk-free."
+      - id: "BB-A7"
+        pool: "retest_a"
+        topic: "Read-Your-Writes"
+        prompt: "Which metric tells you whether an async read replica is too stale to serve immediate post-transfer balance views?"
+        options:
+          - "Replication replay lag (`pg_stat_replication` LSN / time lag) compared against session write LSN"
+          - "Server rack height"
+          - "Number of CSS animations"
+          - "Admin monitor resolution"
+        correct_index: 0
+        explanation: "Tracking LSN watermarks guarantees monotonic session reads."
+      - id: "BB-A8"
+        pool: "retest_a"
+        topic: "Postmortem Follow-Up"
+        prompt: "Which postmortem action item is the strongest systemic fix after an expired-cert outage?"
+        options:
+          - "Automate short-lived issuance/rotation plus multi-threshold expiry alerts (30/14/7 days) verified in CI/monitoring"
+          - "Tell the engineer 'be more careful next time'"
+          - "Turn off TLS verification"
+          - "Write a sticky note on the monitor"
+        correct_index: 0
+        explanation: "Eliminate manual cliff-edges through automated controls."
+
+      # Pool: retest_b (8 distinct items)
+      - id: "BB-B1"
+        pool: "retest_b"
+        topic: "Tail Latency"
+        prompt: "Average API response time reads 38 ms while p99 reads 9.2 seconds. What conclusion is correct?"
+        options:
+          - "A subset of requests suffers severe queueing/lock stalls hidden by fast median traffic — investigate immediately"
+          - "System is 100% healthy because the average looks low"
+          - "Disable timeout alerts"
+          - "p99 is meaningless in banking"
+        correct_index: 0
+        explanation: "Payment bursts frequently hit lock contention or sync-commit stalls in the upper tail."
+      - id: "BB-B2"
+        pool: "retest_b"
+        topic: "Idempotent Chaos"
+        prompt: "When injecting 5% packet loss between Payments and Core inside a lab, what proves retries are safe?"
+        options:
+          - "Zero duplicate ledger postings created despite repeated client retries using the same idempotency keys"
+          - "Total posting count doubled as expected"
+          - "Unbalanced journal entries committed"
+          - "Database crashed"
+        correct_index: 0
+        explanation: "Chaos validation couples fault injection with concrete domain invariants."
+      - id: "BB-B3"
+        pool: "retest_b"
+        topic: "DORA Third-Party"
+        prompt: "If a single external SaaS API handles fraud checks, KYC, AND SMS OTP for a bank, what DORA risk category rises sharply?"
+        options:
+          - "ICT third-party concentration risk (single external failure halts multiple critical banking functions)"
+          - "Monitor flicker risk"
+          - "Local CSS drift"
+          - "Keyboard wear"
+        correct_index: 0
+        explanation: "Mapping dependencies reveals hidden single-vendor choke points."
+      - id: "BB-B4"
+        pool: "retest_b"
+        topic: "Failback Risk"
+        prompt: "After failing over successfully from DC-A to DC-B, why is unhurried, planned *failback* often riskier than the initial failover?"
+        options:
+          - "Returning without re-syncing DC-A safely as a new standby risks rewinding or losing transactions written on DC-B"
+          - "Failback uses slower Ethernet cables"
+          - "DC-B refuses backups"
+          - "Timers run backwards"
+        correct_index: 0
+        explanation: "Use `pg_rewind` or fresh basebackup + verified sync lag before switching primary back."
+      - id: "BB-B5"
+        pool: "retest_b"
+        topic: "Timeout Hierarchy"
+        prompt: "How should timeouts be layered from API Gateway -> Payments -> Core DB?"
+        options:
+          - "Inner dependency timeouts strictly shorter than outer caller timeouts so errors return cleanly before upstream gives up"
+          - "DB timeout 10× longer than API Gateway timeout"
+          - "All timeouts set to infinity"
+          - "Random per-pod values"
+        correct_index: 0
+        explanation: "Nested timeout budgets prevent zombie queries after callers disconnect."
+      - id: "BB-B6"
+        pool: "retest_b"
+        topic: "Dependency Health"
+        prompt: "Why should Kubernetes *liveness* probes avoid failing whenever a shared downstream DB hiccups?"
+        options:
+          - "Restarting healthy pods during a DB slowdown triggers mass crash-loops and amplifies the outage"
+          - "Liveness probes cannot use HTTP"
+          - "Pods never restart on failure"
+          - "Readiness probes delete PVCs"
+        correct_index: 0
+        explanation: "Use *readiness* to remove pods from traffic; reserve *liveness* for stuck local processes."
+      - id: "BB-B7"
+        pool: "retest_b"
+        topic: "Runbook Usability"
+        prompt: "Under a 03:00 SEV-1 banking outage, what makes a failover runbook actually executable by an on-call engineer?"
+        options:
+          - "Copy-pasteable verified commands, dry-run/precondition checks, expected output, exact rollback, and clear escalation owner"
+          - "A 90-page vague essay with zero commands"
+          - "Unverified commands written from memory"
+          - "Links requiring external internet during a WAN outage"
+        correct_index: 0
+        explanation: "Offline, tested runbooks reduce human error under sleep deprivation."
+      - id: "BB-B8"
+        pool: "retest_b"
+        topic: "Change Freeze"
+        prompt: "Why do banks schedule high-risk DR failover drills during planned windows with comms and fallback intact?"
+        options:
+          - "Coordinates SRE, clearing ops, risk, and customer messaging while ensuring rollback capacity stands ready"
+          - "DR drills are illegal during business hours"
+          - "To avoid measuring real latency"
+          - "To skip post-drill reporting"
+        correct_index: 0
+        explanation: "Coordinated windows maximize learning while containing customer impact."
+
+  - id: "QUIZ-LES-501"
+    title: "EU DORA, BCBS 239 & PCI DSS v4.0.1 Mapping Check"
+    lesson_id: "LES-501"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q501-P1"
+        pool: "primary"
+        topic: "BCBS 239 Lineage"
+        prompt: "What architectural evidence best satisfies BCBS 239 risk data accuracy and traceability requirements?"
+        options:
+          - "Manual weekly CSV edits emailed between departments"
+          - "Automated, versioned lineage from immutable source ledger entries to aggregated risk reports"
+          - "Unindexed screenshots of terminal windows"
+          - "Storing account totals in floating-point caches only"
+        correct_index: 1
+        explanation: "BCBS 239 requires reproducible, auditable traceability back to authoritative source records."
+      - id: "Q501-P2"
+        pool: "primary"
+        topic: "PCI DSS CDE Scope"
+        prompt: "Which design choice reduces PCI DSS v4.0.1 Cardholder Data Environment (CDE) audit scope most effectively?"
+        options:
+          - "Logging raw 16-digit PANs in shared cluster debug logs"
+          - "Edge tokenization paired with strict network segmentation so downstream apps never store raw PANs"
+          - "Merging DMZ and internal database subnets"
+          - "Sharing one admin SSH key across all teams"
+        correct_index: 1
+        explanation: "Keeping raw PANs out of downstream systems shrinks compliance surface and breach blast radius."
+      - id: "Q501-P3"
+        pool: "primary"
+        topic: "Regulatory Accuracy"
+        prompt: "When mapping a jurisdiction-specific regulator rule whose exact chapter or deadline has not been confirmed locally, how should an architect document it?"
+        options:
+          - "Invent a plausible chapter number"
+          - "Leave the row blank silently"
+          - "Flag the specific claim `[UNVERIFIED]` pending lookup against the official primary regulatory text"
+          - "Cite an anonymous blog post as binding law"
+        correct_index: 2
+        explanation: "Explicit uncertainty prevents fabricated citations from entering audit artifacts."
+      - id: "Q501-A1"
+        pool: "retest_a"
+        topic: "Unified Controls"
+        prompt: "Why map EU DORA, BCBS 239, and PCI DSS v4.0.1 to a shared set of technical controls instead of separate silos?"
+        options:
+          - "One immutable ledger, segmented network, and tested DR runbook simultaneously yields auditable evidence across all three frameworks"
+          - "It lets teams ignore security patching"
+          - "All three regulations have identical legal wording"
+          - "Eliminates the need for internal audit"
+        correct_index: 0
+        explanation: "Shared control evidence removes duplicate paperwork and keeps documentation synchronized with reality."
+      - id: "Q501-A2"
+        pool: "retest_a"
+        topic: "PAN Redaction"
+        prompt: "An engineer discovers raw card PANs written into a central application log aggregator. What is the immediate risk under PCI DSS?"
+        options:
+          - "Only CSS styling breaks"
+          - "The entire logging pipeline, storage nodes, and users with log-read access can fall into CDE audit scope"
+          - "TLS automatically deletes the logs"
+          - "Zero impact if logs stay internal"
+        correct_index: 1
+        explanation: "Unauthorized PAN sprawl vastly expands CDE boundary and remediation urgency."
+      - id: "Q501-A3"
+        pool: "retest_a"
+        topic: "Audit Hash Chain"
+        prompt: "How does a hash-chained append-only audit table strengthen regulatory evidence integrity?"
+        options:
+          - "Any retroactive row alteration or deletion breaks downstream hashes, making tampering detectable"
+          - "Compresses PDF statements to zero bytes"
+          - "Replaces network firewalls"
+          - "Speeds up full table scans"
+        correct_index: 0
+        explanation: "Cryptographic chaining provides tamper-evidence for forensic and regulatory reviews."
+      - id: "Q501-B1"
+        pool: "retest_b"
+        topic: "BCBS 239 Timeliness"
+        prompt: "Which operational failure directly undermines BCBS 239 timeliness during a market stress event?"
+        options:
+          - "Short TTL DNS caching"
+          - "Fragile overnight batch jobs requiring manual restarts that delay intraday exposure reporting"
+          - "Enforcing mTLS between internal services"
+          - "Running automated schema checks in CI"
+        correct_index: 1
+        explanation: "Banks need resilient, timely aggregation especially under peak stress conditions."
+      - id: "Q501-B2"
+        pool: "retest_b"
+        topic: "DORA Register"
+        prompt: "What role does a Register of Information play in EU DORA third-party governance?"
+        options:
+          - "Stores frontend theme tokens"
+          - "Tracks critical ICT vendors, subcontractors, contractual clauses, and supported business functions"
+          - "Replaces employee passwords"
+          - "Tracks office printer toner"
+        correct_index: 1
+        explanation: "Comprehensive vendor visibility exposes concentration risks across critical banking services."
+      - id: "Q501-B3"
+        pool: "retest_b"
+        topic: "Data Classification"
+        prompt: "Why classify fields (Public, Internal, Confidential, Restricted/PAN) at schema design time?"
+        options:
+          - "Prevents encryption from slowing queries"
+          - "Drives automated masking, retention, access control, and scoping before data leaks into wrong tiers"
+          - "Removes the need for backups"
+          - "Satisfies every audit without testing"
+        correct_index: 1
+        explanation: "Explicit classification makes least privilege and CDE minimization enforceable in CI and runtime."
+
+  - id: "QUIZ-LES-502"
+    title: "FinOps 5-Year TCO & Peak TPS Capacity Check"
+    lesson_id: "LES-502"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q502-P1"
+        pool: "primary"
+        topic: "Average vs Peak"
+        prompt: "A retail bank processes 30,000,000 payments/month (~11.57 TPS average). Why is sizing infrastructure strictly for 15 TPS a severe flaw?"
+        options:
+          - "PostgreSQL forbids fewer than 100 TPS"
+          - "Diurnal/payroll peaks commonly hit 10×–20× average, plus N+1 failover requires spare capacity on surviving nodes"
+          - "TCP packets drop below 50 TPS"
+          - "Audit logs pause at low load"
+        correct_index: 1
+        explanation: "Capacity must absorb burst peaks and node failures simultaneously below saturation."
+      - id: "Q502-P2"
+        pool: "primary"
+        topic: "True 5-Year TCO"
+        prompt: "Why is calling open-source KVM/Linux '$0 total cost over 5 years' rejected by CFOs and FinOps reviewers?"
+        options:
+          - "Linux requires paid browser plugins"
+          - "Software license price omits servers, DR site, storage, networking, power/cooling, 24×7 SRE staffing, and migration/exit costs"
+          - "Open-source software cannot run in Europe"
+          - "Hardware never depreciates"
+        correct_index: 1
+        explanation: "Defensible TCO compares total CapEx + OpEx + labor + risk across equal availability SLAs."
+      - id: "Q502-P3"
+        pool: "primary"
+        topic: "Unquoted Vendor Fees"
+        prompt: "If a bank has not yet received a binding quote for Broadcom VCF or cloud committed-use pricing, how must the TCO spreadsheet label those cells?"
+        options:
+          - "Estimated as zero to stay under budget"
+          - "Marked `[UNVERIFIED]` placeholder assumptions with sensitivity ranges (e.g., low/base/high)"
+          - "Hardcoded as confirmed contract pricing"
+          - "Hidden in a white-font sheet"
+        correct_index: 1
+        explanation: "Explicit assumption tags protect credibility during board and procurement review."
+      - id: "Q502-A1"
+        pool: "retest_a"
+        topic: "Storage Growth"
+        prompt: "When sizing 5-year disk capacity for a core PostgreSQL cluster, which multiplier stack prevents mid-contract outages?"
+        options:
+          - "Raw row size only, zero indexes, zero backups"
+          - "Base data + secondary indexes + WAL/PITR retention + off-host backup copies + replication + free headroom for compaction/rebuilds"
+          - "Multiply monthly rows by 0.5"
+          - "Rely on RAID-0 stripping"
+        correct_index: 1
+        explanation: "Real databases require multiples of raw row size for safe operations, vacuums, and recovery."
+      - id: "Q502-A2"
+        pool: "retest_a"
+        topic: "N+1 Headroom"
+        prompt: "A 3-node cluster targets max 70% CPU saturation during a 210 TPS payroll peak even if 1 node is offline. What minimum sustainable TPS must EACH node handle?"
+        options:
+          - "70 TPS"
+          - "105 TPS at 70% CPU (~150 TPS theoretical 100% ceiling per node)"
+          - "10 TPS"
+          - "21 TPS"
+        correct_index: 1
+        explanation: "Two surviving nodes must share 210 TPS (105 TPS each) while staying at or below 70% load."
+      - id: "Q502-A3"
+        pool: "retest_a"
+        topic: "FinOps Unit Cost"
+        prompt: "Which metric helps banking executives evaluate whether platform efficiency is improving as customer volume grows?"
+        options:
+          - "Total rack weight in kilograms"
+          - "Cost per 1,000 settled transactions (or per active customer account)"
+          - "Lines of YAML written per week"
+          - "Number of dark-mode toggles"
+        correct_index: 1
+        explanation: "Unit economics connect technical architecture directly to business margin."
+      - id: "Q502-B1"
+        pool: "retest_b"
+        topic: "Egress & DR Costs"
+        prompt: "Which cloud cost line item frequently surprises banking teams moving high-volume payment/log streams off-prem?"
+        options:
+          - "Cross-AZ / cross-region data transfer and high-IOPS persistent disk replication charges"
+          - "UTF-8 character count tax"
+          - "Free local DNS resolution"
+          - "OpenSSH client downloads"
+        correct_index: 0
+        explanation: "Synchronous cross-AZ/region chatty workloads incur sustained networking and IOPS bills."
+      - id: "Q502-B2"
+        pool: "retest_b"
+        topic: "Sensitivity Analysis"
+        prompt: "Why include a +/-30% vendor renewal sensitivity case in a 5-year platform business case?"
+        options:
+          - "To confuse the CFO"
+          - "Quantifies budget exposure to unexpected licensing shocks and shows when exit investments pay back"
+          - "Removes the need for SLAs"
+          - "Guarantees vendor discounts"
+        correct_index: 1
+        explanation: "Scenario modeling turns lock-in risk into measurable financial trade-offs."
+      - id: "Q502-B3"
+        pool: "retest_b"
+        topic: "Utilization Target"
+        prompt: "Why do banking DB primaries generally avoid running continuously at 95% steady-state CPU/IOPS?"
+        options:
+          - "Queueing latency explodes exponentially near saturation, leaving zero margin for lock bursts, backups, or failover"
+          - "CPUs turn off at 95%"
+          - "TLS fails above 80% CPU"
+          - "Snapshots require 99% CPU"
+        correct_index: 0
+        explanation: "Kingman/M/M/1 queueing dynamics cause steep p99 spikes well before 100% utilization."
+
+  - id: "QUIZ-LES-503"
+    title: "Strangler-Fig Modernization & ARB Defense Check"
+    lesson_id: "LES-503"
+    draw_count: 3
+    pass_mark_pct: 75
+    cooldown_seconds: 30
+    questions:
+      - id: "Q503-P1"
+        pool: "primary"
+        topic: "Strangler-Fig Pattern"
+        prompt: "What is the core operational advantage of Strangler-Fig migration over a big-bang weekend core banking replacement?"
+        options:
+          - "Deletes legacy backups immediately"
+          - "Replaces bounded functional slices incrementally behind a routing facade, cutting blast radius and allowing safe rollback per wave"
+          - "Eliminates testing requirements"
+          - "Forces dual writes across every table forever"
+        correct_index: 1
+        explanation: "Incremental slice migration delivers early value while keeping failure containment tight."
+      - id: "Q503-P2"
+        pool: "primary"
+        topic: "Single-Writer Rule"
+        prompt: "Why avoid naive bidirectional dual writes between Legacy Core and New Core during migration?"
+        options:
+          - "Partial failures, timeouts, and constraint differences silently diverge balances with no authoritative source of truth"
+          - "PostgreSQL forbids INSERT statements during migrations"
+          - "JSON cannot encode integer cents"
+          - "TLS rejects two databases in the same rack"
+        correct_index: 0
+        explanation: "Assign exactly one authoritative writer per account/cohort at every stage."
+      - id: "Q503-P3"
+        pool: "primary"
+        topic: "ARB Credibility"
+        prompt: "What strengthens an architect's proposal most during a tough Architecture Review Board (ARB) defense?"
+        options:
+          - "Claiming zero risks and hiding rejected alternatives"
+          - "Presenting trade-offs transparently: rejected options, worst-case failures, costs, `[UNVERIFIED]` gaps, and concrete rollback criteria"
+          - "Using buzzwords with no latency or capacity numbers"
+          - "Blaming the operations team upfront"
+        correct_index: 1
+        explanation: "Honest risk disclosure builds executive trust and speeds durable governance sign-off."
+      - id: "Q503-A1"
+        pool: "retest_a"
+        topic: "Shadow Reads"
+        prompt: "Before switching customer traffic to a new balance/payment service, what does *shadow-read comparison* verify?"
+        options:
+          - "CSS border radii match"
+          - "New service computes identical results to Legacy on real traffic patterns (without mutating authoritative state) and logs any cent-level drift"
+          - "Legacy DB deletes its indexes"
+          - "Firewall blocks all ingress"
+        correct_index: 1
+        explanation: "Empirical parity checks uncover edge cases before customers ever see them."
+      - id: "Q503-A2"
+        pool: "retest_a"
+        topic: "Cohort Canary"
+        prompt: "Which cohort should cut over first in a low-risk Strangler-Fig retail banking wave?"
+        options:
+          - "100% of corporate treasury wire accounts simultaneously"
+          - "Internal staff/sandbox accounts or a small bounded cohort of low-complexity retail accounts with rapid rollback"
+          - "Highest-volume international FX clearing accounts"
+          - "Unmonitored dormant accounts with no reconciliation"
+        correct_index: 1
+        explanation: "Start small, measure relentlessly, and scale only after zero-drift exit gates pass."
+      - id: "Q503-A3"
+        pool: "retest_a"
+        topic: "Decommissioning"
+        prompt: "When is it safe to decommission a replaced legacy banking module?"
+        options:
+          - "The day Wave 1 design slides are approved"
+          - "Only after 100% traffic cutover, regulatory retention archival, reconciliation sign-off, and zero remaining inbound dependencies verified"
+          - "While 5% of payroll accounts still depend on it"
+          - "Never — run both cores identically forever"
+        correct_index: 1
+        explanation: "Verify zero traffic and preserved statutory archives before pulling the plug."
+      - id: "Q503-B1"
+        pool: "retest_b"
+        topic: "Anti-Corruption Layer"
+        prompt: "What role does an Anti-Corruption Layer (ACL) serve in front of a legacy banking monolith?"
+        options:
+          - "Blocks antivirus scanners"
+          - "Translates messy legacy wire formats/codes into clean target domain contracts so legacy quirks do not leak into the new core"
+          - "Encrypts spreadsheets locally"
+          - "Replaces network segmentation"
+        correct_index: 1
+        explanation: "Clean translation seams let the new domain evolve independently from legacy constraints."
+      - id: "Q503-B2"
+        pool: "retest_b"
+        topic: "Exit Criteria"
+        prompt: "What separates a real migration rollback gate from wishful thinking?"
+        options:
+          - "A verbal agreement to 'play it by ear'"
+          - "Quantified abort thresholds (e.g., reconciliation diff > 0 cents, p99 breach, error spike) wired to a rehearsed route-back switch"
+          - "Disabling alerts during cutover"
+          - "Dropping legacy tables before cutover"
+        correct_index: 1
+        explanation: "Pre-committed thresholds remove hesitation and politics during stressful cutover windows."
+      - id: "Q503-B3"
+        pool: "retest_b"
+        topic: "ArchiMate Viewpoints"
+        prompt: "Why tailor ArchiMate/C4 diagrams to distinct viewpoints for the Board vs SREs?"
+        options:
+          - "Executives need business capability, cost, and risk boundaries; engineers need zones, protocols, failovers, and schemas"
+          - "Hides flaws from leadership"
+          - "Prevents cross-team alignment"
+          - "Same dense box diagram works identically for everyone"
+        correct_index: 0
+        explanation: "Audience-matched viewpoints communicate decisions clearly without drowning stakeholders in noise."
+
+  - id: "EXAM-BELT-BLACK"
+    title: "Black Belt Capstone Exam (3x Question Bank)"
+    lesson_id: null
+    draw_count: 8
+    pass_mark_pct: 75
+    cooldown_seconds: 60
+    questions:
+      # Pool: primary (8 items)
+      - id: "BK-P1"
+        pool: "primary"
+        topic: "BCBS 239"
+        prompt: "A bank's regulatory liquidity figure cannot be traced back beyond a manually adjusted spreadsheet. Which BCBS 239 principle fails directly?"
+        options:
+          - "Color contrast accessibility"
+          - "Accuracy, integrity, and traceable risk data lineage from authoritative sources"
+          - "Container image compression"
+          - "IPv6 subnetting"
+        correct_index: 1
+        explanation: "Manual opaque overrides break end-to-end risk data traceability and reconciliation."
+      - id: "BK-P2"
+        pool: "primary"
+        topic: "PCI DSS v4.0.1"
+        prompt: "Which architectural pattern yields the largest durable reduction in PCI DSS v4.0.1 CDE audit scope?"
+        options:
+          - "Adding extra debug logging of raw PANs"
+          - "Immediate edge tokenization plus strict isolated network/namespace segmentation so downstream services only hold tokens"
+          - "Moving all databases into the public DMZ"
+          - "Disabling internal TLS"
+        correct_index: 1
+        explanation: "Reducing where raw cardholder data lives shrinks both compliance cost and breach impact."
+      - id: "BK-P3"
+        pool: "primary"
+        topic: "Capacity Planning"
+        prompt: "Average daily load is 12 TPS, payroll burst factor is 15×, and ops requires 50% extra headroom above peak. What target capacity must the architecture sustain?"
+        options:
+          - "18 TPS"
+          - "180 TPS"
+          - "270 TPS (12 × 15 × 1.5)"
+          - "1,200 TPS"
+        correct_index: 2
+        explanation: "Multiply average by burst factor, then add headroom so surviving nodes stay safely below saturation."
+      - id: "BK-P4"
+        pool: "primary"
+        topic: "5-Year TCO"
+        prompt: "Which comparison between two hypervisor options is actually FinOps-grade for an executive board?"
+        options:
+          - "Comparing only Year 1 software license fees"
+          - "5-year NPV/TCO covering licenses, hardware, DR, storage, power, training, 24×7 labor, exit cost, and `[UNVERIFIED]` unquoted fees"
+          - "Picking the vendor with the slickest booth"
+          - "Assuming zero labor cost for open source"
+        correct_index: 1
+        explanation: "Complete lifecycle modeling prevents nasty Year 2–5 budget surprises."
+      - id: "BK-P5"
+        pool: "primary"
+        topic: "Strangler-Fig"
+        prompt: "During a multi-wave Strangler-Fig migration of core checking accounts, how should write authority be governed?"
+        options:
+          - "Bidirectional dual writes with last-write-wins"
+          - "Strict single-writer ownership per migrated cohort, routed by a facade with automated shadow reconciliation before cutover"
+          - "Flip 100% of accounts on Friday night with no dry run"
+          - "Allow both cores to generate colliding account IDs"
+        correct_index: 1
+        explanation: "Single-writer cohort ownership keeps balances linearizable and rollbacks clean."
+      - id: "BK-P6"
+        pool: "primary"
+        topic: "ARB Defense"
+        prompt: "An ARB reviewer asks: 'What breaks first if your DR site link drops during peak payroll?' What answer demonstrates Black Belt seniority?"
+        options:
+          - "'Nothing will ever fail; trust us.'"
+          - "Walk through the exact CAP/CP behavior, fencing rules, expected RTO/RPO, backpressure shedding, and measured drill evidence — flagging untested assumptions openly"
+          - "'We will read the manual if it happens.'"
+          - "'Ask the database vendor.'"
+        correct_index: 1
+        explanation: "Senior architects reason calmly from failure physics and empirical drill results."
+      - id: "BK-P7"
+        pool: "primary"
+        topic: "EU DORA Exit"
+        prompt: "Under EU DORA third-party governance, why pair a major vendor platform ADR with a concrete exit strategy?"
+        options:
+          - "Eliminates concentration lock-in risk by proving workloads can migrate cleanly within a realistic timeline and budget"
+          - "Guarantees the vendor will never raise prices"
+          - "Bans contracts longer than 30 days"
+          - "Replaces backups"
+        correct_index: 0
+        explanation: "Actionable exit planning turns vendor renewal risk into manageable engineering optionality."
+      - id: "BK-P8"
+        pool: "primary"
+        topic: "Cutover Abort"
+        prompt: "During a Wave 1 canary cutover, automated reconciliation detects a €0.01 unexplained imbalance between legacy and new posting totals. What should happen?"
+        options:
+          - "Ignore it since €0.01 is tiny"
+          - "Halt cohort expansion immediately, execute the abort/rollback trigger, and root-cause the rounding/logic defect before resuming"
+          - "Delete the discrepancy log row"
+          - "Double the canary traffic to drown out the error"
+        correct_index: 1
+        explanation: "Zero tolerance for unexplained cent drift protects double-entry integrity and trust."
+
+      # Pool: retest_a (8 distinct items)
+      - id: "BK-A1"
+        pool: "retest_a"
+        topic: "Control Reuse"
+        prompt: "A bank stores an immutable SHA-256 hash-chained audit trail of all ledger postings. Which combination of standards benefits directly?"
+        options:
+          - "Only office ergonomics"
+          - "BCBS 239 traceability, EU DORA forensic readiness, and PCI DSS auditability simultaneously"
+          - "None — regulators ignore cryptography"
+          - "Only CSS lint rules"
+        correct_index: 1
+        explanation: "Strong foundational engineering controls satisfy multiple compliance audits efficiently."
+      - id: "BK-A2"
+        pool: "retest_a"
+        topic: "Tokenization"
+        prompt: "If an external payment gateway tokenizes cards before payloads enter the internal Payments zone, what happens to the internal analytics warehouse?"
+        options:
+          - "Must store raw CVV codes anyway"
+          - "Handles non-sensitive surrogate tokens instead of raw PANs, dramatically cutting exposure and CDE scope"
+          - "Loses all transaction amounts"
+          - "Violates TLS 1.3"
+        correct_index: 1
+        explanation: "Surrogate tokens preserve business joins without spreading sensitive PANs."
+      - id: "BK-A3"
+        pool: "retest_a"
+        topic: "WAL Storage Math"
+        prompt: "A database generates 4 GB/day of WAL. Assuming 30 days of local PITR retention before archive pruning plus 2× safety margin, roughly how much WAL space must be budgeted?"
+        options:
+          - "4 GB"
+          - "12 GB"
+          - "240 GB (4 × 30 × 2)"
+          - "20 TB"
+        correct_index: 2
+        explanation: "Retention × daily rate × safety headroom prevents disk-full outages during archive stalls."
+      - id: "BK-A4"
+        pool: "retest_a"
+        topic: "Labor FinOps"
+        prompt: "A team replaces a commercial platform saving €200k/year in licenses, but hires 3 extra full-time specialists at €120k/year fully loaded just to maintain custom scripts. Net annual software+labor impact?"
+        options:
+          - "+€200k savings"
+          - "€160k net annual COST increase (€360k − €200k) before counting switching/outage risk"
+          - "€0 break-even"
+          - "+€560k savings"
+        correct_index: 1
+        explanation: "Always weigh license savings honestly against incremental specialized staffing costs."
+      - id: "BK-A5"
+        pool: "retest_a"
+        topic: "Facade Routing"
+        prompt: "In a Strangler-Fig migration, what mechanism routes migrated cohorts to New Core while unmigrated cohorts stay on Legacy Core?"
+        options:
+          - "Manual DNS edits per user laptop"
+          - "A deterministic routing facade / API gateway consulting an authoritative cohort ownership registry"
+          - "Random 50/50 load balancing regardless of owner"
+          - "Hardcoded client IPs in CSS"
+        correct_index: 1
+        explanation: "Deterministic routing guarantees every account always hits its single authoritative core."
+      - id: "BK-A6"
+        pool: "retest_a"
+        topic: "Shadow Parity"
+        prompt: "Why run shadow traffic against a *read-only* or isolated ledger mirror instead of letting the candidate core send real external SEPA wires?"
+        options:
+          - "Tests real payload shapes and latency distributions with zero risk of duplicate real-money transfers"
+          - "Shadow traffic requires no CPU"
+          - "SEPA rejects XML in production"
+          - "Skips unit testing"
+        correct_index: 0
+        explanation: "Safe parity testing validates edge cases before external side effects are turned on."
+      - id: "BK-A7"
+        pool: "retest_a"
+        topic: "Technical Debt"
+        prompt: "How should an enterprise architect prioritize refactoring debt versus new customer features before the ARB?"
+        options:
+          - "Demand a 2-year feature freeze with zero justification"
+          - "Quantify concrete failure probability, regulatory exposure, or unit-cost drag saved by each debt item"
+          - "Rename debt items to hide them"
+          - "Approve everything blindly"
+        correct_index: 1
+        explanation: "Business-risk framing turns technical debt into comparable investment decisions."
+      - id: "BK-A8"
+        pool: "retest_a"
+        topic: "Citation Hygiene"
+        prompt: "A colleague inserts an AI-generated regulatory citation into an ADR without checking EUR-Lex. What must happen before ARB approval?"
+        options:
+          - "Publish directly to external auditors"
+          - "Verify directly against the primary official text or explicitly flag `[UNVERIFIED]` and block reliance until verified"
+          - "Bold the font so it looks official"
+          - "Ignore since AI usually sounds confident"
+        correct_index: 1
+        explanation: "Human verification against primary sources is non-negotiable for regulated architectures."
+
+      # Pool: retest_b (8 distinct items)
+      - id: "BK-B1"
+        pool: "retest_b"
+        topic: "BCBS 239 Aggregation"
+        prompt: "Why do siloed legacy product cores storing customer IDs inconsistently create systemic BCBS 239 risk?"
+        options:
+          - "Breaks DNS TTLs"
+          - "Prevents accurate cross-product counterparty exposure roll-ups during rapid credit or liquidity crises"
+          - "Makes fonts render blurrily"
+          - "Stops SSH key rotation"
+        correct_index: 1
+        explanation: "Canonical identifiers and data contracts are essential for rapid, accurate firm-wide aggregation."
+      - id: "BK-B2"
+        pool: "retest_b"
+        topic: "PCI Segmentation"
+        prompt: "What proves a firewall/NetworkPolicy truly isolates the Cardholder Data Environment (CDE) instead of existing only on paper?"
+        options:
+          - "A slide arrow labeled 'Blocked'"
+          - "Automated negative connectivity tests demonstrating disallowed subnets/ports fail deterministically, reviewed periodically"
+          - "Asking developers to pinky-promise"
+          - "Renaming the VLAN `cde-safe`"
+        correct_index: 1
+        explanation: "Empirically tested segmentation keeps audit scope defensible."
+      - id: "BK-B3"
+        pool: "retest_b"
+        topic: "Unit Economics"
+        prompt: "Two architectures meet equal RTO/RPO and security SLAs. Option A costs €0.018 per 1k tx; Option B costs €0.045 per 1k tx (including ops labor). At 1B tx/year, what is the annual savings of Option A?"
+        options:
+          - "€27"
+          - "€2,700"
+          - "€27,000 ((0.045 − 0.018) × 1,000,000)"
+          - "€2,700,000"
+        correct_index: 2
+        explanation: "1 billion tx equals 1,000,000 batches of 1k tx; delta €0.027 × 1M = €27,000/year."
+      - id: "BK-B4"
+        pool: "retest_b"
+        topic: "Degradation vs Scale"
+        prompt: "During an unexpected 20× fraud-check API burst, why combine autoscaling with bounded backpressure/rate limits?"
+        options:
+          - "Autoscaling takes tens of seconds to minutes; rate limits protect existing nodes from crashing before new capacity joins"
+          - "Rate limits speed up SSD firmware"
+          - "Autoscaling deletes databases"
+          - "Protections are unnecessary with SSDs"
+        correct_index: 0
+        explanation: "Fast shedding bridges the cold-start gap while autoscalers spin up safely."
+      - id: "BK-B5"
+        pool: "retest_b"
+        topic: "ACL Seam"
+        prompt: "During modernization, why keep an Anti-Corruption Layer strictly stateless and small rather than stuffing new business logic inside it?"
+        options:
+          - "Prevents creating a bloated second monolith that is just as hard to retire later"
+          - "Stateless gateways cannot speak HTTP"
+          - "Removes TLS overhead completely"
+          - "Skips CI builds"
+        correct_index: 0
+        explanation: "An ACL translates protocols and schemas; core rules belong in the target bounded context."
+      - id: "BK-B6"
+        pool: "retest_b"
+        topic: "Legacy Retirement"
+        prompt: "A bank migrates 100% of active customers off a mainframe module, leaving historical statutory PDF statements behind. How do you cut ongoing mainframe license run-rate safely?"
+        options:
+          - "Delete all historical records immediately"
+          - "Archive immutable, checksummed read-only records to low-cost WORM storage meeting retention law, validate retrieval, then retire the mainframe workload"
+          - "Pay full mainframe run-rate for 30 more years needlessly"
+          - "Print everything on paper and skip indexes"
+        correct_index: 1
+        explanation: "Compliant cold archival unlocks cost savings without violating statutory retention."
+      - id: "BK-B7"
+        pool: "retest_b"
+        topic: "Rejected Options"
+        prompt: "Why does every high-maturity banking ADR include a 'Rejected Alternatives' section?"
+        options:
+          - "Pads page count"
+          - "Records why seemingly obvious options lost (cost, risk, lock-in, physics) so future teams do not re-litigate solved trade-offs blindly"
+          - "Exposes vendor secrets"
+          - "Replaces diagrams"
+        correct_index: 1
+        explanation: "Preserving decision context is a core output of enterprise architecture governance."
+      - id: "BK-B8"
+        pool: "retest_b"
+        topic: "Portfolio Readiness"
+        prompt: "Which attribute makes a capstone banking EA portfolio genuinely convincing to hiring principals and ARBs?"
+        options:
+          - "Generic copied slide decks with invented metrics"
+          - "End-to-end coherence: C4 diagram, ADRs, working SQL/firewall/k3s labs, timed DR runbooks, explicit FinOps math, and honest `[UNVERIFIED]` flags"
+          - "Unreadable wall-of-text buzzwords"
+          - "Real stolen production IP addresses"
+        correct_index: 1
+        explanation: "Fictional, internally consistent, hands-on-proven artifacts demonstrate real architect judgment."

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t208-title t208-desc">
+  <title id="t208-title">Patroni Failover Timeline Divergence and pg_rewind Re-Sync</title>
+  <desc id="t208-desc">Timeline diagram showing Timeline 1 splitting after pg02 promotes to Timeline 2, then pg_rewind re-syncing old primary pg01 onto Timeline 2 by fetching only changed blocks since the fork point.</desc>
+  <defs>
+    <marker id="arr208" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr208-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Patroni Failover &amp; pg_rewind Fast Re-Sync (Timelines)</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Instead of copying terabytes again with pg_basebackup, pg_rewind aligns only diverged blocks onto Timeline 2.</text>
+
+  <!-- Timeline 1 shared prefix -->
+  <line x1="44" y1="136" x2="298" y2="136" stroke="#0b3b66" stroke-width="4"/>
+  <text x="160" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0b3b66">Shared History · Timeline 1</text>
+
+  <!-- Fork point -->
+  <circle cx="304" cy="136" r="8" fill="#b45309"/>
+  <text x="304" y="106" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#92400e">Fork / Failover Point</text>
+
+  <!-- Old TL 1 branch (diverged) -->
+  <line x1="312" y1="136" x2="516" y2="136" stroke="#b91c1c" stroke-width="3" stroke-dasharray="6,4"/>
+  <rect x="336" y="150" width="188" height="44" rx="4" fill="#fef2f2" stroke="#b91c1c"/>
+  <text x="430" y="169" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#991b1b">Old Primary pg01 (TL 1)</text>
+  <text x="430" y="184" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" fill="#7f1d1d">A few extra uncommitted/local WAL bytes</text>
+
+  <!-- New TL 2 branch -->
+  <path d="M 310 142 L 356 228 L 764 228" fill="none" stroke="#047857" stroke-width="4" marker-end="url(#arr208-grn)"/>
+  <rect x="372" y="238" width="236" height="36" rx="4" fill="#ecfdf5" stroke="#047857"/>
+  <text x="490" y="255" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#047857">New Primary pg02 · Timeline 2 (RW)</text>
+  <text x="490" y="268" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#064e3b">patronictl failover completed</text>
+
+  <!-- pg_rewind action box -->
+  <rect x="548" y="88" width="244" height="96" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.8"/>
+  <text x="670" y="110" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#0b3b66">pg_rewind (Patroni Auto)</text>
+  <text x="564" y="130" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#0f172a">1. Reads WAL back to fork point</text>
+  <text x="564" y="146" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#0f172a">2. Copies only changed blocks from pg02</text>
+  <text x="564" y="162" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#0f172a">3. Rejoins pg01 as Standby on TL 2</text>
+
+  <path d="M 670 184 L 670 222" fill="none" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr208)"/>
+  <line x1="516" y1="136" x2="544" y2="136" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr208)"/>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#92400e">Requirement: pg_rewind needs EITHER wal_log_hints = on OR data checksums enabled during initdb.</text>
+</svg>

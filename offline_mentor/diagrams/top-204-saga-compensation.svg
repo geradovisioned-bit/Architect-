@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t204-title t204-desc">
+  <title id="t204-title">Saga Orchestration and Compensating Journal Entries</title>
+  <desc id="t204-desc">Sequence flow showing a multi-step banking transfer saga where step 3 fails at the external clearing rail and triggers compensating reversal entries instead of deleting committed rows.</desc>
+  <defs>
+    <marker id="arr204" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr204-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Saga Orchestration &amp; Compensating Journal Entries</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">No distributed 2PC locks across banks — undo partial steps with NEW append-only reversal entries.</text>
+
+  <!-- Forward path boxes -->
+  <rect x="28" y="88" width="166" height="72" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="111" y="110" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#0b3b66">Step 1 · Hold Funds</text>
+  <text x="111" y="128" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#0f172a">Debit Customer €500</text>
+  <text x="111" y="144" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#047857">✓ Committed (J-101)</text>
+
+  <line x1="194" y1="124" x2="226" y2="124" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr204)"/>
+
+  <rect x="230" y="88" width="166" height="72" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="313" y="110" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#0b3b66">Step 2 · Reserve FX/Fee</text>
+  <text x="313" y="128" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#0f172a">Post Fee Hold €2.00</text>
+  <text x="313" y="144" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#047857">✓ Committed (J-102)</text>
+
+  <line x1="396" y1="124" x2="428" y2="124" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr204)"/>
+
+  <rect x="432" y="88" width="166" height="72" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2"/>
+  <text x="515" y="110" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#991b1b">Step 3 · Clearing Rail</text>
+  <text x="515" y="128" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#7f1d1d">pacs.008 → RJCT</text>
+  <text x="515" y="144" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#b91c1c">✗ Rejected / Failed</text>
+
+  <!-- Orchestrator state badge -->
+  <rect x="624" y="88" width="168" height="72" rx="6" fill="#f8fafc" stroke="#475569" stroke-dasharray="4,3"/>
+  <text x="708" y="110" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0f172a">Saga Orchestrator</text>
+  <text x="708" y="128" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#475569">state: COMPENSATING</text>
+  <text x="708" y="144" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Persisted in DB table</text>
+
+  <!-- Compensation arrows -->
+  <path d="M 515 160 L 515 218 L 400 218" fill="none" stroke="#b91c1c" stroke-width="2" marker-end="url(#arr204-red)"/>
+  <line x1="230" y1="218" x2="198" y2="218" stroke="#b91c1c" stroke-width="2" marker-end="url(#arr204-red)"/>
+
+  <!-- Compensation boxes -->
+  <rect x="230" y="188" width="166" height="62" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+  <text x="313" y="210" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#92400e">Compensate Step 2</text>
+  <text x="313" y="226" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#78350f">NEW Entry J-103 (-€2.00)</text>
+  <text x="313" y="240" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#78350f">reverses J-102</text>
+
+  <rect x="28" y="188" width="166" height="62" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+  <text x="111" y="210" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#92400e">Compensate Step 1</text>
+  <text x="111" y="226" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#78350f">NEW Entry J-104 (+€500)</text>
+  <text x="111" y="240" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#78350f">reverses J-101</text>
+
+  <!-- Net state card -->
+  <rect x="546" y="196" width="246" height="54" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="669" y="216" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#047857">End Result: Audit Preserved</text>
+  <text x="669" y="233" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#064e3b">4 immutable rows · Net balance = €0.00</text>
+
+  <!-- Footer -->
+  <rect x="24" y="286" width="772" height="36" rx="4" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="410" y="302" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#0f172a"><tspan font-weight="bold">Idempotency Rule:</tspan> Every forward and compensating step MUST carry a unique idempotency key.</text>
+  <text x="410" y="316" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Retrying a reversal step must never refund the customer twice. Never run DELETE on posted ledger rows.</text>
+</svg>

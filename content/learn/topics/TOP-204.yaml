@@ -1,0 +1,421 @@
+schema_version: "1.0"
+id: "TOP-204"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Payment Rails"
+title: "Saga Orchestration & Compensating Journal Entries"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Coordinate multi-step payment workflows across separate services and external rails using an orchestrated Saga state machine and idempotent compensating journal entries — without deleting posted rows."
+  prerequisites:
+    - "Understanding of double-entry ledgers (LES-101) and idempotency/outbox (LES-102)."
+    - "Basic PostgreSQL table and transaction skills."
+  why_bank_cares: "A real transfer touches several systems: Customer Balance, FX/Fee Service, Fraud Check, and an external Clearing Rail. You cannot hold one giant SQL lock across another bank's network. Sagas keep every local step atomic and undo partial progress with new, auditable reversing journal entries when a later step fails."
+  concepts:
+    - heading: "1. Why Two-Phase Commit (2PC) fails across banks"
+      body: "Classic **2PC** tries to lock every database until all participants vote YES. Over slow or external banking networks, one stalled partner holds locks open for minutes and freezes everyone else. **Sagas** split the workflow into short, independent local transactions."
+    - heading: "2. Orchestration vs choreography"
+      body: "In **choreography**, services bounce events around with no central owner — hard to trace during a 03:00 outage. In **orchestration**, one **Saga orchestrator** keeps a durable state row in PostgreSQL (`STARTED` → `FUNDS_HELD` → `FEE_RESERVED` → `SENT_TO_RAIL` → `COMPLETED` or `COMPENSATING` → `REVERSED`). Banks strongly favor orchestration for payments because auditors can read every step in one place."
+    - heading: "3. Undo with compensating journal entries (never DELETE)"
+      body: "Once Step 1 (`J-101`: Debit Customer €500) commits, you must **never** `DELETE` or `UPDATE` that row when Step 3 fails. Instead, write a **compensating journal entry** (`J-104`: Credit Customer €500, `reverses_journal_id = 'J-101'`). Both facts remain forever in the ledger, and the net balance returns cleanly to €0.00."
+    - heading: "4. Every step AND compensation must be idempotent"
+      body: "Network timeouts happen during refunds too. Give every forward step and every compensating step its own unique **idempotency key** (for example, `saga-901:hold`, `saga-901:comp-hold`) so retrying after a crash never refunds the customer twice."
+    - heading: "5. Handle the 'UNKNOWN' clearing state safely"
+      body: "If Step 3 times out with NO clear `ACSC` or `RJCT`, do **not** immediately compensate blindly — the money might have already left! Move the saga to `PENDING_INQUIRY`, query the clearing rail or wait for status `pacs.002` / `camt.053`, and reverse only after confirmed rejection."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Rejected €500 Transfer"
+    scenario: "A customer initiates €500.00 plus a €2.00 fee. Steps 1 and 2 commit locally, then the external clearing rail returns `RJCT` (closed beneficiary account)."
+    steps:
+      - "Step 1 (Forward): Insert `J-101` holding €500.00 (`state = FUNDS_HELD`)."
+      - "Step 2 (Forward): Insert `J-102` reserving €2.00 fee (`state = FEE_RESERVED`)."
+      - "Step 3 (External failure): Clearing rail returns `pacs.002` `RJCT`. Orchestrator flips state to `COMPENSATING`."
+      - "Step 4 (Reverse in opposite order): Post `J-103` reversing `J-102` (-€2.00 fee hold) using key `saga-901:comp-fee`."
+      - "Step 5 (Finish): Post `J-104` reversing `J-101` (+€500.00 customer hold) using key `saga-901:comp-hold`, mark saga `REVERSED`. All 4 rows stay immutable; net effect = €0.00."
+  diagram_path: "diagrams/top-204-saga-compensation.svg"
+  diagram_caption: "Figure 1: Orchestrated payment saga reversing committed forward steps with NEW idempotent compensating journal entries after a clearing rejection."
+  common_mistakes:
+    - "Running `DELETE` or `UPDATE` on posted ledger rows instead of writing reversing compensating entries."
+    - "Compensating immediately on an HTTP timeout before checking whether the clearing rail actually settled the payment."
+    - "Forgetting idempotency keys on compensating steps — risking double refunds on retry."
+    - "Keeping saga state only in app RAM instead of a durable PostgreSQL table."
+    - "Using choreography for critical money flows with no single owner or timeout sweep."
+  key_terms:
+    - "TERM-2PC"
+    - "TERM-PENDING-INQUIRY"
+    - "TERM-SAGA"
+    - "TERM-SAGA-ORCHESTRATOR"
+  summary:
+    - "Use durable orchestrated Sagas instead of distributed 2PC locks across services and external rails."
+    - "Undo partial commits ONLY with new append-only compensating journal entries linked to the original entry ID."
+    - "Put timeouts into `PENDING_INQUIRY` first — never blind-refund an uncertain payment — and keep every step idempotent."
+  sources:
+    - title: "PostgreSQL 17 Documentation — Transaction Isolation & Locks"
+      url: "https://www.postgresql.org/docs/17/transaction-iso.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Microservices.io — Saga Pattern Overview (Chris Richardson)"
+      url: "https://microservices.io/patterns/data/saga.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Simulate an orchestrated banking saga with pure Python + SQLite in `/tmp/saga_lab` (zero external dependencies) showing forward commits, a Step 3 `RJCT`, idempotent compensation, and zero-sum proof."
+  time_needed: "60 minutes (run simulation + test duplicate retry + inspect immutable rows + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Python 3.11+ (stdlib `sqlite3`) [UNVERIFIED exact patch version on your host]"
+  isolation_warning: "Runs solely in `/tmp/saga_lab/saga.db` — never touches `data/mentor.db` or any host PostgreSQL service."
+  setup:
+    - "Create `/tmp/saga_lab`."
+  steps:
+    - step: 1
+      title: "Run a self-contained saga + idempotent compensation simulation"
+      command: |
+        mkdir -p /tmp/saga_lab && python3 - <<'PY'
+        import sqlite3
+        db = sqlite3.connect('/tmp/saga_lab/saga.db')
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS journal (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          idem_key TEXT UNIQUE NOT NULL,
+          saga_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          amount_cents INTEGER NOT NULL,
+          reverses_key TEXT
+        );
+        CREATE TABLE IF NOT EXISTS saga_state (
+          saga_id TEXT PRIMARY KEY,
+          state TEXT NOT NULL
+        );
+        """)
+        def post(idem, saga, kind, cents, rev=None):
+          db.execute("INSERT OR IGNORE INTO journal(idem_key,saga_id,kind,amount_cents,reverses_key) VALUES(?,?,?,?,?)",
+                     (idem, saga, kind, cents, rev))
+        post('S1:hold', 'S1', 'HOLD_FUNDS', -50000)
+        post('S1:fee',  'S1', 'FEE_RESERVE', -200)
+        # Simulate clearing RJCT -> compensate in reverse order (called twice to test idempotency!)
+        for _ in range(2):
+          post('S1:comp-fee',  'S1', 'COMP_FEE',   200, 'S1:fee')
+          post('S1:comp-hold', 'S1', 'COMP_HOLD', 50000, 'S1:hold')
+        db.execute("INSERT OR REPLACE INTO saga_state VALUES('S1','REVERSED')")
+        db.commit()
+        rows = db.execute("SELECT id,idem_key,amount_cents,reverses_key FROM journal ORDER BY id").fetchall()
+        net = db.execute("SELECT SUM(amount_cents) FROM journal WHERE saga_id='S1'").fetchone()[0]
+        print("ROWS:", len(rows), "NET_CENTS:", net)
+        for r in rows: print(" ", r)
+        PY
+      expected_output: "Prints ROWS: 4, NET_CENTS: 0 (double compensation retry ignored by UNIQUE idem_key) (not yet run on your host)."
+    - step: 2
+      title: "Verify saga final state and immutable history"
+      command: |
+        python3 -c "import sqlite3; db=sqlite3.connect('/tmp/saga_lab/saga.db'); print(db.execute('SELECT * FROM saga_state').fetchall())"
+      expected_output: "Prints [('S1', 'REVERSED')] (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/saga_lab/saga.db"
+    expected_output: "Confirms /tmp/saga_lab/saga.db exists with zero changes outside /tmp/saga_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/saga_lab"
+    note: "Deletes only the disposable simulation folder."
+  injected_fault:
+    title: "Blind Refund on Timeout + Missing Reversal Idempotency"
+    broken_snippet: |
+      try:
+          send_pacs008(transfer_id, 50000)
+      except TimeoutError:
+          # Assume failed and refund immediately with no idempotency key!
+          credit_customer(account_id, 50000)
+    symptom: "A slow clearing gateway returns `ACSC` 4 seconds later while the timeout handler already refunded €500 twice during a retry storm — the bank loses €1,000."
+    diagnosis_prompt: "Identify BOTH catastrophic flaws in the snippet above."
+    fix: "(1) A network timeout means UNKNOWN, not FAILED — transition to `PENDING_INQUIRY` and reconcile via `pacs.002` / `camt.053` before ever reversing. (2) Reversal posts must use a `UNIQUE` idempotency key (`saga_id:comp-hold`) so retries can never double-refund."
+
+practical:
+  title: "Saga State Machine Spec for Cross-Border Transfer"
+  brief: "Design an orchestrated Saga specification for Nordic Meridian Bank covering 4 steps: (1) Debit/Hold customer EUR, (2) FX Quote Lock & Conversion, (3) Compliance Screening Hold Release, and (4) Outbound Clearing Dispatch. Define every valid state transition, the compensating entry for each step, how `UNKNOWN` timeouts are handled, and the idempotency-key naming scheme. Do NOT use step-by-step hints."
+  constraints:
+    - "No `DELETE` or `UPDATE` on posted journal rows."
+    - "Must survive orchestrator crash mid-saga."
+    - "Must handle external step timeout without risking double payout or premature refund."
+  deliverables:
+    - "State transition table (normal + failure + `PENDING_INQUIRY`)."
+    - "Forward vs compensating journal entry mapping with `reverses_key`."
+    - "Idempotency key convention and sweeper/retry policy."
+  rubric:
+    - criterion: "Complete durable state machine covering forward, `PENDING_INQUIRY`, `COMPENSATING`, `REVERSED`, and `COMPLETED`"
+      points: 25
+    - criterion: "Append-only compensating entries mapped accurately in reverse order with `reverses_key`"
+      points: 25
+    - criterion: "Safe handling of Step 4 timeout (`PENDING_INQUIRY` before reversing — never blind refund)"
+      points: 25
+    - criterion: "Unique idempotency keys on BOTH forward and compensating steps"
+      points: 15
+    - criterion: "Crash recovery sweeper / dead-letter escalation SLA"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Durable States (PostgreSQL `payment_sagas`)**
+    `CREATED` → `FUNDS_HELD` → `FX_LOCKED` → `SCREENING_CLEARED` → `DISPATCHED` → `COMPLETED`.
+    Failure branches: `REJECTED` → `COMPENSATING` → `REVERSED`.
+    Timeout on Step 4: `PENDING_INQUIRY` (freezes refund until `pacs.002` or `camt.053` confirms final status; escalates to Ops queue after SLA).
+
+    **2. Forward & Compensating Journal Entries (Immutable)**
+    - Step 1 Hold: `idem = {saga}:hold` → Compensate: `{saga}:comp-hold` (`reverses_key = {saga}:hold`).
+    - Step 2 FX Lock: `idem = {saga}:fx` → Compensate: `{saga}:comp-fx` (unwind leg; note any FX spread posted to FX P&L explicitly).
+    - Step 3 Screening: flag/event record only (no balance move) → Compensate: mark `RELEASED_CANCELLED`.
+    - Step 4 Dispatch: `{saga}:dispatch` (sent via outbox `pacs.008`) → Compensate ONLY on confirmed `RJCT`/recall, never on plain timeout.
+
+    **3. Crash Recovery**
+    A background sweeper polls rows stuck in intermediate states older than threshold (`FOR UPDATE SKIP LOCKED`) and resumes strictly using the same deterministic idempotency keys.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T204-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Saga Purpose"
+      prompt: "Why do banking payment platforms use Sagas instead of distributed 2PC locks across external rails?"
+      options:
+        - "2PC stalls everyone if one remote system hangs; Sagas keep local DB transactions short and undo failures with new entries"
+        - "2PC deletes tables automatically"
+        - "Sagas skip all databases"
+        - "External banks share one SQL lock"
+      correct_index: 0
+      explanation: "Distributed locking does not scale across independent banking failure domains."
+    - id: "T204-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Compensating Entry"
+      prompt: "What is a compensating journal entry?"
+      options:
+        - "A NEW append-only reversing entry that offsets an earlier committed entry while keeping full audit history"
+        - "Running `DELETE FROM ledger_postings`"
+        - "Editing the old row's amount to 0"
+        - "Dropping the database"
+      correct_index: 0
+      explanation: "Accounting history stays immutable — corrections are always new linked postings."
+    - id: "T204-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Orchestration"
+      prompt: "Why do banks generally prefer Saga *orchestration* over pure choreography for money transfers?"
+      options:
+        - "One durable state machine shows exact step progress, timeouts, and ownership for audits and incidents"
+        - "Choreography uses zero memory"
+        - "Orchestration removes TLS"
+        - "Auditors dislike state tables"
+      correct_index: 0
+      explanation: "Centralized state clarity dramatically speeds up outage triage."
+    - id: "T204-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Timeout Hazard"
+      prompt: "Step 4 (`pacs.008` clearing call) times out after 10 seconds with no response. What should the saga do FIRST?"
+      options:
+        - "Move to `PENDING_INQUIRY` and check clearing status before ever issuing a refund"
+        - "Immediately refund the customer twice"
+        - "Delete Step 1..3 rows"
+        - "Set state to `COMPLETED` and ignore"
+      correct_index: 0
+      explanation: "Timeouts are ambiguous — refunding a payment that actually settled causes direct cash loss."
+    - id: "T204-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Reverse Order"
+      prompt: "Steps 1 (Hold €500) and 2 (Fee €2) committed, then Step 3 returned `RJCT`. Which entries are posted?"
+      options:
+        - "Two new compensating entries reversing Fee (€2) and Hold (€500) with unique idempotency keys"
+        - "Zero entries — just run `DELETE`"
+        - "Only reverse €2 and keep €500"
+        - "Restart the server"
+      correct_index: 0
+      explanation: "Unwind all committed legs cleanly so net balance returns to €0.00."
+    - id: "T204-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Crash Mid-Saga"
+      prompt: "The orchestrator pod crashes right after Step 2 commits. How does recovery know where to resume?"
+      options:
+        - "It reads the persisted `saga_state` row from PostgreSQL and resumes safely using the same idempotency keys"
+        - "It asks the user to guess"
+        - "It drops all open sagas"
+        - "It reads RAM from the dead pod"
+      correct_index: 0
+      explanation: "Durable DB state + idempotent steps make crashes recoverable."
+    - id: "T204-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Idempotent Compensation"
+      prompt: "A retry executes `COMP_HOLD` twice with the same `idem_key = 'S1:comp-hold'`. What prevents a double refund?"
+      options:
+        - "A `UNIQUE` constraint on `idem_key` ignores or returns the existing reversal"
+        - "Fast CPUs"
+        - "Logging warnings only"
+        - "TLS 1.3"
+      correct_index: 0
+      explanation: "Compensation retries are guaranteed in distributed systems — enforce uniqueness in SQL."
+    - id: "T204-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Audit Gap"
+      prompt: "After a rejected transfer, the ledger shows only 0 rows instead of 2 forward + 2 reversing rows. What bug occurred?"
+      options:
+        - "Someone ran `DELETE` on posted ledger entries instead of appending compensating reversals"
+        - "SQLite ran too fast"
+        - "Too many indexes"
+        - "The customer never logged in"
+      correct_index: 0
+      explanation: "Immutable ledgers must preserve the full lifecycle of every transfer."
+    - id: "T204-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Stuck Saga"
+      prompt: "200 sagas stay stuck in `FUNDS_HELD` after a worker outage. How should the platform clear them automatically?"
+      options:
+        - "Run a sweeper querying stale intermediate rows with `FOR UPDATE SKIP LOCKED` to resume/escalate safely"
+        - "Delete the `saga_state` table"
+        - "Disable timeouts"
+        - "Reboot the core DB repeatedly"
+      correct_index: 0
+      explanation: "Automated stuck-saga detection prevents trapped customer funds."
+    - id: "T204-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Isolation"
+      prompt: "Which command removes the `TOP-204` lab database without affecting the mentor app?"
+      options:
+        - "rm -rf /tmp/saga_lab"
+        - "rm -rf data/"
+        - "DROP TABLE learn_progress;"
+        - "rm -rf content/"
+      correct_index: 0
+      explanation: "Keep cleanup scoped strictly to `/tmp/saga_lab`."
+
+    - id: "T204-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "2PC Meaning"
+      prompt: "What does 2PC stand for?"
+      options:
+        - "Two-Phase Commit"
+        - "Two-Port Cipher"
+        - "Two-Party Certificate"
+        - "Two-Packet Checksum"
+      correct_index: 0
+      explanation: "2PC coordinates atomic commits across locks, which stalls badly over unreliable networks."
+    - id: "T204-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Linkage Column"
+      prompt: "Which column links a compensating entry clearly back to the original posting it reversed?"
+      options:
+        - "reverses_key / reverses_journal_id"
+        - "font_color"
+        - "temp_ip"
+        - "unused_flag"
+      correct_index: 0
+      explanation: "Explicit reversal linkage makes reconciliation and auditing straightforward."
+    - id: "T204-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Net Zero Check"
+      prompt: "After a €500 hold + €2 fee are both cleanly compensated, what is the net balance impact?"
+      options:
+        - "€0.00 (all 4 immutable rows sum to 0)"
+        - "-€502.00"
+        - "+€500.00"
+        - "+€1,004.00"
+      correct_index: 0
+      explanation: "Forward and reversing entries cancel out cleanly to zero."
+    - id: "T204-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "FX Spread"
+      prompt: "An FX conversion saga succeeds in Step 2, then fails in Step 4 after the exchange rate shifts. What should happen?"
+      options:
+        - "Record the compensating unwind explicitly, posting any FX gain/loss to an explicit P&L account — never hide it"
+        - "Round silently"
+        - "Delete the FX entry"
+        - "Change the original rate retroactively"
+      correct_index: 0
+      explanation: "Real banking compensations are business reversals, not time travel."
+    - id: "T204-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Choreography Risk"
+      prompt: "Twelve microservices pass events in a circle with no orchestrator. An alert shows €40,000 missing. Why is debugging painful?"
+      options:
+        - "No single durable state row tracks which step finished, timed out, or failed to compensate"
+        - "Events are too small"
+        - "PostgreSQL blocks JSON"
+        - "TLS hides SQL"
+      correct_index: 0
+      explanation: "Orchestration concentrates workflow visibility in one auditable place."
+    - id: "T204-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Non-Reversible Step"
+      prompt: "Once an instant SEPA payment receives final settlement (`ACSC`), can software undo it with a local rollback?"
+      options:
+        - "No — final settlement requires a formal recall/return message flow with the receiving bank"
+        - "Yes — just run `ROLLBACK;`"
+        - "Yes — edit the timestamp"
+        - "Yes — restart PostgreSQL"
+      correct_index: 0
+      explanation: "After external finality, you can only request a return, never delete locally."
+    - id: "T204-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Status Update"
+      prompt: "A `pacs.002` `RJCT` arrives for a saga already in `REVERSED`. What should the orchestrator do?"
+      options:
+        - "Treat it as an idempotent duplicate, log it, and DO NOT post another refund"
+        - "Refund again"
+        - "Delete `saga_state`"
+        - "Crash immediately"
+      correct_index: 0
+      explanation: "State transitions must guard against duplicate or late callbacks."
+    - id: "T204-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "SQLite/PG Uniqueness"
+      prompt: "In the lab script, why did running the compensation loop twice still produce only 4 rows instead of 6?"
+      options:
+        - "`UNIQUE` constraint on `idem_key` paired with `INSERT OR IGNORE` prevented duplicate compensating entries"
+        - "The loop skipped iteration 2"
+        - "Python ignored SQLite"
+        - "Two rows were deleted"
+      correct_index: 0
+      explanation: "Database-enforced uniqueness guarantees idempotent execution."
+    - id: "T204-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "In-Memory State"
+      prompt: "A team stores Saga progress in a Python dictionary inside one API container. Container restarts during deploy. Result?"
+      options:
+        - "All in-flight transfer states are lost, risking orphaned holds and broken refunds"
+        - "Nothing is lost"
+        - "Transfers speed up"
+        - "Docker restores RAM automatically"
+      correct_index: 0
+      explanation: "Always persist workflow state atomically inside the database."
+    - id: "T204-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Monitor Metric"
+      prompt: "Which metric gives Operations the earliest warning that a Saga flow is stuck?"
+      options:
+        - "Count and age of sagas sitting in non-terminal states (`PENDING_INQUIRY`, `COMPENSATING`, `FUNDS_HELD`)"
+        - "Keyboard battery percent"
+        - "Wallpaper resolution"
+        - "Total font files"
+      correct_index: 0
+      explanation: "Aging alerts catch stalled payments before customers call support."

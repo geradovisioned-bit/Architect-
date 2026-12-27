@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">ISO 20022 Core Payment Message Lifecycle</title>
+  <desc id="desc">Lifecycle diagram showing Debtor Bank sending pacs.008 credit transfer instruction with UETR and EndToEndId, Receiving Bank replying with pacs.002 status report (ACSC or RJCT), and End-of-Day camt.053 bank-to-customer statement for reconciliation.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">ISO 20022 Core Message Flow (Nordic Meridian Bank)</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Structured XML messages linked by EndToEndId and UETR across initiation, status, and reconciliation</text>
+
+  <!-- Step 1: pacs.008 -->
+  <rect x="28" y="84" width="218" height="114" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.8"/>
+  <text x="44" y="108" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700" fill="#0b3b66">1. pacs.008 (Instruction)</text>
+  <text x="44" y="128" font-family="DejaVu Sans, sans-serif" font-size="10.2" fill="#0f172a">FI-to-FI Customer Credit Transfer</text>
+  <text x="44" y="148" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">Dbtr IBAN -&gt; Cdtr IBAN</text>
+  <text x="44" y="164" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">IntrBkSttlmAmt Ccy="EUR"</text>
+  <text x="44" y="180" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#0b3b66">UETR + EndToEndId</text>
+
+  <!-- Arrow 1->2 -->
+  <line x1="246" y1="141" x2="290" y2="141" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="290,136 300,141 290,146" fill="#0b3b66"/>
+  <text x="251" y="131" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Rail send</text>
+
+  <!-- Step 2: pacs.002 -->
+  <rect x="300" y="84" width="218" height="114" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.8"/>
+  <text x="316" y="108" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700" fill="#92400e">2. pacs.002 (Status)</text>
+  <text x="316" y="128" font-family="DejaVu Sans, sans-serif" font-size="10.2" fill="#0f172a">FI-to-FI Payment Status Report</text>
+  <text x="316" y="148" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#047857">ACSC = Settled &amp; Credited</text>
+  <text x="316" y="164" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#b91c1c">RJCT = Rejected + Reason</text>
+  <text x="316" y="180" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">Links OrgnlEndToEndId</text>
+
+  <!-- Arrow 2->3 -->
+  <line x1="518" y1="141" x2="562" y2="141" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="562,136 572,141 562,146" fill="#0b3b66"/>
+  <text x="524" y="131" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">EOD book</text>
+
+  <!-- Step 3: camt.053 -->
+  <rect x="572" y="84" width="220" height="114" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.8"/>
+  <text x="588" y="108" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700" fill="#047857">3. camt.053 (Statement)</text>
+  <text x="588" y="128" font-family="DejaVu Sans, sans-serif" font-size="10.2" fill="#0f172a">Bank-to-Customer Statement</text>
+  <text x="588" y="148" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">OPBD = Opening Booked Bal</text>
+  <text x="588" y="164" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">CLBD = Closing Booked Bal</text>
+  <text x="588" y="180" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#047857">Reconciles exact postings</text>
+
+  <!-- Footer -->
+  <rect x="28" y="218" width="764" height="66" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="241" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700" fill="#0f172a">Schema Validation &amp; Traceability Rule</text>
+  <text x="44" y="259" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#334155">Validate every XML message against its official XSD schema before booking. Store UETR + EndToEndId in journal_entries for fast dispute tracing.</text>
+  <text x="44" y="274" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#64748b">Status codes shown are common ISO 20022 examples; verify exact scheme usage guide PDFs locally [UNVERIFIED section numbers].</text>
+</svg>

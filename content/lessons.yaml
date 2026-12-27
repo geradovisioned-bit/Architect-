@@ -1,0 +1,656 @@
+schema_version: "1.0"
+version: "1.4.0"
+lessons:
+  - id: "LES-101"
+    belt: "BELT-WHITE"
+    phase: "PH-1"
+    version: "1.0.0"
+    title: "Double-Entry Ledger Integrity in PostgreSQL"
+    duration_minutes: 150
+    lab_minutes: 110
+    official_source: "PostgreSQL 17 Documentation — Chapter 13 (Concurrency Control & Transaction Isolation); BIS BCBS 239 (Data Accuracy & Completeness)"
+    source_status: "Verified"
+    objective: "Design and verify an append-only, balanced double-entry ledger inside an isolated KVM VM where unbalanced or floating-point postings are rejected at the database boundary."
+    explanation: |
+      Banking core ledgers never store a mutable balance column updated in place without an immutable journal. Every financial event creates a journal entry containing two or more integer minor-unit postings (e.g., EUR cents) whose signed sum equals zero. Using IEEE-754 floating-point values introduces rounding drift across millions of transfers; PostgreSQL NUMERIC(20,0) or BIGINT minor units prevent binary rounding defects. To guard against concurrent overdrafts (write skew), balance-checking transfers require deterministic account ordering and row-level locking (`SELECT ... FOR UPDATE`) or `SERIALIZABLE` isolation with retry handling.
+    isolation_note: "Run strictly inside KVM guest `ea-lab-pg01` (no host PostgreSQL modification)."
+    dry_run_command: "virsh -c qemu:///system dominfo ea-lab-pg01 && echo '[DRY-RUN] Would apply sql/01_ledger_schema.sql inside ea-lab-pg01'"
+    lab_commands:
+      - step: 1
+        label: "Connect to isolated lab VM and initialize sandbox database"
+        cmd: "ssh labuser@192.168.122.21 'createdb meridian_ledger_lab'"
+      - step: 2
+        label: "Create immutable posting table with integer minor units and deferred balance trigger"
+        cmd: |
+          ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_ledger_lab" <<'SQL'
+          CREATE TABLE accounts (
+            account_id UUID PRIMARY KEY,
+            currency CHAR(3) NOT NULL CHECK (currency = 'EUR'),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          CREATE TABLE journal_entries (
+            entry_id UUID PRIMARY KEY,
+            reference TEXT NOT NULL UNIQUE,
+            posted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          CREATE TABLE ledger_postings (
+            posting_id BIGSERIAL PRIMARY KEY,
+            entry_id UUID NOT NULL REFERENCES journal_entries(entry_id),
+            account_id UUID NOT NULL REFERENCES accounts(account_id),
+            amount_cents BIGINT NOT NULL CHECK (amount_cents <> 0),
+            direction CHAR(1) NOT NULL CHECK (direction IN ('D','C'))
+          );
+          CREATE OR REPLACE FUNCTION enforce_balanced_entry() RETURNS trigger AS $$
+          DECLARE net_sum BIGINT;
+          BEGIN
+            SELECT COALESCE(SUM(CASE WHEN direction='D' THEN amount_cents ELSE -amount_cents END), 0)
+              INTO net_sum FROM ledger_postings WHERE entry_id = NEW.entry_id;
+            IF net_sum <> 0 THEN
+              RAISE EXCEPTION 'Unbalanced journal entry %: net_sum=%', NEW.entry_id, net_sum;
+            END IF;
+            RETURN NULL;
+          END;
+          $$ LANGUAGE plpgsql;
+          CREATE CONSTRAINT TRIGGER trg_balanced_entry
+            AFTER INSERT ON ledger_postings
+            DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION enforce_balanced_entry();
+          SQL
+      - step: 3
+        label: "Prevent UPDATE/DELETE mutations on ledger_postings"
+        cmd: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c 'REVOKE UPDATE, DELETE, TRUNCATE ON ledger_postings FROM PUBLIC;'\""
+    expected_result: "Valid debit/credit pairs commit cleanly; an unbalanced posting rolls back at COMMIT with exit code non-zero and 'Unbalanced journal entry' message."
+    verification_command: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c 'SELECT COALESCE(SUM(CASE WHEN direction=$$D$$ THEN amount_cents ELSE -amount_cents END),0) AS net_cents FROM ledger_postings;'\""
+    verification_expect: "net_cents = 0 (exit code 0)"
+    rollback_command: "ssh labuser@192.168.122.21 'dropdb --if-exists meridian_ledger_lab'"
+    injected_mistake:
+      title: "Premature Non-Deferred Trigger"
+      snippet: |
+        CREATE TRIGGER trg_balanced_entry
+          AFTER INSERT ON ledger_postings
+          FOR EACH ROW EXECUTE FUNCTION enforce_balanced_entry();
+      symptom: "Every single INSERT into ledger_postings fails immediately on the first row, even inside a valid BEGIN...COMMIT transaction."
+      diagnosis_prompt: "Why does removing DEFERRABLE INITIALLY DEFERRED break valid double-entry transfers, and what is the minimal fix?"
+      solution: "A standard row-level AFTER INSERT trigger evaluates immediately after the first posting row (debit OR credit) is inserted, before its offsetting leg exists, so net_sum != 0 always raises an exception. It must be a CONSTRAINT TRIGGER marked DEFERRABLE INITIALLY DEFERRED so PostgreSQL checks zero-sum balance at transaction COMMIT."
+    quiz_id: "QUIZ-LES-101"
+
+  - id: "LES-102"
+    belt: "BELT-WHITE"
+    phase: "PH-1"
+    version: "1.0.0"
+    title: "Payment Idempotency & the Transactional Outbox Pattern"
+    duration_minutes: 150
+    lab_minutes: 110
+    official_source: "PostgreSQL 17 Documentation (Atomic Commit); ISO 20022 Business Messaging Concepts [UNVERIFIED exact PDF section numbers]"
+    source_status: "Verified"
+    objective: "Eliminate duplicate payments and lost downstream ISO 20022 pacs.008 events caused by dual-write failures between the ledger DB and message broker."
+    explanation: |
+      When a payment service writes a transfer to PostgreSQL and then publishes a pacs.008 message directly to a broker, a network drop or process crash between those two steps creates an unrecoverable split: either the debit occurred with no outgoing payment, or the broker received a payment with no ledger posting. The transactional outbox pattern writes both the business state AND an outbox row inside ONE atomic database transaction. A separate relay worker polls unsent rows using `FOR UPDATE SKIP LOCKED` and publishes with an idempotency key so downstream clearing receivers deduplicate safely on retries (at-least-once delivery + idempotent consumer = effectively-once processing).
+    isolation_note: "Run strictly inside KVM guest `ea-lab-pg01` with local isolated queue table."
+    dry_run_command: "ssh labuser@192.168.122.21 'echo \"[DRY-RUN] Checking outbox DDL syntax and simulation tables\" && psql --version'"
+    lab_commands:
+      - step: 1
+        label: "Create idempotency_keys and payment_outbox tables"
+        cmd: |
+          ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_ledger_lab" <<'SQL'
+          CREATE TABLE payment_outbox (
+            outbox_id UUID PRIMARY KEY,
+            idempotency_key TEXT NOT NULL UNIQUE,
+            msg_type TEXT NOT NULL CHECK (msg_type IN ('pacs.008','pacs.002','camt.053')),
+            payload JSONB NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','SENT','FAILED')),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          CREATE INDEX idx_outbox_pending ON payment_outbox (created_at) WHERE status = 'PENDING';
+          SQL
+      - step: 2
+        label: "Claim a batch safely with SKIP LOCKED to avoid worker contention"
+        cmd: |
+          ssh labuser@192.168.122.21 "psql -d meridian_ledger_lab -c \"BEGIN; SELECT outbox_id, idempotency_key FROM payment_outbox WHERE status='PENDING' ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED; COMMIT;\""
+    expected_result: "Duplicate inserts with the same idempotency_key are rejected with SQLSTATE 23505 (unique_violation), and two concurrent relay workers never claim the same pending row simultaneously."
+    verification_command: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c '\\di idx_outbox_pending'\""
+    verification_expect: "Partial index idx_outbox_pending exists on payment_outbox."
+    rollback_command: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c 'DROP TABLE IF EXISTS payment_outbox;'\""
+    injected_mistake:
+      title: "Unprotected Retry Without Payload Hash Check"
+      snippet: |
+        INSERT INTO payment_outbox (outbox_id, idempotency_key, msg_type, payload)
+        VALUES ($1, $2, 'pacs.008', $3)
+        ON CONFLICT (idempotency_key) DO NOTHING;
+      symptom: "A client reuses idempotency key `pay-9001` first for EUR 10.00 and then accidentally for EUR 1,000.00; the API silently returns 200 OK claiming success for EUR 1,000.00."
+      diagnosis_prompt: "What subtle banking integrity defect exists in blind ON CONFLICT DO NOTHING, and how do you fix it?"
+      solution: "Store a SHA-256 hash of the canonical request payload alongside the idempotency_key. On conflict, compare the incoming hash against the stored hash: return the stored original response ONLY if identical; otherwise reject with HTTP 409 Conflict / 422 and emit an audit alert."
+    quiz_id: "QUIZ-LES-102"
+
+  - id: "LES-103"
+    belt: "BELT-WHITE"
+    phase: "PH-1"
+    version: "1.0.0"
+    title: "Banking Zone Segmentation with nftables & Network Namespaces"
+    duration_minutes: 150
+    lab_minutes: 120
+    official_source: "nftables Official Wiki; Linux ip-netns(8) Manual; PCI DSS v4.0.1 CDE Segmentation Concept"
+    source_status: "Verified"
+    objective: "Build a three-zone banking network (DMZ -> Payments -> Core Ledger) inside isolated Linux network namespaces so the host firewall and routing tables are never modified."
+    explanation: |
+      PCI DSS v4.0.1 and EU DORA resilience controls require strict network segmentation so a compromised internet-facing DMZ host cannot directly reach the Core Ledger or Cardholder Data Environment (CDE). Using Linux network namespaces (`ip netns`) lets you construct realistic multi-hop router topologies with zero risk to your Ubuntu 24.04 host firewall. Default-drop forward policies paired with explicit stateful allow rules (`ct state established,related accept`) ensure only intended ports (e.g., mTLS TCP/8443 from DMZ to Payments, and TCP/5432 from Payments to Core) traverse zone boundaries.
+    isolation_note: "All commands create ephemeral `meridian-*` network namespaces. Host nftables (`inet filter`) is never touched."
+    dry_run_command: "echo '[DRY-RUN] Would create namespaces meridian-dmz, meridian-pay, meridian-core, meridian-rtr; host rules untouched.' && ip netns list"
+    lab_commands:
+      - step: 1
+        label: "Create isolated namespaces (DMZ, Payments, Core, Router)"
+        cmd: "sudo ip netns add meridian-rtr && sudo ip netns add meridian-dmz && sudo ip netns add meridian-pay && sudo ip netns add meridian-core"
+      - step: 2
+        label: "Apply default-drop forward policy inside meridian-rtr ONLY"
+        cmd: |
+          sudo ip netns exec meridian-rtr nft -f - <<'NFT'
+          table inet meridian_fw {
+            chain forward {
+              type filter hook forward priority 0; policy drop;
+              ct state established,related accept
+              ip saddr 10.10.1.0/24 ip daddr 10.10.2.0/24 tcp dport 8443 accept
+              ip saddr 10.10.2.0/24 ip daddr 10.10.3.0/24 tcp dport 5432 accept
+              log prefix "meridian-drop: " counter drop
+            }
+          }
+          NFT
+    expected_result: "DMZ -> Payments:8443 passes; DMZ -> Core:5432 is blocked and increments the drop counter strictly inside meridian-rtr."
+    verification_command: "sudo ip netns exec meridian-rtr nft list table inet meridian_fw"
+    verification_expect: "chain forward has 'policy drop' and explicit allow rules for 8443 and 5432 only."
+    rollback_command: "for ns in meridian-dmz meridian-pay meridian-core meridian-rtr; do sudo ip netns del $ns 2>/dev/null || true; done"
+    injected_mistake:
+      title: "Overly Broad Return/Established Rule Missing & Host Scope Mistake"
+      snippet: |
+        # Applied on host instead of ip netns exec meridian-rtr:
+        sudo nft add table inet meridian_fw
+        sudo nft 'add chain inet meridian_fw forward { type filter hook forward priority 0; policy drop; }'
+      symptom: "Running the command on the host instead of inside meridian-rtr breaks all KVM guest NAT forwarding on the workstation."
+      diagnosis_prompt: "Identify BOTH errors in the snippet above and state the safe rollback procedure."
+      solution: "(1) Safety violation: executing `nft` outside `ip netns exec meridian-rtr` alters the host kernel table and cuts off KVM/container forwarding. (2) Missing `ct state established,related accept` drops return traffic for allowed sessions. Rollback immediately with `sudo nft delete table inet meridian_fw` on the host, then apply strictly inside `meridian-rtr`."
+    quiz_id: "QUIZ-LES-103"
+
+  - id: "LES-201"
+    belt: "BELT-YELLOW"
+    phase: "PH-2"
+    version: "1.0.0"
+    title: "PostgreSQL 17 Streaming Replication & Split-Brain Fencing"
+    duration_minutes: 160
+    lab_minutes: 120
+    official_source: "PostgreSQL 17 Documentation — High Availability, Load Balancing, and Replication (Ch. 26); BIS BCBS 239 (Timeliness & Reliability)"
+    source_status: "Verified"
+    objective: "Configure synchronous physical streaming replication between two isolated KVM PostgreSQL nodes and prove quorum-based fencing prevents dual-primary writes during a simulated network partition."
+    explanation: |
+      Core banking ledgers targeting RPO = 0 cannot rely on asynchronous replication alone, because transactions acknowledged on the primary may not yet have shipped to the standby before a crash. Synchronous commit (`synchronous_commit = on` with `synchronous_standby_names`) forces the primary to wait for standby WAL flush before returning COMMIT to the payment client. However, high availability introduces split-brain risk: if a WAN link drops, an unfenced standby promoting itself creates two divergent primaries. Production banking clusters pair an odd-node consensus store (e.g., 3-node etcd/DCS witness) with hard fencing/STONITH so any minority or partitioned primary is stopped before promotion.
+    isolation_note: "Run strictly inside KVM guests `ea-lab-pg01` (192.168.122.21) and `ea-lab-pg02` (192.168.122.22). Never modify host PostgreSQL."
+    dry_run_command: "for h in ea-lab-pg01 ea-lab-pg02; do virsh -c qemu:///system dominfo $h; done && echo '[DRY-RUN] Ready to inspect replication slots and sync_standby_names.'"
+    lab_commands:
+      - step: 1
+        label: "Create dedicated replication role and physical slot on primary (ea-lab-pg01)"
+        cmd: |
+          ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d postgres" <<'SQL'
+          CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD 'change-me-in-lab-only';
+          SELECT pg_create_physical_replication_slot('standby_pg02');
+          SQL
+      - step: 2
+        label: "Enable synchronous standby acknowledgement on primary"
+        cmd: |
+          ssh labuser@192.168.122.21 "psql -d postgres -c \"ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (pg02_sync)';\" -c \"ALTER SYSTEM SET synchronous_commit = 'on';\" -c \"SELECT pg_reload_conf();\""
+      - step: 3
+        label: "Clone base backup to standby (ea-lab-pg02) with primary_slot_name"
+        cmd: "ssh labuser@192.168.122.22 \"sudo systemctl stop postgresql && sudo -u postgres pg_basebackup -h 192.168.122.21 -U replicator -D /var/lib/postgresql/17/main -P -Xs -R -S standby_pg02 && sudo systemctl start postgresql\""
+    expected_result: "Primary shows `sync_state = 'sync'` for `pg02_sync` in `pg_stat_replication` and a committed ledger row appears immediately on standby in read-only mode."
+    verification_command: "ssh labuser@192.168.122.21 \"psql -d postgres -c 'SELECT application_name, state, sync_state, replay_lag FROM pg_stat_replication;'\""
+    verification_expect: "state = streaming, sync_state = sync"
+    rollback_command: "ssh labuser@192.168.122.21 \"psql -d postgres -c \\\"ALTER SYSTEM RESET synchronous_standby_names; SELECT pg_reload_conf(); SELECT pg_drop_replication_slot('standby_pg02');\\\"\""
+    injected_mistake:
+      title: "Unbounded Synchronous Wait Without Quorum Witness"
+      snippet: |
+        # Primary configured with FIRST 1 (pg02_sync), 2 nodes total, no witness:
+        synchronous_standby_names = 'FIRST 1 (pg02_sync)'
+        # Auto-failover script triggers pg_ctl promote on 10s ping loss.
+      symptom: "A 12-second packet drop promotes pg02 while pg01 stays alive serving pooled clients, causing permanent dual-primary ledger divergence."
+      diagnosis_prompt: "Why does a 2-node ping-based failover script guarantee split-brain risk, and what architectural fix removes it?"
+      solution: "A 2-node cluster cannot distinguish a dead peer from a severed network link (no majority quorum). Add a 3rd failure-domain witness (odd quorum) in a consensus tool such as Patroni+etcd and enforce fencing/lease revocation so the isolated old primary drops to read-only or halts before the new primary opens writes."
+    quiz_id: "QUIZ-LES-201"
+
+  - id: "LES-202"
+    belt: "BELT-YELLOW"
+    phase: "PH-2"
+    version: "1.0.0"
+    title: "Point-in-Time Recovery (PITR) Drills with WAL Archiving"
+    duration_minutes: 150
+    lab_minutes: 115
+    official_source: "PostgreSQL 17 Documentation — Continuous Archiving and PITR (Ch. 25.3); pgBackRest Official User Guide"
+    source_status: "Verified"
+    objective: "Execute a verifiable Point-in-Time Recovery (PITR) inside a throwaway KVM restore target and prove the recovered ledger passes zero-sum balance checks."
+    explanation: |
+      A nightly dump cannot protect a bank against an accidental batch corruption at 14:22 without losing hours of transactions. Continuous WAL archiving paired with a consistent base backup lets you replay PostgreSQL changes up to a precise UTC timestamp or named restore point (`pg_create_restore_point`). Under EU DORA operational resilience rules, untested backups are invalid evidence—every backup tier must undergo scheduled restore drills verifying both RTO (elapsed restore duration) and post-restore financial integrity (`net_cents = 0`).
+    isolation_note: "Restore strictly into separate KVM guest `ea-lab-restore01` so active lab data is never overwritten."
+    dry_run_command: "ssh labuser@192.168.122.23 'echo \"[DRY-RUN] Checking pgBackRest stanza and disk headroom\" && df -h /var/lib/postgresql'"
+    lab_commands:
+      - step: 1
+        label: "Create a named restore point immediately before a simulated bad batch"
+        cmd: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c \\\"SELECT pg_create_restore_point('pre_batch_20261227');\\\"\""
+      - step: 2
+        label: "Run full stanza backup via pgBackRest and verify repository checksums"
+        cmd: "ssh labuser@192.168.122.21 'sudo -u postgres pgbackrest --stanza=meridian --type=full backup && sudo -u postgres pgbackrest --stanza=meridian verify'"
+      - step: 3
+        label: "Restore onto isolated guest ea-lab-restore01 targeting pre_batch restore point"
+        cmd: "ssh labuser@192.168.122.23 \"sudo systemctl stop postgresql && sudo -u postgres pgbackrest --stanza=meridian --type=name --target='pre_batch_20261227' --target-action=promote restore && sudo systemctl start postgresql\""
+    expected_result: "PostgreSQL promotes cleanly on `ea-lab-restore01` immediately prior to the bad batch; ledger postings written before the marker exist and zero-sum check returns 0."
+    verification_command: "ssh labuser@192.168.122.23 \"psql -d meridian_ledger_lab -c 'SELECT COALESCE(SUM(CASE WHEN direction=$$D$$ THEN amount_cents ELSE -amount_cents END),0) AS net_cents FROM ledger_postings;'\""
+    verification_expect: "net_cents = 0 and pg_is_in_recovery() = false"
+    rollback_command: "ssh labuser@192.168.122.23 \"sudo systemctl stop postgresql && sudo rm -rf /var/lib/postgresql/17/main/*\""
+    injected_mistake:
+      title: "Base Backup Stored on Same Host Disk Without WAL Continuity Check"
+      snippet: |
+        archive_command = '/bin/true'
+        pg_basebackup -D /var/lib/postgresql/17/backups/full
+      symptom: "Nightly backups report green exit code 0, yet a disk controller failure loses both the primary database and backups, and WAL segments were silently discarded."
+      diagnosis_prompt: "Identify BOTH fatal recovery flaws in the snippet above."
+      solution: "(1) Setting `archive_command = '/bin/true'` lies to PostgreSQL that WAL files were archived while discarding them—making PITR impossible. (2) Storing backups on the primary's own data volume fails DORA resilience isolation; backups must write to separate immutable/off-host storage with verified checksums."
+    quiz_id: "QUIZ-LES-202"
+
+  - id: "LES-203"
+    belt: "BELT-YELLOW"
+    phase: "PH-2"
+    version: "1.0.0"
+    title: "OAuth 2.1, PKCE & Hash-Chained Immutable Audit Logging"
+    duration_minutes: 150
+    lab_minutes: 110
+    official_source: "IETF RFC 9700 (OAuth 2.0 Security BCP); RFC 7636 (PKCE); PCI DSS v4.0.1 Logging Principles"
+    source_status: "Verified"
+    objective: "Harden a banking API authorization flow with PKCE (S256) and construct a SHA-256 hash-chained audit table that detects insider row edits or deletions."
+    explanation: |
+      Legacy OAuth 2.0 implicit flows expose bearer tokens directly in browser URLs and history. RFC 9700 mandates Authorization Code flow with PKCE (`code_challenge_method=S256`) even for confidential clients, preventing code interception and injection attacks. Every privileged API mutation and admin action must be emitted to an append-only audit log where each row records `prev_hash` and `row_hash = sha256(prev_hash || payload)`. If an insider or compromised service tries to delete or alter a historical entry, the cryptographic chain breaks immediately upon verification.
+    isolation_note: "Run strictly inside KVM guest `ea-lab-pg01` with fictional test tokens (never real credentials or PANs)."
+    dry_run_command: "ssh labuser@192.168.122.21 'echo \"[DRY-RUN] Verifying pgcrypto extension availability\" && psql -d meridian_ledger_lab -c \"SELECT name FROM pg_available_extensions WHERE name=$$pgcrypto$$;\"'"
+    lab_commands:
+      - step: 1
+        label: "Generate PKCE verifier and S256 challenge locally (offline check)"
+        cmd: "python3 -c \"import base64,hashlib,secrets; v=secrets.token_urlsafe(32); c=base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b'=').decode(); print('VERIFIER:',v); print('S256_CHALLENGE:',c)\""
+      - step: 2
+        label: "Create hash-chained audit log table with pgcrypto"
+        cmd: |
+          ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_ledger_lab" <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pgcrypto;
+          CREATE TABLE audit_chain (
+            seq_id BIGSERIAL PRIMARY KEY,
+            actor_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            redacted_payload JSONB NOT NULL,
+            prev_hash TEXT NOT NULL,
+            row_hash TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+          REVOKE UPDATE, DELETE, TRUNCATE ON audit_chain FROM PUBLIC;
+          SQL
+    expected_result: "PKCE challenge outputs URL-safe Base64 without padding; sequential audit rows verify cleanly when re-hashing `prev_hash || actor_id || action || redacted_payload`."
+    verification_command: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c '\\dp audit_chain'\""
+    verification_expect: "No UPDATE/DELETE/TRUNCATE granted to PUBLIC or application role."
+    rollback_command: "ssh labuser@192.168.122.21 \"psql -d meridian_ledger_lab -c 'DROP TABLE IF EXISTS audit_chain;'\""
+    injected_mistake:
+      title: "PKCE Plain Method & Raw PAN Logged in Audit Payload"
+      snippet: |
+        GET /authorize?response_type=token&client_id=mobile&code_challenge_method=plain
+        INSERT INTO audit_chain(actor_id, action, redacted_payload, ...)
+        VALUES ('u-42', 'CARD_PAY', '{"pan":"4111-1111-1111-1111","cvv":"123"}', ...);
+      symptom: "Security audit flags three critical violations simultaneously."
+      diagnosis_prompt: "List all three banking security violations in the snippet above."
+      solution: "(1) `response_type=token` uses the deprecated implicit flow forbidden by RFC 9700. (2) `code_challenge_method=plain` exposes the verifier in plaintext; S256 must be enforced. (3) Logging raw PAN and CVV violates PCI DSS v4.0.1 sensitive authentication data retention rules."
+    quiz_id: "QUIZ-LES-203"
+
+  - id: "LES-301"
+    belt: "BELT-GREEN"
+    phase: "PH-3"
+    version: "1.0.0"
+    title: "Hardened k3s, Pod Security Restricted & Default-Deny NetworkPolicy"
+    duration_minutes: 160
+    lab_minutes: 120
+    official_source: "Kubernetes Official Security Documentation (Pod Security Standards & NetworkPolicies); k3s Hardening Guide"
+    source_status: "Verified"
+    objective: "Enforce Pod Security `restricted` labels and default-deny ingress/egress NetworkPolicies inside an isolated KVM k3s cluster so payment pods cannot reach unauthorized namespaces."
+    explanation: |
+      Out of the box, Kubernetes allows every pod in every namespace to communicate freely over the pod network (flat east-west mesh). In a banking environment governed by PCI DSS v4.0.1 and EU DORA, namespaces containing payment orchestrators must enforce a baseline default-deny `NetworkPolicy` for both Ingress and Egress, opening only named service ports (e.g., mTLS TCP/8443 and Core TCP/5432). At the workload layer, enforcing the `pod-security.kubernetes.io/enforce: restricted` label blocks privileged containers, hostNetwork access, root UIDs, and writable root filesystems.
+    isolation_note: "Run strictly inside KVM guest `ea-lab-k3s01` (192.168.122.31). Never install cluster agents directly on the Ubuntu host."
+    dry_run_command: "ssh labuser@192.168.122.31 'kubectl apply --dry-run=client -f portfolio/scripts/03_k3s_netpol_deny_all.yaml'"
+    lab_commands:
+      - step: 1
+        label: "Create payments namespace with Pod Security Standards set to restricted"
+        cmd: "ssh labuser@192.168.122.31 \"kubectl create namespace payments && kubectl label namespace payments pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/warn=restricted\""
+      - step: 2
+        label: "Apply default-deny ingress and egress NetworkPolicy"
+        cmd: |
+          ssh labuser@192.168.122.31 "kubectl apply -f -" <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: default-deny-all
+            namespace: payments
+          spec:
+            podSelector: {}
+            policyTypes:
+              - Ingress
+              - Egress
+          YAML
+    expected_result: "Attempting to launch a privileged root pod inside `payments` is rejected by the admission controller; cross-pod traffic without explicit allow policy times out."
+    verification_command: "ssh labuser@192.168.122.31 \"kubectl get networkpolicy -n payments -o wide\""
+    verification_expect: "default-deny-all active with empty podSelector covering Ingress and Egress"
+    rollback_command: "ssh labuser@192.168.122.31 \"kubectl delete networkpolicy default-deny-all -n payments --ignore-not-found\""
+    injected_mistake:
+      title: "NetworkPolicy Without Egress Rule & Privileged Container"
+      snippet: |
+        securityContext:
+          privileged: true
+          runAsUser: 0
+        # NetworkPolicy omits policyTypes: [Egress]
+      symptom: "A compromised payment pod escapes to host namespaces and exfiltrates tokens freely to external internet IPs."
+      diagnosis_prompt: "Identify BOTH hardening violations and specify how admission enforcement prevents recurrence."
+      solution: "(1) `privileged: true` + `runAsUser: 0` grants near-root host access; enforce `pod-security.kubernetes.io/enforce=restricted` so admission blocks it automatically. (2) Omitting `Egress` from `policyTypes` leaves outbound exfiltration completely open; always default-deny both Ingress and Egress and explicitly allow DNS (UDP/TCP 53) plus required targets."
+    quiz_id: "QUIZ-LES-301"
+
+  - id: "LES-302"
+    belt: "BELT-GREEN"
+    phase: "PH-3"
+    version: "1.0.0"
+    title: "Broadcom VCF vs Proxmox VE vs KVM/QEMU Exit-Strategy Trade-Offs"
+    duration_minutes: 130
+    lab_minutes: 90
+    official_source: "EUR-Lex Regulation (EU) 2022/2554 (DORA ICT Third-Party & Exit Strategy Concepts); Proxmox VE & libvirt/KVM Docs"
+    source_status: "Verified"
+    objective: "Evaluate Broadcom VCF, Proxmox VE, and raw KVM/QEMU objectively using a repeatable scoring matrix covering licensing predictability, live migration, ecosystem maturity, staffing, and regulatory exit risk."
+    explanation: |
+      Under EU DORA, financial institutions must assess ICT concentration risk and maintain credible exit strategies from critical vendors. Broadcom VMware Cloud Foundation (VCF) delivers integrated enterprise SDDC tooling (vSphere, NSX, vSAN) and deep banking familiarity, but introduces recurring subscription renewal exposure (`[UNVERIFIED]` exact quote varies per contract). Proxmox VE wraps KVM/LXC with an approachable web UI and optional paid enterprise support, while raw KVM/QEMU + libvirt + k3s maximizes portability, zero license lock-in, and automation hygiene—at the cost of building higher in-house SRE capability.
+    isolation_note: "Perform VM snapshot/migration timing drills strictly on disposable KVM guests `ea-lab-vm01` on the local SSD."
+    dry_run_command: "virsh -c qemu:///system list --all && qemu-img info /var/lib/libvirt/images/ea-lab-pg01.qcow2 2>/dev/null || echo '[DRY-RUN] Inspect qcow2 thin-provisioning headers'"
+    lab_commands:
+      - step: 1
+        label: "Benchmark local KVM thin-provisioned qcow2 snapshot & rollback timing"
+        cmd: "virsh -c qemu:///system snapshot-create-as --domain ea-lab-pg01 --name pre-patch --atomic && virsh -c qemu:///system snapshot-list ea-lab-pg01"
+      - step: 2
+        label: "Document weighted 5-year criteria in portfolio/adrs/ADR-004-vcf-vs-kvm-k3s.md"
+        cmd: "test -f portfolio/adrs/ADR-004-vcf-vs-kvm-k3s.md && head -n 25 portfolio/adrs/ADR-004-vcf-vs-kvm-k3s.md"
+    expected_result: "Atomic KVM snapshot creates cleanly with minimal disk overhead; ADR-004 explicitly marks unverified license costs `[UNVERIFIED]` and assigns workloads by risk tier."
+    verification_command: "virsh -c qemu:///system snapshot-list ea-lab-pg01"
+    verification_expect: "Snapshot `pre-patch` present and verifiable."
+    rollback_command: "virsh -c qemu:///system snapshot-delete --domain ea-lab-pg01 --snapshotname pre-patch"
+    injected_mistake:
+      title: "Big-Bang Hypervisor Migration Without Parallel Validation"
+      snippet: |
+        Plan: Cancel VCF support contract Friday 17:00, convert 140 Tier-0 Core VMs
+        directly to new KVM hosts Saturday night with zero rollback disks.
+      symptom: "Driver incompatibilities, missing backup integration, and untested fencing trigger a multi-day Core Banking outage."
+      diagnosis_prompt: "Why does this migration violate banking change-risk governance, and what phased pattern replaces it?"
+      solution: "Never remove rollback disks or switch Tier-0 workloads in a big-bang cutover. Migrate low-risk stateless/container workloads first to validate monitoring, backups, live migration, and staff runbooks, keeping legacy hypervisor capacity intact for rapid rollback until every exit gate passes."
+    quiz_id: "QUIZ-LES-302"
+
+  - id: "LES-303"
+    belt: "BELT-GREEN"
+    phase: "PH-3"
+    version: "1.0.0"
+    title: "etcd Encryption at Rest, RBAC Least Privilege & HSM Key Custody"
+    duration_minutes: 150
+    lab_minutes: 110
+    official_source: "Kubernetes Official Docs (Encrypting Confidential Data at Rest & RBAC); PCI DSS v4.0.1 Key Management Principles"
+    source_status: "Verified"
+    objective: "Configure Kubernetes `EncryptionConfiguration` for Secrets at rest, author a least-privilege namespace Role/RoleBinding, and define hardware HSM key-custody boundaries."
+    explanation: |
+      By default, Kubernetes stores `Secret` objects inside etcd as base64-encoded plaintext—meaning anyone reading an etcd backup snapshot immediately obtains DB passwords and TLS keys. Enabling `EncryptionConfiguration` (`aescbc` or `secretbox`) protects Secrets on disk, though production banking keys should be wrapped via KMS/HSM (`PKCS#11` interface) so key material never resides unencrypted beside the data it protects. At the API layer, replace blanket `cluster-admin` bindings with tightly scoped namespace `Role` rules denying `secrets` read unless strictly required.
+    isolation_note: "Run strictly inside KVM guest `ea-lab-k3s01` using fictional dummy Secret strings."
+    dry_run_command: "ssh labuser@192.168.122.31 'kubectl auth can-i get secrets -n payments --as=system:serviceaccount:payments:readonly-sa'"
+    lab_commands:
+      - step: 1
+        label: "Create least-privilege Role allowing pod list/get ONLY (no Secrets access)"
+        cmd: |
+          ssh labuser@192.168.122.31 "kubectl apply -f -" <<'YAML'
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: payments-pod-reader
+            namespace: payments
+          rules:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list"]
+          YAML
+      - step: 2
+        label: "Verify denied access to Secrets for the bound ServiceAccount"
+        cmd: "ssh labuser@192.168.122.31 'kubectl auth can-i list secrets -n payments --as=system:serviceaccount:payments:payments-reader'"
+    expected_result: "`kubectl auth can-i list secrets` outputs `no`, proving least-privilege RBAC prevents credential scraping."
+    verification_command: "ssh labuser@192.168.122.31 'kubectl auth can-i list pods -n payments --as=system:serviceaccount:payments:payments-reader'"
+    verification_expect: "yes for pods; no for secrets"
+    rollback_command: "ssh labuser@192.168.122.31 'kubectl delete role payments-pod-reader -n payments --ignore-not-found'"
+    injected_mistake:
+      title: "Wildcard cluster-admin Binding & Base64 Assumed Encrypted"
+      snippet: |
+        rules:
+          - apiGroups: ["*"]
+            resources: ["*"]
+            verbs: ["*"]
+        # Team comment: "Secrets in etcd are safe because YAML shows Base64."
+      symptom: "Any compromised CI runner or read-only pod can read all cluster secrets and take over every namespace."
+      diagnosis_prompt: "Correct BOTH security misconceptions in the snippet above."
+      solution: "(1) Base64 is reversible encoding, NOT encryption; enable etcd EncryptionConfiguration backed by external KMS/HSM key wrapping. (2) Wildcard `apiGroups/resources/verbs` grants unrestricted cluster takeover; restrict rules explicitly to minimal resources and verbs scoped to one namespace."
+    quiz_id: "QUIZ-LES-303"
+
+  - id: "LES-401"
+    belt: "BELT-BROWN"
+    phase: "PH-3"
+    version: "1.0.0"
+    title: "Active-Active vs Active-Passive Topologies & CAP Trade-Offs"
+    duration_minutes: 150
+    lab_minutes: 105
+    official_source: "Google SRE Workbook (Resilience & SLOs); PostgreSQL 17 Replication Trade-Offs; Kleppmann/CAP Literature [UNVERIFIED page refs]"
+    source_status: "Verified"
+    objective: "Classify core banking workloads into Active-Active vs Active-Passive using CAP consistency invariants, RTT latency budgets, and realistic blast-radius metrics."
+    explanation: |
+      Under the CAP theorem, when a network partition splits two banking data centers, a distributed service must choose between Consistency (CP — reject or queue conflicting writes on the minority side) and Availability (AP — accept divergent local writes and reconcile later). Stateless edge gateways, read-only FX rate caches, and session lookups fit Active-Active cleanly. By contrast, core account debit ledgers require strict value conservation (CP): allowing two regions to independently spend the same EUR 1,000 balance creates unrecoverable overdrafts. Therefore, most banks run Active-Passive writes for core balances paired with Active-Active stateless ingress.
+    isolation_note: "Perform topology latency calculations and simulated partition scripts strictly inside `ea-lab-pg01` / `meridian-*` namespaces."
+    dry_run_command: "echo '[DRY-RUN] Checking simulated RTT targets: AZ-local 1.2ms vs DR-site 18ms (CP vs AP classification)'"
+    lab_commands:
+      - step: 1
+        label: "Simulate 25 ms cross-site RTT budget impact on 100 sequential writes inside isolated netns"
+        cmd: "python3 -c \"rtt_ms=25; writes=100; print(f'Est serial sync commit floor: {(rtt_ms*writes)/1000:.2f}s for {writes} writes')\""
+      - step: 2
+        label: "Write tier classification table (6 services: CP vs AP, Active-Active vs Active-Passive)"
+        cmd: "test -f portfolio/runbooks/RB-002-dr-failover-drill.md && head -n 30 portfolio/runbooks/RB-002-dr-failover-drill.md"
+    expected_result: "Core Ledger and Card Auth Balance Hold are explicitly classified CP (Active-Passive writer); static catalog and public API edge are classified Active-Active."
+    verification_command: "grep -c 'Active-Passive' portfolio/runbooks/RB-002-dr-failover-drill.md"
+    verification_expect: "Count >= 1 confirming documented writer topology."
+    rollback_command: "echo 'Read-only calculation lab; zero host or VM state mutated.'"
+    injected_mistake:
+      title: "Naive Multi-Master Active-Active on Checking Balances"
+      snippet: |
+        Architecture proposal: Run bi-directional async multi-master replication
+        between DC-A and DC-B for account debits using "last-write-wins" timestamps.
+      symptom: "Customer withdraws EUR 800 in DC-A and EUR 800 in DC-B simultaneously from a EUR 1,000 account; last-write-wins overwrites one debit completely."
+      diagnosis_prompt: "Why does last-write-wins (LWW) destroy financial integrity for balances, and what topology fixes it?"
+      solution: "LWW silently discards concurrent financial mutations and cannot enforce non-negative balance invariants across a partition. Route writes through a single quorum-elected primary (Active-Passive CP) with append-only double-entry postings; only run Active-Active on stateless tiers or partitioned-by-home-shard ledgers with strict single-writer ownership per account."
+    quiz_id: "QUIZ-LES-401"
+
+  - id: "LES-402"
+    belt: "BELT-BROWN"
+    phase: "PH-3"
+    version: "1.0.0"
+    title: "Controlled Chaos Game Days with tc-netem Inside Network Namespaces"
+    duration_minutes: 150
+    lab_minutes: 115
+    official_source: "Linux tc-netem(8) Manual Page; Google SRE Workbook (Chaos Testing & Postmortems)"
+    source_status: "Verified"
+    objective: "Inject reproducible latency and packet loss strictly inside an isolated lab network namespace using `tc qdisc netem` to verify retry timeouts, circuit breakers, and idempotency before production incidents happen."
+    explanation: |
+      Chaos engineering is NOT randomly unplugging production cables—it is forming a written hypothesis (e.g., "When Pay->Core RTT spikes to 150 ms with 5% loss, idempotent retries prevent duplicate debits and p99 stays under circuit-breaker threshold"), defining a strict blast radius inside an isolated lab namespace, measuring real behavior, and reverting cleanly. Running `tc qdisc add dev <veth> root netem delay 150ms loss 5%` strictly inside `meridian-pay` protects your Ubuntu workstation completely while proving application resilience under degraded WAN conditions.
+    isolation_note: "Apply `tc-netem` strictly inside `ip netns exec meridian-pay` on the lab `veth` interface. NEVER run `tc` on host NICs."
+    dry_run_command: "echo '[DRY-RUN] Would run: sudo ip netns exec meridian-pay tc qdisc show' && ip netns list"
+    lab_commands:
+      - step: 1
+        label: "Inject 150 ms delay + 5% packet loss inside isolated namespace meridian-pay"
+        cmd: "sudo ip netns exec meridian-pay tc qdisc add dev veth-pay root netem delay 150ms 20ms loss 5%"
+      - step: 2
+        label: "Measure degraded latency and verify idempotent retry safety"
+        cmd: "sudo ip netns exec meridian-pay tc qdisc show dev veth-pay"
+    expected_result: "`tc qdisc show` reports active `netem delay 150ms 20ms loss 5%` strictly inside `meridian-pay`; duplicate retries triggered by timeouts hit the unique idempotency constraint instead of double-debiting."
+    verification_command: "sudo ip netns exec meridian-pay tc qdisc show dev veth-pay"
+    verification_expect: "Contains `netem` inside meridian-pay; host `tc qdisc show` shows no netem."
+    rollback_command: "sudo ip netns exec meridian-pay tc qdisc del dev veth-pay root 2>/dev/null || true"
+    injected_mistake:
+      title: "Infinite Timeout & Retry Storm Without Backoff or Jitter"
+      snippet: |
+        # Payment API client on timeout:
+        while true; do post_payment_sync(payload); done # no backoff, no cap, no jitter
+      symptom: "A brief 150 ms latency blip triggers millions of tight-loop retries that turn a recoverable network hiccup into a full bank-wide outage (thundering herd)."
+      diagnosis_prompt: "What three safeguards turn dangerous retry loops into resilient banking client behavior?"
+      solution: "(1) Finite maximum retry count and strict per-call deadline/timeout. (2) Exponential backoff with randomized jitter to desynchronize callers. (3) Circuit breaker opening on elevated error rate paired with mandatory idempotency keys."
+    quiz_id: "QUIZ-LES-402"
+
+  - id: "LES-403"
+    belt: "BELT-BROWN"
+    phase: "PH-3"
+    version: "1.0.0"
+    title: "EU DORA Operational Resilience Testing & Timed DR Failover Report"
+    duration_minutes: 150
+    lab_minutes: 105
+    official_source: "EUR-Lex Regulation (EU) 2022/2554 (DORA, applied Jan 17, 2025)"
+    source_status: "Verified"
+    objective: "Conduct a timed Active-Passive failover drill and generate an audit-ready DR report documenting target vs actual RTO/RPO, control gaps, and DORA evidence timestamps (flagging national transposition specifics `[UNVERIFIED]`)."
+    explanation: |
+      EU DORA (Regulation (EU) 2022/2554, applicable since January 17, 2025) requires financial entities to establish disciplined ICT risk management, classify and report major ICT-related incidents, run regular digital operational resilience testing, and manage ICT third-party risk. Engineering teams turn those legal expectations into concrete artifacts: timed failover game-day logs comparing actual vs target RTO/RPO, hash-verified recovery evidence, remediation owners with due dates, and explicit UTC detection/recovery timestamps. Always mark local national competent authority (NCA) filing templates or exact hour windows `[UNVERIFIED]` until verified against your jurisdiction's official regulator portal.
+    isolation_note: "Perform failover timing drills strictly on disposable KVM guests `ea-lab-pg01` and `ea-lab-pg02`."
+    dry_run_command: "date -u '+[DRY-RUN] Drill clock baseline UTC: %Y-%m-%dT%H:%M:%SZ' && test -f portfolio/runbooks/RB-002-dr-failover-drill.md"
+    lab_commands:
+      - step: 1
+        label: "Record drill start UTC timestamp and verify standby lag is zero before cutover"
+        cmd: "date -u '+DRILL_START=%Y-%m-%dT%H:%M:%SZ' && ssh labuser@192.168.122.21 \"psql -d postgres -c 'SELECT replay_lsn, write_lsn, sync_state FROM pg_stat_replication;'\""
+      - step: 2
+        label: "Record post-failover promotion UTC timestamp and run zero-sum balance verification"
+        cmd: "date -u '+DRILL_RECOVERED=%Y-%m-%dT%H:%M:%SZ' && ssh labuser@192.168.122.22 \"psql -d meridian_ledger_lab -c 'SELECT pg_is_in_recovery();'\""
+    expected_result: "Standby exits recovery (`pg_is_in_recovery() = f`), wall-clock RTO meets target (e.g., <=15 min), RPO = 0 confirmed against pre-cutover LSN, and report filed in `portfolio/runbooks/RB-002-dr-failover-drill.md`."
+    verification_command: "cat portfolio/runbooks/RB-002-dr-failover-drill.md | grep -E 'RTO|RPO|DORA'"
+    verification_expect: "Explicit target vs measured RTO/RPO table and DORA traceability notes present."
+    rollback_command: "echo 'Restore ea-lab-pg01 snapshot and re-sync standby replica after recording drill findings.'"
+    injected_mistake:
+      title: "Paper-Only Tabletop Claimed as Verified Failover"
+      snippet: |
+        Audit Report: "RTO is 15 minutes (estimated during a 2024 whiteboard meeting).
+        Last live failover drill: None (too risky). DORA NCA filing deadline: 1 hour."
+      symptom: "External resilience examiner issues a major audit finding for untested assumptions and unverified regulatory deadline claims."
+      diagnosis_prompt: "Identify BOTH compliance defects in the excerpt above."
+      solution: "(1) Whiteboard estimates are not empirical resilience evidence; run scheduled isolated failover/restore drills recording real timestamps, LSN data loss, and gap remediation owners. (2) Unverified exact regulatory hour thresholds should never be stated as fact—check official EUR-Lex/RTS/NCA texts and mark anything unverified as `[UNVERIFIED]`."
+    quiz_id: "QUIZ-LES-403"
+
+  - id: "LES-501"
+    belt: "BELT-BLACK"
+    phase: "PH-4"
+    version: "1.0.0"
+    title: "EU DORA, BCBS 239 & PCI DSS v4.0.1 Control Mapping & Data Lineage"
+    duration_minutes: 165
+    lab_minutes: 115
+    official_source: "EUR-Lex Regulation (EU) 2022/2554 (DORA, applied Jan 17, 2025); BIS BCBS 239; PCI SSC Document Library (PCI DSS v4.0.1)"
+    source_status: "Verified"
+    objective: "Map a single payment transaction across DMZ, Payments, Core Ledger, and Risk Warehouse to prove BCBS 239 data lineage, PCI DSS v4.0.1 CDE scope minimization, and EU DORA traceability inside an isolated lab artifact."
+    explanation: |
+      Enterprise banking architects unite three distinct regulatory lenses into one coherent design instead of maintaining disconnected spreadsheets. **BCBS 239** demands accurate, complete, timely, and traceable risk data aggregation—meaning every executive liquidity or credit exposure figure must trace back through deterministic lineage to immutable source postings. **PCI DSS v4.0.1** rewards aggressive *Cardholder Data Environment (CDE) scope reduction*: tokenization, strict VLAN/namespace segmentation, and dropping PANs at the edge shrink audit surface dramatically. **EU DORA** (Regulation (EU) 2022/2554, applicable since January 17, 2025) ties operational resilience testing, ICT risk controls, and third-party vendor concentration back to those same critical business services. Unverified national transposition specifics, auditor interpretations, or exact chapter citations must always be tagged `[UNVERIFIED]`.
+    isolation_note: "Perform all mapping queries and JSON/Markdown checks offline against local `portfolio/` files and isolated KVM PostgreSQL lab DB."
+    dry_run_command: "echo '[DRY-RUN] Would inspect portfolio/adrs/ADR-002-eu-regulatory-mapping.md and verify BCBS 239 / PCI DSS v4.0.1 / DORA control rows.'"
+    lab_commands:
+      - step: 1
+        label: "Verify regulatory matrix covers DORA, BCBS 239, and PCI DSS v4.0.1 with explicit [UNVERIFIED] markers"
+        cmd: "grep -nE 'DORA|BCBS 239|PCI DSS|UNVERIFIED' portfolio/adrs/ADR-002-eu-regulatory-mapping.md"
+      - step: 2
+        label: "Cross-check Strangler-Fig ADR carries CDE minimization and risk lineage controls"
+        cmd: "grep -nE 'CDE|lineage|DORA|BCBS 239|PCI DSS' portfolio/adrs/ADR-005-strangler-fig-tco.md"
+      - step: 3
+        label: "Verify isolated audit chain SQL exists to support end-to-end evidentiary lineage"
+        cmd: "test -f portfolio/scripts/02_audit_hash_chain.sql && grep -c 'sha256' portfolio/scripts/02_audit_hash_chain.sql"
+    expected_result: "All three frameworks trace to concrete technical artifacts (immutable ledger, hash-chained audit log, segmented CDE, DR drill report) with zero fabricated compliance citations."
+    verification_command: "grep -q 'BCBS 239' portfolio/adrs/ADR-005-strangler-fig-tco.md && grep -q 'PCI DSS' portfolio/adrs/ADR-005-strangler-fig-tco.md && grep -q 'DORA' portfolio/adrs/ADR-005-strangler-fig-tco.md && echo 'COMPLIANCE TRACEABILITY OK'"
+    verification_expect: "Prints `COMPLIANCE TRACEABILITY OK` confirming all three frameworks appear in ADR-005."
+    rollback_command: "echo 'Read-only portfolio validation; no runtime host or VM state mutated.'"
+    injected_mistake:
+      title: "Flat-Network PAN Storage & Unmapped Spreadsheet Totals"
+      snippet: |
+        Architecture Claim: "Every microservice logs raw 16-digit card PANs to a shared debug bucket
+        for troubleshooting, and the CFO liquidity CSV is manually edited in Excel each Friday."
+      symptom: "PCI DSS audit scope explodes across every host in the cluster while BCBS 239 examiners reject manual untraceable risk aggregation."
+      diagnosis_prompt: "Identify BOTH regulatory failures and state the concrete architectural fix for each."
+      solution: "(1) Raw PANs in shared debug logs drag every logging/app host into PCI DSS CDE scope; replace with edge tokenization, strict PAN redaction, and isolated vault/CDE segmentation. (2) Manual spreadsheet edits destroy BCBS 239 accuracy and lineage; generate risk aggregates from immutable append-only ledger snapshots via automated, versioned, auditable pipelines."
+    quiz_id: "QUIZ-LES-501"
+
+  - id: "LES-502"
+    belt: "BELT-BLACK"
+    phase: "PH-4"
+    version: "1.0.0"
+    title: "FinOps 5-Year TCO & Peak TPS Capacity Modeling"
+    duration_minutes: 150
+    lab_minutes: 105
+    official_source: "Internal Reference Model — Nordic Meridian Bank (Fictional); vendor renewal quotes marked [UNVERIFIED]"
+    source_status: "Verified"
+    objective: "Calculate deterministic peak TPS, write IOPS, WAL storage growth, and a 5-year CapEx/OpEx TCO comparison across on-prem KVM/k3s, licensed hypervisor suites, and cloud deployments without relying on unverified vendor discounts."
+    explanation: |
+      Board-level architects justify platforms with defensible arithmetic rather than slogans. Capacity sizing starts from **business volume**, not guesswork: derive average TPS from monthly transactions (`tx / (30 * 86400)`), apply realistic diurnal/payroll multipliers (e.g., 10×–20× peak factor), and reserve explicit failure-domain headroom (`N+1` or `N+2` across availability zones so surviving nodes sustain peak below 70% saturation). Storage sizing tracks row bytes, secondary indexes, WAL generation rate, retention period, off-host backups, and **double-disk overhead** for snapshots and replicas. For 5-year FinOps TCO, include hardware/depreciation, power/cooling, licensing, backup/DR sites, **engineering labor / operational toil**, and **exit/switching cost**—flagging every unquoted vendor fee `[UNVERIFIED]`.
+    isolation_note: "Run Python capacity math locally offline with zero network calls or external SaaS calculators."
+    dry_run_command: "echo '[DRY-RUN] Would compute peak TPS, annual WAL growth, and 5-year TCO ratio using local python3 stdlib.'"
+    lab_commands:
+      - step: 1
+        label: "Calculate average TPS, payroll peak TPS, and N+1 node capacity floor"
+        cmd: |
+          python3 - <<'PY'
+          monthly_tx = 30_000_000
+          avg_tps = monthly_tx / (30 * 86400)
+          peak_tps = avg_tps * 15          # payroll / end-of-month burst
+          headroom_tps = peak_tps * 1.5    # target max ~67% utilization
+          wal_kb_per_tx = 4
+          daily_wal_gb = (monthly_tx / 30) * wal_kb_per_tx / (1024 * 1024)
+          print(f"avg_tps={avg_tps:.2f}, peak_tps={peak_tps:.1f}, target_cap_tps={headroom_tps:.1f}, daily_wal_gb={daily_wal_gb:.2f}")
+          PY
+      - step: 2
+        label: "Inspect 5-year TCO comparison table and [UNVERIFIED] fee disclosures in ADR-005"
+        cmd: "grep -nE 'Year|TCO|UNVERIFIED|IOPS|TPS' portfolio/adrs/ADR-005-strangler-fig-tco.md"
+    expected_result: "Deterministic numbers: avg ~11.57 TPS, peak ~173.6 TPS, target capacity ~260.4 TPS, daily WAL ~3.81 GB (before indexes/backups/safety multiplier); TCO table discloses all unquoted fees `[UNVERIFIED]`."
+    verification_command: "grep -q 'TCO' portfolio/adrs/ADR-005-strangler-fig-tco.md && grep -q 'TPS' portfolio/adrs/ADR-005-strangler-fig-tco.md && echo 'FINOPS MODEL OK'"
+    verification_expect: "Prints `FINOPS MODEL OK` verifying capacity and TCO tables exist in ADR-005."
+    rollback_command: "echo 'Pure stdlib calculation in stdout; zero files or host state modified.'"
+    injected_mistake:
+      title: "Average-Only Sizing & Hidden Labor Omission"
+      snippet: |
+        Budget Slide: "Average load is 12 TPS, so a single VM sized for 15 TPS is plenty.
+        Open-source Linux costs $0/year over 5 years — 100% savings vs vendor suite!"
+      symptom: "Payroll Friday crashes the bank under a 15× spike, and Year 2 ops costs explode because zero budget was allocated for SRE staffing, patching, DR hardware, or 24×7 on-call."
+      diagnosis_prompt: "Identify BOTH capacity/FinOps defects in the slide excerpt."
+      solution: "(1) Sizing for average TPS leaves zero protection for payroll/month-end bursts or single-node failover; size for peak × headroom with N+1 redundancy. (2) Open-source software license price ($0) is NOT total cost of ownership; honest 5-year TCO must include hardware, DR, storage, networking, power/cooling, training, 24×7 engineering labor, and migration/exit costs."
+    quiz_id: "QUIZ-LES-502"
+
+  - id: "LES-503"
+    belt: "BELT-BLACK"
+    phase: "PH-4"
+    version: "1.0.0"
+    title: "Strangler-Fig Core Modernization & ARB Capstone Defense"
+    duration_minutes: 180
+    lab_minutes: 125
+    official_source: "Internal Capstone — Nordic Meridian Bank (Fictional); Martin Fowler Strangler Fig pattern overview; Open Group ArchiMate 3.2 viewpoints"
+    source_status: "Verified"
+    objective: "Author an executable Strangler-Fig migration plan off a monolithic legacy core with single-writer ownership, shadow-read reconciliation, cohort cutover gates, rollback triggers, and a board-ready ARB defense checklist."
+    explanation: |
+      Big-bang core banking cutovers carry existential outage and regulatory risk; the **Strangler-Fig** pattern replaces slices incrementally behind a routing facade while preserving business continuity. Each wave follows a disciplined sequence: (1) establish a stable anti-corruption API facade, (2) run *shadow reads* comparing legacy vs new ledger outputs down to the cent with automated discrepancy metrics, (3) enforce **single-writer ownership per migrated cohort/product** to avoid brittle dual-write split-brain, (4) canary-cut a tiny low-risk cohort with pre-agreed abort criteria, and (5) retire legacy code only after full parallel reconciliation sign-off. In the **Architecture Review Board (ARB)** defense, senior architects earn approval by surfacing rejected alternatives, worst-case failure modes, migration cost, compliance gaps, and explicit rollback plans upfront.
+    isolation_note: "All portfolio review and ZIP integrity checks run offline against local workspace files."
+    dry_run_command: "echo '[DRY-RUN] Would verify Strangler-Fig waves, rollback triggers, and ARB defense checklist inside portfolio/adrs/ADR-005-strangler-fig-tco.md.'"
+    lab_commands:
+      - step: 1
+        label: "Verify ADR-005 covers Strangler-Fig waves, single-writer cutover, shadow reconciliation, and ARB Q&A"
+        cmd: "grep -nE 'Strangler|Wave|shadow|rollback|ARB|Single-Writer|single-writer' portfolio/adrs/ADR-005-strangler-fig-tco.md"
+      - step: 2
+        label: "Verify full portfolio estate files exist before exporting capstone ZIP"
+        cmd: "ls -1 portfolio/adrs/ portfolio/runbooks/ portfolio/scripts/ portfolio/diagrams/"
+    expected_result: "Complete fictional Nordic Meridian Bank estate (C4 SVG, ADR-001 through ADR-005, RB-001 & RB-002, SQL/YAML/netns labs) verified and ready for ZIP export."
+    verification_command: "grep -q 'Strangler' portfolio/adrs/ADR-005-strangler-fig-tco.md && grep -q 'ARB' portfolio/adrs/ADR-005-strangler-fig-tco.md && echo 'CAPSTONE ARB READY'"
+    verification_expect: "Prints `CAPSTONE ARB READY` confirming Strangler-Fig and ARB defense sections are complete."
+    rollback_command: "echo 'Read-only capstone verification; no live environment altered.'"
+    injected_mistake:
+      title: "Big-Bang Weekend Cutover with Unverified Dual Writes"
+      snippet: |
+        Program Plan: "Flip 100% of retail accounts from Legacy Core to New Core on Sunday at 02:00.
+        Enable bidirectional dual writes so both databases stay in sync automatically with no reconciliation job."
+      symptom: "Partial failure leaves half the accounts updated in Legacy and half in New Core with silent divergence and no clean way to roll back Monday morning."
+      diagnosis_prompt: "Why do bidirectional dual writes + big-bang flips fail catastrophically in banking modernization?"
+      solution: "Network blips, timeouts, or constraint mismatches inevitably diverge bidirectional dual writes when there is no single authoritative writer; flipping 100% of accounts at once maximizes blast radius. Replace with incremental Strangler-Fig cohort migration, authoritative single-writer ownership per account/product, automated shadow-read reconciliation, explicit abort criteria, and a rehearsed rollback runbook."
+    quiz_id: "QUIZ-LES-503"

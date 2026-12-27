@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t205-title t205-desc">
+  <title id="t205-title">End-of-Day Reconciliation and Duplicate-Payment Triage</title>
+  <desc id="t205-desc">Three-way reconciliation workflow comparing internal Core Ledger postings against external clearing bank camt.053 statements, separating clean matches from breaks and duplicates into a triage queue.</desc>
+  <defs>
+    <marker id="arr205" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">End-of-Day Reconciliation &amp; Duplicate-Payment Triage</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Match internal ledger rows against external camt.053 statements by UETR + amount — never auto-erase breaks.</text>
+
+  <!-- Inputs -->
+  <rect x="28" y="84" width="198" height="82" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="127" y="108" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#0b3b66">Internal Core Ledger</text>
+  <text x="127" y="128" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" fill="#0f172a">ledger_postings</text>
+  <text x="127" y="146" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Key: UETR / EndToEndId</text>
+
+  <rect x="28" y="188" width="198" height="82" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="127" y="212" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#0b3b66">External Clearing Bank</text>
+  <text x="127" y="232" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.8" fill="#0f172a">camt.053 Statement</text>
+  <text x="127" y="250" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Final settled debits/credits</text>
+
+  <!-- Arrows into matcher -->
+  <line x1="226" y1="125" x2="294" y2="162" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr205)"/>
+  <line x1="226" y1="229" x2="294" y2="192" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr205)"/>
+
+  <!-- Matcher engine -->
+  <rect x="298" y="124" width="176" height="106" rx="6" fill="#0b3b66"/>
+  <text x="386" y="156" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" fill="#ffffff">EOD Recon Matcher</text>
+  <text x="386" y="176" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#cbd5e1">FULL OUTER JOIN on UETR</text>
+  <text x="386" y="194" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#cbd5e1">+ currency + amount_cents</text>
+  <text x="386" y="214" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" fill="#cbd5e1">Detect dupes &amp; breaks</text>
+
+  <!-- Outputs -->
+  <line x1="474" y1="150" x2="526" y2="108" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr205)"/>
+  <line x1="474" y1="177" x2="526" y2="177" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr205)"/>
+  <line x1="474" y1="204" x2="526" y2="246" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr205)"/>
+
+  <rect x="530" y="76" width="262" height="58" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="544" y="98" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#047857">1. Matched (Auto-Close)</text>
+  <text x="544" y="116" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#064e3b">Count = 1 each side, exact cents match</text>
+
+  <rect x="530" y="148" width="262" height="58" rx="5" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+  <text x="544" y="170" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#92400e">2. Timing / Break (Suspense Queue)</text>
+  <text x="544" y="188" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#78350f">Missing on 1 side or amount mismatch</text>
+
+  <rect x="530" y="220" width="262" height="58" rx="5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="544" y="242" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">3. Duplicate UETR (CRITICAL)</text>
+  <text x="544" y="260" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#7f1d1d">Freeze payout, reverse 2nd entry only</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">Four-eyes rule: Exceptions age with SLA timers — resolve only with documented reversing entries or partner recall.</text>
+</svg>

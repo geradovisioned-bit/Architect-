@@ -1,0 +1,413 @@
+schema_version: "1.0"
+id: "TOP-206"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Payment Rails"
+title: "SEPA Instant & TIPS Concepts [UNVERIFIED PDF links]"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Explain how 24/7/365 euro instant credit transfers work across SEPA Instant (SCT Inst) and Eurosystem TIPS, including reservation, central bank money settlement, timeout inquiry (`pacs.028`), and always-on operations."
+  prerequisites:
+    - "Understanding of ISO 20022 `pacs.008` and `pacs.002` messages from TOP-106."
+    - "Understanding of clearing vs settlement finality (TOP-107) and Sagas (TOP-204)."
+  why_bank_cares: "Traditional batch clearing shuts down at night and on weekends. Instant euro payments run 24/7/365 in seconds with final settlement. That removes overnight maintenance windows — your database HA, sanctions screening, liquidity monitoring, and timeout handling must work reliably around the clock."
+  concepts:
+    - heading: "1. What SEPA Instant (SCT Inst) and TIPS are"
+      body: "**SEPA Instant Credit Transfer (SCT Inst)** is the European Payments Council (EPC) rulebook for instant euro transfers between banks. **TIPS** (TARGET Instant Payment Settlement) is the Eurosystem platform that settles those transfers instantly in **central bank money**, 24 hours a day, every day of the year. Note: specific rulebook PDF deep links, max-amount caps, and regulatory dates are marked `[UNVERIFIED]` in this offline pack — always check the latest official EPC and ECB publications online."
+    - heading: "2. Step-by-step instant payment flow"
+      body: "First, the **Originator Bank** reserves the customer's funds locally and runs fraud/sanctions screening. Second, it sends an ISO 20022 `pacs.008` with a unique `UETR`. Third, **TIPS** checks the bank's prefunded central bank liquidity balance, reserves the cash, and forwards `pacs.008` to the **Beneficiary Bank**. Fourth, the Beneficiary Bank validates the IBAN and replies `pacs.002` (`ACSC` or `RJCT`). Finally, TIPS settles atomically and notifies both banks."
+    - heading: "3. Hard timeout discipline (`pacs.028` inquiry)"
+      body: "Instant payments use strict end-to-end timeouts (exact current seconds cap `[UNVERIFIED]` — consult the live EPC Rulebook PDF). If the Originator Bank gets **no answer** before timeout, it must **never** double-send a fresh `pacs.008` or blind-refund the customer. It keeps funds reserved and sends a `pacs.028` status inquiry until TIPS confirms final settled or rejected state."
+    - heading: "4. Prefunded liquidity vs credit risk"
+      body: "Because TIPS settles individual payments in **central bank money**, an Originator Bank can only send instant payments if its dedicated TIPS cash account holds enough balance. Running out of prefunded liquidity causes instant rejections (`RJCT`) even when the bank is solvent — Treasury monitors liquidity thresholds continuously."
+    - heading: "5. Always-on architecture impact (no Sunday shutdown)"
+      body: "Without nightly maintenance windows, schema migrations must be backward-compatible (expand-and-contract), failover must be automated and fenced (LES-201 / TOP-208), and patching happens in rolling stages."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — 23:45 Saturday Instant Transfer"
+    scenario: "A customer sends €250.00 to another eurozone bank on Saturday at 23:45 UTC."
+    steps:
+      - "Step 1: Mobile app sends transfer with `idempotency_key` → Core Ledger reserves €250.00 locally."
+      - "Step 2: Instant sanctions screen passes in milliseconds → Outbox sends `pacs.008` to TIPS."
+      - "Step 3: TIPS verifies Nordic Meridian Bank's dedicated cash balance covers €250.00 and forwards to Beneficiary Bank."
+      - "Step 4: Beneficiary Bank confirms `pacs.002` `ACSC` → TIPS finalizes central bank money settlement."
+      - "Step 5: Nordic Meridian Bank finalizes customer debit; Beneficiary Bank credits payee immediately. If Step 4 had timed out, status stays `PENDING_INQUIRY` while `pacs.028` resolves truth."
+  diagram_path: "diagrams/top-206-sepa-instant-tips.svg"
+  diagram_caption: "Figure 1: Four-corner SCT Inst / TIPS real-time euro payment flow with prefunded central bank cash and pacs.028 timeout resolution."
+  common_mistakes:
+    - "Quoting old or guessed EPC amount caps, exact second timeouts, or fee schedules without checking the live official rulebook (`[UNVERIFIED]`)."
+    - "Retrying a timed-out instant payment with a brand-new `UETR` — creating a duplicate settled transfer."
+    - "Blindly releasing reserved customer funds on a network timeout before confirming TIPS rejected the payment."
+    - "Planning 4-hour Sunday-night database outages for patching on a 24/7/365 instant rail."
+    - "Forgetting to monitor prefunded TIPS liquidity account balances during holidays and weekends."
+  key_terms:
+    - "TERM-CENTRAL-BANK-MONEY"
+    - "TERM-PACS-028"
+    - "TERM-PREFUNDED-LIQUIDITY"
+    - "TERM-SCT-INST"
+    - "TERM-TIPS"
+  summary:
+    - "SEPA Instant (SCT Inst) sets the payment scheme rules; TIPS settles transfers 24/7/365 in central bank money."
+    - "Hold funds reserved on timeout and resolve uncertain state with `pacs.028` — never double-send with a new `UETR`."
+    - "Verify exact live EPC Rulebook PDF limits, deadlines, and fees directly (`[UNVERIFIED]` in offline packs)."
+  sources:
+    - title: "European Central Bank — TIPS Overview"
+      url: "https://www.ecb.europa.eu/paym/target/tips/html/index.en.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "European Payments Council — SCT Inst Scheme Rulebook [UNVERIFIED direct PDF URL offline]"
+      url: "https://www.europeanpaymentscouncil.eu/"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Run an offline Python state-machine simulation in `/tmp/tips_lab` modeling a normal `ACSC` instant transfer, a liquidity `RJCT`, and a timeout resolved safely via `pacs.028` inquiry."
+  time_needed: "45 minutes (run simulator + inspect state transitions + verify duplicate guard + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Python 3.11+ (stdlib only) [UNVERIFIED exact host patch version]"
+  isolation_warning: "Runs strictly inside `/tmp/tips_lab` with fictional euros and fake IBANs — zero network calls."
+  setup:
+    - "Create `/tmp/tips_lab`."
+  steps:
+    - step: 1
+      title: "Run the offline SCT Inst / TIPS state-machine simulator"
+      command: |
+        mkdir -p /tmp/tips_lab && python3 - <<'PY'
+        liquidity_cents = 50000  # €500.00 prefunded TIPS cash
+        seen_uetr = {}
+        def send_instant(uetr, cents, outcome):
+          global liquidity_cents
+          if uetr in seen_uetr:
+            return ("DUPLICATE_IGNORED", seen_uetr[uetr])
+          if cents > liquidity_cents:
+            seen_uetr[uetr] = "RJCT_NO_LIQUIDITY"
+            return ("RJCT", "Insufficient prefunded liquidity")
+          if outcome == "TIMEOUT":
+            seen_uetr[uetr] = "PENDING_INQUIRY"
+            return ("HOLD_AND_INQUIRE", "Send pacs.028 with SAME UETR")
+          if outcome == "ACSC":
+            liquidity_cents -= cents
+            seen_uetr[uetr] = "SETTLED_ACSC"
+            return ("ACSC", f"Settled; remaining TIPS cash={liquidity_cents} cents")
+          seen_uetr[uetr] = "RJCT"
+          return ("RJCT", "Release local reservation")
+
+        print("TX1:", send_instant("UETR-A", 25000, "ACSC"))
+        print("TX1_RETRY:", send_instant("UETR-A", 25000, "ACSC"))
+        print("TX2_LIQ:", send_instant("UETR-B", 40000, "ACSC"))
+        print("TX3_TMO:", send_instant("UETR-C", 10000, "TIMEOUT"))
+        PY
+      expected_output: "Prints TX1 settled (25000 left), TX1_RETRY ignored, TX2_LIQ rejected for liquidity, TX3_TMO held for pacs.028 (not yet run on your host)."
+    - step: 2
+      title: "Save an offline note listing which EPC/ECB figures require online verification"
+      command: |
+        printf "CHECK ONLINE [UNVERIFIED]:\n- Current SCT Inst per-tx limit & timeout seconds\n- Regulatory VoP (Verification of Payee) deadlines\n- TIPS fee schedule\n" > /tmp/tips_lab/verify_checklist.txt && cat /tmp/tips_lab/verify_checklist.txt
+      expected_output: "Prints the 3-item online verification checklist (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/tips_lab/verify_checklist.txt"
+    expected_output: "Confirms /tmp/tips_lab/verify_checklist.txt exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/tips_lab"
+    note: "Deletes only the disposable /tmp/tips_lab directory."
+  injected_fault:
+    title: "Timeout Retry With Brand-New UETR"
+    broken_snippet: |
+      except GatewayTimeout:
+          new_uetr = str(uuid.uuid4())
+          send_pacs008(uetr=new_uetr, amount_cents=25000)
+    symptom: "During a brief Sunday packet stall, the original payment settles in TIPS AND the retry with a new `UETR` settles a second time — paying the beneficiary €500 instead of €250."
+    diagnosis_prompt: "Why does generating a new `UETR` on timeout cause double settlement, and what message replaces it?"
+    fix: "A new `UETR` looks like a brand-new payment instruction to TIPS and the receiving bank. Never mint a new `UETR` on timeout — keep funds reserved, enter `PENDING_INQUIRY`, and send a `pacs.028` status inquiry referencing the original `UETR`."
+
+practical:
+  title: "Always-On Instant Payments Readiness Brief (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank plans to connect its Payments Core to TIPS for 24/7/365 euro instant transfers. Produce a concise architecture readiness brief covering: (1) fund reservation & finality lifecycle, (2) timeout inquiry workflow (`pacs.028`), (3) prefunded liquidity monitoring, (4) zero-downtime release rules, and (5) an explicit list of external EPC/regulatory items marked `[UNVERIFIED]` for online legal confirmation. Do NOT use step-by-step hints."
+  constraints:
+    - "Never invent exact EPC amount limits, fees, or legal dates — mark them `[UNVERIFIED]`."
+    - "Must prevent both duplicate payouts and premature un-reserves during timeouts."
+    - "Design assumes zero scheduled weekend shutdown windows."
+  deliverables:
+    - "End-to-end payment state flow (Reserved → Pending → ACSC/RJCT → Inquiry)."
+    - "Liquidity alerting thresholds and weekend escalation plan."
+    - "Zero-downtime deployment rule + `[UNVERIFIED]` checklist."
+  rubric:
+    - criterion: "Accurate SCT Inst / TIPS separation (rulebook vs central bank money settlement)"
+      points: 20
+    - criterion: "Safe timeout flow using original `UETR` + `pacs.028` (no new UETR, no blind refund)"
+      points: 25
+    - criterion: "Prefunded liquidity exhaustion risk & proactive Treasury alerting"
+      points: 20
+    - criterion: "24/7/365 operations readiness (rolling deploys, expand-contract DB migrations, HA failover)"
+      points: 20
+    - criterion: "Honest `[UNVERIFIED]` markers for unbundled EPC limits, fees, and legal deadlines"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Payment Lifecycle**
+    - `INITIATED` → `RESERVED` (funds held locally) → `DISPATCHED` (`pacs.008` + immutable `UETR` via outbox).
+    - `ACSC` → finalize customer debit & emit confirmation.
+    - `RJCT` → compensating release of local reservation (idempotent).
+    - Timeout → `PENDING_INQUIRY` (do NOT mint a new `UETR`, do NOT refund); poll via `pacs.028` until final status confirmed.
+
+    **2. Prefunded Liquidity Monitoring**
+    Track dedicated TIPS central-bank cash balance continuously. Trigger warning alert (e.g., 30% buffer) and critical paging alert (15% buffer) 24/7 with documented Treasury top-up procedure from T2 when open `[UNVERIFIED exact TIPS/T2 cut-off rules]`.
+
+    **3. Always-On Operations**
+    Use expand-and-contract backward-compatible DB schema migrations, rolling service restarts, fenced HA database failover (no weekend full-stop windows), and continuous synthetic health probes.
+
+    **4. `[UNVERIFIED]` Items Requiring Online Check**
+    Exact current EPC SCT Inst max amount cap, timeout seconds, Verification of Payee (VoP) obligations/dates, and Eurosystem TIPS fee schedule.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T206-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "TIPS Purpose"
+      prompt: "What does TIPS provide for European instant euro payments?"
+      options:
+        - "24/7/365 real-time final settlement in central bank money operated by the Eurosystem"
+        - "A monthly paper check printing service"
+        - "An offline password manager"
+        - "A social media feed"
+      correct_index: 0
+      explanation: "TIPS settles individual SCT Inst payments immediately in central bank cash."
+    - id: "T206-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "pacs.028"
+      prompt: "Which ISO 20022 message asks for the status of a timed-out instant payment?"
+      options:
+        - "pacs.028"
+        - "camt.053"
+        - "X.509"
+        - "PKCS#11"
+      correct_index: 0
+      explanation: "`pacs.028` requests payment status using the original transaction reference."
+    - id: "T206-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Rulebook vs Rail"
+      prompt: "What is the relationship between SEPA Instant (SCT Inst) and TIPS?"
+      options:
+        - "SCT Inst is the payment scheme rulebook; TIPS is a settlement platform settling SCT Inst payments"
+        - "They are identical names for DNS"
+        - "TIPS replaces SQL"
+        - "SCT Inst is a firewall"
+      correct_index: 0
+      explanation: "Schemes define business rules/messages; rails/platforms move and settle the cash."
+    - id: "T206-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Timeout Action"
+      prompt: "An instant transfer gets no reply before timeout. What must the sending bank do?"
+      options:
+        - "Keep customer funds reserved, enter `PENDING_INQUIRY`, and send `pacs.028` with the original `UETR`"
+        - "Generate a new `UETR` and re-send immediately"
+        - "Refund immediately and delete logs"
+        - "Reboot PostgreSQL"
+      correct_index: 0
+      explanation: "Re-sending with a new UETR causes duplicate payments; inquire first."
+    - id: "T206-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Prefunded Liquidity"
+      prompt: "A healthy, profitable bank suddenly sees 100% of outbound TIPS transfers rejected on Sunday night. What is a prime suspect?"
+      options:
+        - "Its dedicated prefunded TIPS central-bank cash balance hit zero"
+        - "DNS expired for localhost"
+        - "Too many CPU cores"
+        - "Font files changed"
+      correct_index: 0
+      explanation: "Without prefunded central bank cash in TIPS, instant settlements cannot execute."
+    - id: "T206-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Unverified Rulebook"
+      prompt: "Your offline curriculum does not include the current live EPC PDF for exact per-transaction caps. What is the honest action?"
+      options:
+        - "Mark exact limits, fees, and legal dates `[UNVERIFIED]` and verify against live official EPC/ECB docs"
+        - "Guess a round number and present it as law"
+        - "Copy random blog posts"
+        - "Delete the topic"
+      correct_index: 0
+      explanation: "Never invent regulatory thresholds or scheme caps."
+    - id: "T206-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "No Maintenance Window"
+      prompt: "How do teams deploy a new DB column on a 24/7/365 instant-payment rail without downtime?"
+      options:
+        - "Expand-and-contract backward-compatible migrations with rolling app updates"
+        - "Shut the bank down every Friday for 8 hours"
+        - "Drop tables and recreate"
+        - "Run manual edits in prod"
+      correct_index: 0
+      explanation: "Always-on rails require zero-downtime schema evolution."
+    - id: "T206-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Duplicate Retried UETR"
+      prompt: "In the lab script, why did calling `send_instant('UETR-A', ...)` a second time NOT reduce liquidity again?"
+      options:
+        - "Because `seen_uetr` recognized the duplicate `UETR` and returned `DUPLICATE_IGNORED`"
+        - "Because liquidity was already zero"
+        - "Python skipped line 2"
+        - "It refunded TX1"
+      correct_index: 0
+      explanation: "Idempotent deduplication protects liquidity and prevents double debits."
+    - id: "T206-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Wrong Status Handling"
+      prompt: "A buggy worker treats `PENDING_INQUIRY` as `FAILED` and releases the customer hold. Five minutes later, TIPS reports `ACSC`. Outcome?"
+      options:
+        - "Customer balance is no longer reserved — the bank loses the money (or creates an unapproved overdraft)"
+        - "TIPS cancels the payment automatically"
+        - "Nothing happens"
+        - "Ledger auto-balances for free"
+      correct_index: 0
+      explanation: "Reservations stay locked until final `ACSC` or `RJCT` is confirmed."
+    - id: "T206-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command deletes only the `TOP-206` scratch folder?"
+      options:
+        - "rm -rf /tmp/tips_lab"
+        - "rm -rf content/"
+        - "rm -rf portfolio/"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Scope cleanup strictly to `/tmp/tips_lab`."
+
+    - id: "T206-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "SCT Inst Acronym"
+      prompt: "What does SCT Inst stand for?"
+      options:
+        - "SEPA Instant Credit Transfer"
+        - "Secure Certificate Transport Instance"
+        - "System Core Table Installer"
+        - "Synchronous Clearing Token"
+      correct_index: 0
+      explanation: "SCT Inst is the EPC pan-European instant euro credit transfer scheme."
+    - id: "T206-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Central Bank Money"
+      prompt: "Why does settling in central bank money reduce bank-to-bank risk?"
+      options:
+        - "It eliminates commercial intermediary credit risk once final settlement occurs"
+        - "It doubles interest rates"
+        - "It skips encryption"
+        - "It removes IBANs"
+      correct_index: 0
+      explanation: "Central bank reserves are the safest settlement asset in the payment system."
+    - id: "T206-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "24/7/365"
+      prompt: "When does TIPS operate?"
+      options:
+        - "24 hours a day, 7 days a week, 365 days a year (including weekends and holidays)"
+        - "Monday to Friday 09:00–17:00 only"
+        - "Once per month"
+        - "Only during business quarters"
+      correct_index: 0
+      explanation: "Instant payments expect continuous availability year-round."
+    - id: "T206-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Sanctions Screening"
+      prompt: "Should outbound sanctions screening run synchronously inside the instant path BEFORE releasing `pacs.008`?"
+      options:
+        - "Yes — once final instant settlement occurs, money cannot simply be rolled back"
+        - "No — screen once a year"
+        - "No — screen only failed payments"
+        - "Never screen euro transfers"
+      correct_index: 0
+      explanation: "Low-latency pre-send screening is mandatory before irreversible payout."
+    - id: "T206-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Beneficiary Reject"
+      prompt: "Beneficiary Bank returns `pacs.002` `RJCT` because the target IBAN is closed. What should Originator Bank do?"
+      options:
+        - "Release the customer's reserved funds with an idempotent compensating entry and inform the customer"
+        - "Keep the funds forever"
+        - "Delete the original request row"
+        - "Retry forever"
+      correct_index: 0
+      explanation: "Confirmed rejection safely triggers reservation release."
+    - id: "T206-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Holiday Spike"
+      prompt: "A bank sees heavy instant payouts on a long holiday weekend. Which operational metric protects continuity?"
+      options:
+        - "Prefunded TIPS liquidity balance + burn-rate alerts"
+        - "Office printer toner"
+        - "Font count"
+        - "Wall clock color"
+      correct_index: 0
+      explanation: "Liquidity exhaustion stops instant rails even when all servers are 100% healthy."
+    - id: "T206-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Recall vs Rollback"
+      prompt: "A customer enters the wrong IBAN and the instant transfer settles (`ACSC`). Can the bank run SQL `ROLLBACK`?"
+      options:
+        - "No — final settlement requires a formal recall request process with the beneficiary bank"
+        - "Yes — `ROLLBACK;` works cross-bank"
+        - "Yes — edit `camt.053`"
+        - "Yes — restart pg01"
+      correct_index: 0
+      explanation: "Finality means irreversible settlement."
+    - id: "T206-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stale Local Reservation"
+      prompt: "How do ops teams detect transfers stuck in `PENDING_INQUIRY` past the expected window?"
+      options:
+        - "Monitor count and age of `PENDING_INQUIRY` rows and escalate to Ops with `pacs.028` inquiry audit logs"
+        - "Ignore them indefinitely"
+        - "Auto-delete rows after 1 hour"
+        - "Mark them `ACSC` randomly"
+      correct_index: 0
+      explanation: "Aging alerts stop customer money from staying silently trapped."
+    - id: "T206-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Late Fee / Limit Assumption"
+      prompt: "An ADR cites a hardcoded SCT Inst scheme cap copied from a 2019 blog. What fix is needed?"
+      options:
+        - "Mark it `[UNVERIFIED]` and update from the current official EPC Rulebook PDF before approval"
+        - "Approve as-is"
+        - "Hide the source"
+        - "Multiply by 2 randomly"
+      correct_index: 0
+      explanation: "Scheme limits evolve over time — always cite verified current primary docs."
+    - id: "T206-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Verify Checklist"
+      prompt: "What is the key benefit of keeping an explicit `[UNVERIFIED]` checklist in offline banking packs?"
+      options:
+        - "It separates timeless engineering patterns from changing external limits/laws so nothing unverified is presented as fact"
+        - "It breaks PDF rendering"
+        - "It hides errors"
+        - "It deletes sources"
+      correct_index: 0
+      explanation: "Honest uncertainty tracking prevents costly compliance mistakes."

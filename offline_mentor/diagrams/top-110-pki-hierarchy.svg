@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">Internal X.509 PKI Three-Tier Hierarchy</title>
+  <desc id="desc">Diagram showing an offline Root CA signing an online Issuing Intermediate CA, which signs short-lived server and client leaf certificates with SAN entries, plus a CRL revocation feed.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Internal X.509 PKI Hierarchy (Three-Tier Trust Chain)</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Keep Root CA key offline · Issuing CA signs daily leaves · Never install lab CAs into your host OS trust store</text>
+
+  <!-- Tier 1: Root CA -->
+  <rect x="260" y="72" width="300" height="58" rx="6" fill="#0b3b66" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="280" y="95" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#ffffff">Tier 1: Offline Root CA (10-year life)</text>
+  <text x="280" y="114" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#cbd5e1">Self-signed · Air-gapped / HSM key · Signs Tier 2 only</text>
+
+  <!-- Arrow 1->2 -->
+  <line x1="410" y1="130" x2="410" y2="152" stroke="#0b3b66" stroke-width="2"/>
+  <polygon points="405,150 410,160 415,150" fill="#0b3b66"/>
+
+  <!-- Tier 2: Issuing CA -->
+  <rect x="220" y="160" width="380" height="58" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.8"/>
+  <text x="240" y="182" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#0b3b66">Tier 2: Issuing / Intermediate CA (2–3 yr life)</text>
+  <text x="240" y="201" font-family="DejaVu Sans, sans-serif" font-size="9.6" fill="#334155">CA:TRUE, pathlen:0 · Signs leaf certs + publishes CRL</text>
+
+  <!-- Branch arrows -->
+  <line x1="310" y1="218" x2="175" y2="242" stroke="#475569" stroke-width="1.6"/>
+  <line x1="410" y1="218" x2="410" y2="242" stroke="#475569" stroke-width="1.6"/>
+  <line x1="510" y1="218" x2="645" y2="242" stroke="#475569" stroke-width="1.6"/>
+
+  <!-- Leaf 1 -->
+  <rect x="28" y="242" width="234" height="50" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.4"/>
+  <text x="42" y="262" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#047857">Server Leaf (pay-api.internal)</text>
+  <text x="42" y="279" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#334155">CA:FALSE · SAN DNS + serverAuth</text>
+
+  <!-- Leaf 2 -->
+  <rect x="293" y="242" width="234" height="50" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.4"/>
+  <text x="307" y="262" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#047857">Client Leaf (mTLS Worker)</text>
+  <text x="307" y="279" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#334155">CA:FALSE · clientAuth · 30–90 days</text>
+
+  <!-- CRL -->
+  <rect x="558" y="242" width="234" height="50" rx="5" fill="#fffbeb" stroke="#b45309" stroke-width="1.4"/>
+  <text x="572" y="262" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#92400e">CRL (Revocation List)</text>
+  <text x="572" y="279" font-family="DejaVu Sans Mono, monospace" font-size="8.6" fill="#334155">Revoked serial numbers signed by CA</text>
+</svg>

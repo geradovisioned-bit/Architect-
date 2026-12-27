@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">Three-Zone Banking Network Namespace Segmentation</title>
+  <desc id="desc">Diagram showing isolated Linux network namespaces meridian-dmz, meridian-pay, and meridian-core routed through meridian-rtr with a default-drop nftables forward policy allowing only TCP 8443 from DMZ to Payments and TCP 5432 from Payments to Core.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Three-Zone Banking Segmentation (Isolated Linux ip netns)</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Host firewall untouched · All rules live inside meridian-rtr · Default forward policy: DROP</text>
+
+  <!-- DMZ -->
+  <rect x="28" y="88" width="160" height="106" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="42" y="112" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#b91c1c">Zone 1: DMZ</text>
+  <text x="42" y="130" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">meridian-dmz</text>
+  <text x="42" y="148" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#475569">10.10.1.0/24</text>
+  <text x="42" y="168" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">Untrusted API edge</text>
+  <text x="42" y="182" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#b91c1c">No direct Core access</text>
+
+  <!-- Arrow DMZ -> RTR -->
+  <line x1="188" y1="141" x2="254" y2="141" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="254,136 264,141 254,146" fill="#0b3b66"/>
+  <text x="193" y="131" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#047857">TCP 8443</text>
+
+  <!-- Router Firewall -->
+  <rect x="264" y="76" width="224" height="130" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="2"/>
+  <text x="280" y="99" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#0b3b66">meridian-rtr (nftables)</text>
+  <text x="280" y="117" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#0f172a">policy drop; (default deny)</text>
+  <text x="280" y="134" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#047857">ALLOW ct state est,related</text>
+  <text x="280" y="150" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#047857">ALLOW .1.0/24 -&gt; .2.0/24:8443</text>
+  <text x="280" y="166" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#047857">ALLOW .2.0/24 -&gt; .3.0/24:5432</text>
+  <text x="280" y="185" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#b91c1c">LOG &amp; DROP everything else</text>
+
+  <!-- Top branch RTR -> PAY -->
+  <line x1="488" y1="115" x2="594" y2="115" stroke="#047857" stroke-width="1.8"/>
+  <polygon points="594,110 604,115 594,120" fill="#047857"/>
+  <text x="502" y="106" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#047857">mTLS TCP 8443</text>
+
+  <!-- Payments Zone -->
+  <rect x="604" y="76" width="188" height="68" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+  <text x="618" y="98" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#92400e">Zone 2: Payments</text>
+  <text x="618" y="115" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">meridian-pay · 10.10.2.0/24</text>
+  <text x="618" y="131" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">App &amp; outbox workers</text>
+
+  <!-- Bottom branch RTR -> CORE -->
+  <line x1="488" y1="172" x2="594" y2="172" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="594,167 604,172 594,177" fill="#0b3b66"/>
+  <text x="502" y="163" font-family="DejaVu Sans Mono, monospace" font-size="8.5" fill="#0b3b66">SQL TCP 5432</text>
+
+  <!-- Core Ledger Zone -->
+  <rect x="604" y="152" width="188" height="62" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="618" y="173" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#047857">Zone 3: Core Ledger</text>
+  <text x="618" y="190" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">meridian-core · 10.10.3.0/24</text>
+  <text x="618" y="205" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">PostgreSQL 17 (isolated)</text>
+
+  <!-- Blocked DMZ -> Core line -->
+  <path d="M 108 194 L 108 232 L 698 232 L 698 216" fill="none" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <text x="278" y="226" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700" fill="#b91c1c">BLOCKED: DMZ -&gt; Core (10.10.1.0/24 -&gt; 10.10.3.0/24:5432) logged as meridian-drop</text>
+
+  <!-- Footer -->
+  <rect x="28" y="248" width="764" height="44" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="267" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#0f172a">Host Safety Rule:</text>
+  <text x="150" y="267" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0b3b66">Always prefix nft commands with: sudo ip netns exec meridian-rtr</text>
+  <text x="44" y="282" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">Supports PCI DSS v4.0.1 CDE network segmentation and EU DORA containment goals. Clean up with ip netns del meridian-*.</text>
+</svg>

@@ -1,0 +1,429 @@
+schema_version: "1.0"
+id: "TOP-109"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Network Isolation"
+title: "Stateful nftables Policies, NAT & Drop Logging"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Write clean, syntax-checked stateful `nftables` policies with `prerouting`/`forward`/`postrouting` hooks, masquerade NAT, and rate-limited drop logging strictly inside an isolated router namespace."
+  prerequisites:
+    - "Completed LES-103 and TOP-108 (namespaces, `veth` pairs, and routing)."
+    - "Basic understanding of TCP/UDP ports and source/destination IP headers."
+  why_bank_cares: "One typo in a firewall rule can either open a core database to attackers or lock out legitimate payment traffic. Using syntax dry-checks (`nft -c`), explicit stateful rules, and rate-limited logging keeps banking firewalls predictable, auditable, and resilient against log-flooding scans."
+  concepts:
+    - heading: "1. Tables, chains, and Netfilter hooks"
+      body: "`nftables` organizes rules into tables (use `inet` to cover IPv4 and IPv6 together), chains, and rules. A base chain attaches to a Linux kernel hook such as `prerouting` (before routing decision), `forward` (transit traffic crossing interfaces), or `postrouting` (just before leaving the router)."
+    - heading: "2. Stateful filtering rule order"
+      body: "`nftables` checks rules top-to-bottom and stops at the first matching terminal verdict (`accept` or `drop`). Put `ct state established,related accept` near the top for fast replies, then `ct state invalid drop` to reject broken packets, then explicit least-privilege allow rules, and finish with a default-drop counter."
+    - heading: "3. NAT and masquerade"
+      body: "NAT (Network Address Translation) rewrites source or destination IP addresses as packets cross a router. In `postrouting` (`priority 100`), `masquerade` replaces a private source IP with the outgoing interface's dynamic IP address so replies know how to return. For fixed public IPs on production firewalls, prefer explicit `snat to <ip>`."
+    - heading: "4. Rate-limited drop logging"
+      body: "Logging every dropped packet during a port scan can fill disk space and freeze system logging. Put `limit rate 5/minute log prefix \"meridian-drop: \"` right before an unthrottled `counter drop`. That way logs stay safe and readable while packet counters stay 100% exact."
+    - heading: "5. Always dry-check rules with nft -c"
+      body: "Never load untested firewall files directly. Run `nft -c -f policy.nft` to validate syntax and references without changing any active kernel rule. When you do apply, execute inside `ip netns exec <router>` and verify with `nft list ruleset`."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Lab Egress Gateway Ruleset"
+    scenario: "A sandbox router namespace `ns-fw` forwards internal lab subnet `10.30.1.0/24` out through interface `veth-wan` while allowing only outbound TCP `443` and blocking everything else."
+    steps:
+      - "Validate the policy text with `nft -c -f /tmp/nft_lab/policy.nft` (zero kernel changes)."
+      - "Load the policy strictly inside `ns-fw`: `sudo ip netns exec ns-fw nft -f /tmp/nft_lab/policy.nft`."
+      - "Chain `forward` (`policy drop`) accepts `established,related`, drops `invalid`, permits `10.30.1.0/24` to TCP `443`, rate-limits logs to `5/minute`, and increments `counter drop`."
+      - "Chain `postrouting` (`type nat`, `priority 100`) masquerades `10.30.1.0/24` exiting `veth-wan`."
+      - "Inspect counters with `sudo ip netns exec ns-fw nft list table inet lab_fw` to confirm blocked probes incremented the counter."
+  diagram_path: "diagrams/top-109-nftables-nat-logging.svg"
+  diagram_caption: "Figure 1: Packet path across prerouting, stateful forward filter (with rate-limited drop logging), and postrouting NAT masquerade."
+  common_mistakes:
+    - "Forgetting `limit rate` before `log` on a drop rule, letting noisy scanners fill `/var/log`."
+    - "Putting `counter drop` before `accept` rules, blocking all allowed traffic."
+    - "Using `type filter` instead of `type nat` for a masquerade/SNAT chain."
+    - "Running `nft -f` without `ip netns exec` and accidentally overwriting host rules."
+    - "Forgetting `nft -c -f` syntax validation prior to applying changes."
+  key_terms:
+    - "TERM-CONNTRACK"
+    - "TERM-IP-NETNS"
+    - "TERM-MASQUERADE"
+    - "TERM-NAT"
+    - "TERM-NFTABLES"
+    - "TERM-NFT-HOOK"
+    - "TERM-RATE-LIMIT-LOG"
+  summary:
+    - "Use `inet` tables with `policy drop` forward chains and explicit `established,related` + `invalid` conntrack rules."
+    - "Put `masquerade` / `snat` in a `type nat` `postrouting` chain at priority `100`."
+    - "Rate-limit `log` lines while keeping `counter drop` unthrottled for accurate audit metrics."
+    - "Validate every ruleset with `nft -c -f` before applying inside an isolated namespace."
+  sources:
+    - title: "Netfilter — nftables Official Wiki (NAT & Logging)"
+      url: "https://wiki.nftables.org/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Linux man-pages — nft(8) Manual"
+      url: "https://man7.org/linux/man-pages/man8/nft.8.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Write a complete stateful `nftables` policy with NAT and rate-limited drop logging, syntax-check it with `nft -c`, load it safely inside a temporary namespace `ns-fw`, verify counters, and delete `ns-fw`."
+  time_needed: "75 minutes (write policy + syntax check + isolated apply + verify + rollback)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "`nftables` (`nft`) and `iproute2` — check installed versions locally `[UNVERIFIED]`"
+  isolation_warning: "NEVER run `nft -f` on the host! Load strictly inside temporary namespace `ns-fw` and remove `/tmp/nft_lab` plus `ns-fw` afterward."
+  setup:
+    - "Create `/tmp/nft_lab` for the policy file."
+    - "Record host `sudo nft list tables` before starting so you confirm zero changes afterward."
+  steps:
+    - step: 1
+      title: "Write stateful nftables policy with NAT and rate-limited drop logging"
+      command: |
+        mkdir -p /tmp/nft_lab && cat <<'NFT' > /tmp/nft_lab/policy.nft
+        table inet lab_fw {
+          chain forward {
+            type filter hook forward priority 0; policy drop;
+            ct state established,related accept
+            ct state invalid drop
+            ip saddr 10.30.1.0/24 tcp dport 443 accept
+            limit rate 5/minute log prefix "lab-drop: "
+            counter drop
+          }
+          chain postrouting {
+            type nat hook postrouting priority 100; policy accept;
+            oifname "veth-wan" ip saddr 10.30.1.0/24 masquerade
+          }
+        }
+        NFT
+      expected_output: "File /tmp/nft_lab/policy.nft written cleanly (not yet run on your host)."
+    - step: 2
+      title: "Syntax-check policy safely without loading into any kernel table"
+      command: "nft -c -f /tmp/nft_lab/policy.nft"
+      expected_output: "Exits 0 with no syntax errors (not yet run on your host)."
+    - step: 3
+      title: "Load policy strictly inside isolated namespace ns-fw and inspect"
+      command: |
+        sudo ip netns add ns-fw
+        sudo ip netns exec ns-fw nft -f /tmp/nft_lab/policy.nft
+        sudo ip netns exec ns-fw nft list table inet lab_fw
+      expected_output: "Displays both forward (policy drop + limit rate 5/minute log + counter drop) and postrouting (masquerade) chains inside ns-fw (not yet run on your host)."
+    - step: 4
+      title: "Confirm lab_fw did NOT leak onto the Ubuntu host"
+      command: "sudo nft list tables | grep -c lab_fw || true"
+      expected_output: "Prints '0' (not yet run on your host)."
+  verification:
+    command: "sudo ip netns exec ns-fw nft list chain inet lab_fw forward | grep -E 'policy drop|limit rate'"
+    expected_output: "Matches both 'policy drop' and 'limit rate 5/minute' (not yet run on your host)."
+  rollback:
+    command: "sudo ip netns del ns-fw 2>/dev/null || true && rm -rf /tmp/nft_lab"
+    note: "Removes the isolated namespace and temporary policy file."
+  injected_fault:
+    title: "Unthrottled Drop Logging Fills Disk During a Port Scan"
+    broken_snippet: |
+      # Inside chain forward:
+      log prefix "meridian-drop: " counter drop
+      # Missing limit rate!
+    symptom: "A noisy internal scanner sends 50,000 blocked packets per second. System journal disk fills up, hurting audit-log reliability and alerting."
+    diagnosis_prompt: "How do you stop log flooding while still keeping an exact count of EVERY dropped packet?"
+    fix: "Split logging and counting into two adjacent rules (or attach `limit rate` to the log action only): `limit rate 5/minute log prefix \"meridian-drop: \"` followed immediately by `counter drop`. Logs stay capped at 5 per minute while `counter` counts every single drop accurately."
+
+practical:
+  title: "Hardened Egress Policy Spec (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank runs an internal updates proxy inside isolated subnet `10.40.1.0/24` that must reach ONLY outbound TCP `443` via `veth-ext` using static source NAT IP `203.0.113.10` (RFC 5737 documentation IP). All inbound unsolicited connections from `veth-ext`, invalid TCP states, and all other outbound ports (like SSH `22` or HTTP `80`) must be dropped, counted, and rate-limit logged. Write the complete `nftables` file plus safe test and rollback commands. Do NOT use step-by-step hints."
+  constraints:
+    - "Use `inet` table with `policy drop` on `forward`."
+    - "Use `snat to 203.0.113.10` (not dynamic `masquerade`) for the fixed egress IP."
+    - "Include `ct state established,related accept` and `ct state invalid drop`."
+    - "Rate-limit drop logs while keeping exact drop packet counters."
+    - "Include `nft -c` dry-check and namespace isolation."
+  deliverables:
+    - "Complete `nftables` configuration text."
+    - "Dry-check, isolated apply, and host-leak verification commands."
+    - "Rollback command."
+  rubric:
+    - criterion: "`inet` table with `policy drop` forward chain and exact rule ordering"
+      points: 20
+    - criterion: "Proper `ct state established,related accept` and `ct state invalid drop`"
+      points: 20
+    - criterion: "Least-privilege outbound allow rule restricted to `10.40.1.0/24` -> `oifname \"veth-ext\"` TCP `443`"
+      points: 20
+    - criterion: "Uses `type nat hook postrouting priority 100` with `snat to 203.0.113.10`"
+      points: 20
+    - criterion: "Rate-limited log + unthrottled counter drop, `nft -c` check, host-safety check, and rollback"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    ```nft
+    table inet proxy_egress_fw {
+      chain forward {
+        type filter hook forward priority 0; policy drop;
+        ct state established,related accept
+        ct state invalid drop
+        oifname "veth-ext" ip saddr 10.40.1.0/24 tcp dport 443 accept
+        limit rate 5/minute log prefix "proxy-egress-drop: "
+        counter drop
+      }
+      chain postrouting {
+        type nat hook postrouting priority 100; policy accept;
+        oifname "veth-ext" ip saddr 10.40.1.0/24 snat to 203.0.113.10
+      }
+    }
+    ```
+    **Test & verify:**
+    - `nft -c -f /tmp/proxy_egress.nft`
+    - `sudo ip netns exec ns-proxy-rtr nft -f /tmp/proxy_egress.nft`
+    - `sudo nft list tables | grep -c proxy_egress_fw || true` (expect `0`)
+
+    **Rollback:** `sudo ip netns del ns-proxy-rtr 2>/dev/null || true`
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T109-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Syntax Dry-Check"
+      prompt: "Which `nft` flag checks policy syntax without applying any change to the kernel?"
+      options:
+        - "-c (--check)"
+        - "-f --force"
+        - "--flush"
+        - "-X"
+      correct_index: 0
+      explanation: "`nft -c -f <file>` validates syntax safely before loading."
+    - id: "T109-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "NAT Hook"
+      prompt: "Which Netfilter hook hosts source NAT (`snat` / `masquerade`)?"
+      options:
+        - "input"
+        - "postrouting (priority 100)"
+        - "output filter"
+        - "prerouting drop"
+      correct_index: 1
+      explanation: "Source addresses are rewritten right before packets leave in `postrouting`."
+    - id: "T109-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Invalid State"
+      prompt: "Why include `ct state invalid drop` near the top of a stateful forward chain?"
+      options:
+        - "To reject malformed or out-of-sequence packets that do not belong to any valid connection"
+        - "To speed up DNS"
+        - "To encrypt HTTPS"
+        - "To enable IPv6"
+      correct_index: 0
+      explanation: "Dropping invalid conntrack packets reduces noise and stops malformed state tricks."
+    - id: "T109-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "SNAT vs Masquerade"
+      prompt: "Your egress firewall uses a fixed static public IP `203.0.113.10`. Which NAT action fits best?"
+      options:
+        - "snat to 203.0.113.10"
+        - "policy drop"
+        - "redirect to 80"
+        - "log prefix"
+      correct_index: 0
+      explanation: "Explicit `snat` is cleaner and faster when the egress IP never changes; `masquerade` suits dynamic DHCP IPs."
+    - id: "T109-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Log Flood"
+      prompt: "During a port scan, unthrottled drop logging fills `/var/log` rapidly. What change protects disk while keeping exact drop counts?"
+      options:
+        - "Use `limit rate 5/minute log prefix \"DROP: \"` followed by an unthrottled `counter drop`"
+        - "Delete the firewall"
+        - "Change `policy drop` to `policy accept`"
+        - "Disable counters"
+      correct_index: 0
+      explanation: "Rate-limiting caps log lines while the separate counter tracks every blocked packet."
+    - id: "T109-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "inet Family"
+      prompt: "What is the benefit of creating a table with family `inet` instead of `ip`?"
+      options:
+        - "`inet` covers both IPv4 and IPv6 traffic in one unified table"
+        - "`inet` disables IPv6"
+        - "`inet` skips conntrack"
+        - "`inet` applies to Wi-Fi only"
+      correct_index: 0
+      explanation: "Unified `inet` tables prevent forgetting to protect IPv6 paths."
+    - id: "T109-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Least-Privilege Egress"
+      prompt: "A patch proxy needs only outbound HTTPS (`443`) to fetch signed packages. Should you allow all outbound TCP ports?"
+      options:
+        - "No — restrict egress strictly to `tcp dport 443` on the external interface"
+        - "Yes, egress never matters"
+        - "Allow port 22 too just in case"
+        - "Use `policy accept`"
+      correct_index: 0
+      explanation: "Strict egress rules limit data exfiltration and malware callbacks."
+    - id: "T109-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Wrong Chain Type"
+      prompt: "`nft -c` rejects `masquerade` inside your `forward` chain. Why?"
+      options:
+        - "`masquerade` is only valid in a `type nat hook postrouting` chain, not `type filter`"
+        - "Masquerade only works on Windows"
+        - "Missing semicolon"
+        - "Too many subnets"
+      correct_index: 0
+      explanation: "Filter chains decide accept/drop; NAT chains rewrite addresses."
+    - id: "T109-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Host Leak Check"
+      prompt: "Which command proves `lab_fw` was NOT loaded onto your Ubuntu host?"
+      options:
+        - "sudo nft list tables | grep -c lab_fw || true (expect 0)"
+        - "cat /etc/passwd"
+        - "free -h"
+        - "ls /home"
+      correct_index: 0
+      explanation: "Verify zero test table leakage on the host after applying inside `ns-fw`."
+    - id: "T109-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Exact Count Missing"
+      prompt: "You wrote `limit rate 5/minute log prefix \"DROP: \" counter drop` on ONE single line. After 10,000 dropped packets, why does the counter only show 5?"
+      options:
+        - "Putting `limit rate` on the same rule stops evaluation of `counter` once the rate limit is reached — put `counter drop` on the next separate line"
+        - "nftables cannot count past 5"
+        - "Only UDP increments counters"
+        - "IPv4 wraps at 5"
+      correct_index: 0
+      explanation: "If the rate limit stops matching, later actions on that same rule do not execute — separate the log rule from `counter drop`."
+
+    - id: "T109-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Prerouting Hook"
+      prompt: "When does the Netfilter `prerouting` hook run?"
+      options:
+        - "Right after a packet arrives, before the routing decision"
+        - "After the packet leaves the NIC"
+        - "Only on reboot"
+        - "Inside PostgreSQL"
+      correct_index: 0
+      explanation: "`prerouting` runs before routing so DNAT can rewrite destination IPs first."
+    - id: "T109-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Terminal Verdict"
+      prompt: "Once a packet matches an `accept` or `drop` rule inside a chain, what happens to remaining rules in that chain?"
+      options:
+        - "Processing stops for that chain immediately"
+        - "Every remaining rule still runs"
+        - "The packet reverses direction"
+        - "nftables crashes"
+      correct_index: 0
+      explanation: "Terminal verdicts stop further rule matching in the current chain."
+    - id: "T109-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Masquerade Use"
+      prompt: "When is `masquerade` preferred over `snat`?"
+      options:
+        - "When the outgoing interface IP is dynamic (e.g., DHCP)"
+        - "When the IP never changes"
+        - "Inside PostgreSQL"
+        - "For disk encryption"
+      correct_index: 0
+      explanation: "Masquerade automatically picks up changing egress interface addresses."
+    - id: "T109-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Default Drop Safety"
+      prompt: "You forget to add a rule for a brand-new internal test service on port `9090` inside a `policy drop` forward chain. What happens?"
+      options:
+        - "Traffic fails closed (blocked safely) until explicitly approved and added"
+        - "Traffic flows open to the internet"
+        - "The server deletes the service"
+        - "SSH disconnects"
+      correct_index: 0
+      explanation: "Default-drop fails closed rather than exposing unapproved services."
+    - id: "T109-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Missing Established Rule"
+      prompt: "Outbound TCP `443` packets leave `ns-fw`, yet replies from the server never return to `10.30.1.0/24`. Which rule fixes this?"
+      options:
+        - "ct state established,related accept"
+        - "policy accept"
+        - "delete postrouting"
+        - "limit rate 1/hour"
+      correct_index: 0
+      explanation: "Stateful return matching permits reply traffic safely."
+    - id: "T109-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Audit Evidence"
+      prompt: "An auditor asks for proof that blocked probes hit your firewall. Which two `nftables` items provide that evidence?"
+      options:
+        - "Exact packet/byte `counter` values plus rate-limited `log prefix` entries"
+        - "Screen brightness settings"
+        - "Font files"
+        - "Swap size"
+      correct_index: 0
+      explanation: "Counters quantify blocks and logs identify sample sources/destinations."
+    - id: "T109-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Rule Precedence"
+      prompt: "You put `ip saddr 10.30.1.0/24 tcp dport 443 accept` BELOW `counter drop`. What happens to outbound HTTPS?"
+      options:
+        - "It gets dropped because the catch-all `drop` matched first"
+        - "It still works"
+        - "It upgrades to HTTP/3"
+        - "Nothing changes"
+      correct_index: 0
+      explanation: "Always place explicit allow rules above the final drop rule."
+    - id: "T109-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Syntax Typo"
+      prompt: "`nft -c -f /tmp/nft_lab/policy.nft` prints a syntax error on line 6. What happened to the running firewall?"
+      options:
+        - "Nothing — `-c` only validates text and never touches active rules"
+        - "It flushed all rules"
+        - "It blocked SSH"
+        - "It rebooted the kernel"
+      correct_index: 0
+      explanation: "Always dry-check before applying to catch typos with zero impact."
+    - id: "T109-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "RFC 5737"
+      prompt: "Why do examples and documentation use IPs like `203.0.113.10`?"
+      options:
+        - "It is an RFC 5737 reserved documentation IP so examples never point to real third-party hosts"
+        - "It is Google's DNS server"
+        - "It is a private RFC 1918 IP"
+        - "It is invalid IPv4 syntax"
+      correct_index: 0
+      explanation: "Documentation prefixes avoid colliding with live public addresses."
+    - id: "T109-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "Which command removes the temporary firewall lab namespace and policy file?"
+      options:
+        - "sudo ip netns del ns-fw 2>/dev/null || true && rm -rf /tmp/nft_lab"
+        - "sudo nft flush ruleset"
+        - "rm -rf /etc/nftables.conf"
+        - "sudo shutdown -h now"
+      correct_index: 0
+      explanation: "Clean up only `ns-fw` and `/tmp/nft_lab`."

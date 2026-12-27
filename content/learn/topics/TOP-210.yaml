@@ -1,0 +1,440 @@
+schema_version: "1.0"
+id: "TOP-210"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "IAM & Audit"
+title: "OAuth 2.0 Security BCP (RFC 9700) Threat Analysis"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Audit banking OAuth 2.0 flows against **RFC 9700** (OAuth 2.0 Security Best Current Practice) — identifying and blocking deprecated grants (Implicit, ROPC), authorization code interception, open redirectors, CSRF, and issuer mix-up attacks."
+  prerequisites:
+    - "Understanding of OAuth 2.1, PKCE, and basic JWT claims (LES-203)."
+    - "Basic familiarity with HTTP redirects and TLS 1.3 (TOP-111)."
+  why_bank_cares: "OAuth 2.0 itself is a flexible framework, not a locked-down banking standard. Old guides still recommend unsafe patterns like wildcards in `redirect_uri`, Implicit flow tokens in browser URLs, or username/password ROPC grants. **RFC 9700** closes those exact real-world attack paths that steal banking logins and account-takeover sessions."
+  concepts:
+    - heading: "1. Remove Implicit & ROPC grants immediately"
+      body: "**Implicit flow** (`response_type=token`) puts raw access tokens right inside the browser URL fragment, where browser history, extensions, or scripts can steal them. **ROPC** (`grant_type=password`) forces the client app to handle the customer's raw bank password, bypassing MFA and phishing protections. RFC 9700 says **do not use either**."
+    - heading: "2. Stop authorization code interception with PKCE (`S256`)"
+      body: "Even for confidential server-side apps, RFC 9700 mandates **PKCE** (`code_challenge_method=S256`, rejecting `plain` or missing challenges) and **single-use, short-lived authorization codes** (typically <=60 seconds). A stolen code is useless without the secret `code_verifier`."
+    - heading: "3. Exact `redirect_uri` matching & banning open redirectors"
+      body: "Never allow wildcard redirect URIs like `https://*.nordicmeridian.example/cb`. Compare the requested `redirect_uri` using **exact string matching** against the pre-registered list, and scan client domains for **open redirectors** (endpoints like `/goto?url=https://evil.example`) that can bounce codes away."
+    - heading: "4. Defend against Mix-Up attacks (`iss`, RFC 9207)"
+      body: "When a client supports multiple identity providers (for example, corporate SSO + partner bank Open Banking IdPs), an attacker can trick the client into sending an honest authorization code from Bank A to an attacker-controlled Bank B token endpoint (**mix-up attack**). RFC 9700 recommends returning and strictly checking the `iss` parameter on authorization responses (RFC 9207) or using distinct per-IdP redirect URIs."
+    - heading: "5. Protect refresh tokens & CSRF state"
+      body: "For public clients (SPAs/mobile), use **refresh token rotation** with reuse detection — if a rotated-out refresh token ever reappears, revoke the whole token family immediately — or bind tokens to a client key (TOP-211). Always enforce unpredictable `state` (or PKCE/OIDC `nonce`) to block login-CSRF attacks."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Pre-Launch OAuth Threat Review"
+    scenario: "A mobile banking vendor submits an OAuth integration config requesting `grant_type=password`, `redirect_uri=https://*.nordicmeridian.example/*`, and optional PKCE."
+    steps:
+      - "Step 1: Reject `grant_type=password` (ROPC) — breaks MFA and exposes raw passwords to client code."
+      - "Step 2: Reject wildcard `redirect_uri` — replace with exact registered URI (`https://app.nordicmeridian.example/oauth/cb`)."
+      - "Step 3: Require Authorization Code + mandatory PKCE `S256` (reject `plain` or missing `code_challenge`)."
+      - "Step 4: Enable `iss` response validation (RFC 9207) and refresh token rotation with family revocation on reuse."
+      - "Step 5: Record the review decision in an ADR and verify the hardened config in automated CI policy checks."
+  diagram_path: "diagrams/top-210-oauth-rfc9700-threats.svg"
+  diagram_caption: "Figure 1: RFC 9700 threat-to-control matrix covering Implicit/ROPC removal, PKCE S256, exact redirect matching, and mix-up defense."
+  common_mistakes:
+    - "Thinking PKCE is only for mobile apps — RFC 9700 recommends it for confidential web clients too."
+    - "Allowing `code_challenge_method=plain` instead of forcing `S256`."
+    - "Checking `redirect_uri.startsWith(allowed)` instead of exact equality `===`."
+    - "Issuing long-lived bearer refresh tokens without rotation or sender-constraining."
+    - "Trusting JWT tokens without checking `iss`, `aud`, `exp`, and exact signing algorithm allow-list."
+  key_terms:
+    - "TERM-AUTHORIZATION-CODE-INTERCEPTION"
+    - "TERM-MIX-UP-ATTACK"
+    - "TERM-OPEN-REDIRECT"
+    - "TERM-REFRESH-TOKEN-ROTATION"
+    - "TERM-ROPC"
+  summary:
+    - "Disable Implicit and ROPC grants completely — use Authorization Code + PKCE (`S256`) everywhere."
+    - "Match `redirect_uri` by exact string equality with zero wildcards and eliminate open redirectors."
+    - "Prevent mix-up attacks via RFC 9207 `iss` checks, and protect refresh tokens with rotation or key binding."
+  sources:
+    - title: "IETF RFC 9700 — Best Current Practice for OAuth 2.0 Security"
+      url: "https://datatracker.ietf.org/doc/html/rfc9700"
+      status: "Verified"
+      cost: "Free"
+    - title: "IETF RFC 7636 — Proof Key for Code Exchange (PKCE)"
+      url: "https://datatracker.ietf.org/doc/html/rfc7636"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Run a local Python RFC 9700 policy auditor inside `/tmp/rfc9700_lab` that inspects a deliberately flawed banking OAuth client config, flags every critical RFC 9700 violation, and passes only after you remediate every finding."
+  time_needed: "40 minutes (generate flawed config + run auditor + apply hardened config + verify 0 findings + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/rfc9700_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`, `re`)"
+  isolation_warning: "Runs offline against local JSON files inside `/tmp/rfc9700_lab`. Touches no live identity provider or network."
+  setup:
+    - "Create `/tmp/rfc9700_lab`."
+  steps:
+    - step: 1
+      title: "Create a flawed vendor OAuth config and an offline RFC 9700 auditor script"
+      command: |
+        mkdir -p /tmp/rfc9700_lab && cat <<'PY' > /tmp/rfc9700_lab/audit_oauth.py
+        import json, sys
+        cfg = json.load(open(sys.argv[1]))
+        issues = []
+        for g in cfg.get('grant_types', []):
+            if g in ('implicit', 'password'):
+                issues.append(f'BANNED_GRANT: {g}')
+        if cfg.get('pkce_required') is not True or cfg.get('pkce_method') != 'S256':
+            issues.append('WEAK_OR_MISSING_PKCE')
+        for u in cfg.get('redirect_uris', []):
+            if '*' in u or not u.startswith('https://'):
+                issues.append(f'UNSAFE_REDIRECT_URI: {u}')
+        if cfg.get('validate_iss_response') is not True:
+            issues.append('MISSING_ISS_MIXUP_CHECK')
+        if cfg.get('refresh_token_rotation') is not True and cfg.get('sender_constrained') is not True:
+            issues.append('UNPROTECTED_REFRESH_TOKEN')
+        print('ISSUES:', issues)
+        sys.exit(1 if issues else 0)
+        PY
+        cat <<'JSON' > /tmp/rfc9700_lab/vendor_bad.json
+        {
+          "grant_types": ["authorization_code", "implicit", "password"],
+          "pkce_required": false,
+          "pkce_method": "plain",
+          "redirect_uris": ["https://*.nordicmeridian.example/*"],
+          "validate_iss_response": false,
+          "refresh_token_rotation": false,
+          "sender_constrained": false
+        }
+        JSON
+        python3 /tmp/rfc9700_lab/audit_oauth.py /tmp/rfc9700_lab/vendor_bad.json || true
+      expected_output: "Prints 6 RFC 9700 issues covering implicit, password, PKCE, wildcard redirect, missing iss check, and unprotected refresh token (not yet run on your host)."
+    - step: 2
+      title: "Create a remediated RFC 9700 config and re-run the auditor"
+      command: |
+        cat <<'JSON' > /tmp/rfc9700_lab/vendor_good.json
+        {
+          "grant_types": ["authorization_code"],
+          "pkce_required": true,
+          "pkce_method": "S256",
+          "redirect_uris": ["https://app.nordicmeridian.example/oauth/callback"],
+          "validate_iss_response": true,
+          "refresh_token_rotation": true,
+          "sender_constrained": true
+        }
+        JSON
+        python3 /tmp/rfc9700_lab/audit_oauth.py /tmp/rfc9700_lab/vendor_good.json
+      expected_output: "Prints 'ISSUES: []' with exit code 0 (not yet run on your host)."
+    - step: 3
+      title: "Verify exact string match blocks prefix-spoofed redirect URI attacks"
+      command: |
+        python3 - <<'PY'
+        allowed = {"https://app.nordicmeridian.example/oauth/callback"}
+        tests = [
+            "https://app.nordicmeridian.example/oauth/callback",
+            "https://app.nordicmeridian.example/oauth/callback/../../open-redirect?to=evil",
+            "https://app.nordicmeridian.example.evil.test/oauth/callback",
+        ]
+        for t in tests:
+            print("ALLOW" if t in allowed else "BLOCK", t)
+        PY
+      expected_output: "Allows only the exact registered URI and prints BLOCK for both spoofed/traversal URIs (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/rfc9700_lab"
+    expected_output: "Lists audit_oauth.py, vendor_bad.json, and vendor_good.json (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/rfc9700_lab"
+    note: "Deletes only the disposable /tmp/rfc9700_lab directory."
+  injected_fault:
+    title: "Prefix-Matching `redirect_uri` Leaks Auth Codes"
+    broken_snippet: |
+      // Vulnerable AS validation:
+      if (requestedUri.startsWith("https://bank.example/cb")) {
+        return sendAuthCode(requestedUri);
+      }
+    symptom: "Attacker supplies `https://bank.example/cb.evil.test/steal` or `https://bank.example/cb/../logout?next=https://evil.test` and receives the victim's authorization code."
+    diagnosis_prompt: "Why does `startsWith()` fail security review under RFC 9700, and what exact check replaces it?"
+    fix: "Use **exact byte-for-byte string equality** against a pre-registered allowlist (`allowedUris.has(requestedUri)`), disable wildcards, remove open redirectors on client domains, and enforce mandatory PKCE `S256`."
+
+practical:
+  title: "RFC 9700 Threat Assessment Memo for Retail Banking App (Nordic Meridian Bank)"
+  brief: "Produce a concise security review memo for a retail banking OAuth 2.0 integration that currently uses: (1) Implicit flow for web SPA, (2) wildcard `redirect_uri`, (3) ROPC for legacy CLI support, (4) multi-IdP login without `iss` validation, and (5) non-rotating 30-day refresh tokens. Map each flaw to its attack path, business impact, and mandatory RFC 9700 remediation."
+  constraints:
+    - "Plain English suitable for both engineers and risk officers."
+    - "Specify exact replacement protocols/settings (no vague 'make it more secure')."
+    - "Include one quick automated CI gate rule per finding."
+  deliverables:
+    - "5-row threat-to-control table."
+    - "Rollout sequence prioritizing highest-risk items first."
+    - "Residual risk note referencing sender-constrained tokens (TOP-211)."
+  rubric:
+    - criterion: "Correctly flags Implicit + ROPC removal with exact replacement (Auth Code + PKCE S256)"
+      points: 25
+    - criterion: "Explains wildcard/prefix `redirect_uri` & open redirector theft + exact string match fix"
+      points: 20
+    - criterion: "Explains multi-IdP mix-up attack and RFC 9207 `iss` validation (or separate redirect URIs)"
+      points: 20
+    - criterion: "Addresses 30-day refresh tokens with rotation + reuse detection / key binding"
+      points: 20
+    - criterion: "Practical CI policy checks + phased migration order"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    | # | Current Flaw | Attack Path | RFC 9700 Remediation | CI Policy Gate |
+    |---|---|---|---|---|
+    | 1 | Implicit flow (`response_type=token`) | Token leaks in URL history, logs, referer, XSS | Migrate SPA to Authorization Code + PKCE (`S256`) (or BFF pattern) | Fail build if `implicit` in `grant_types` |
+    | 2 | ROPC (`grant_type=password`) | App sees raw password; bypasses MFA/WebAuthn | Replace CLI with Device Authorization Grant or Auth Code + PKCE loopback | Fail build if `password` in `grant_types` |
+    | 3 | Wildcard / prefix `redirect_uri` | Code stolen via rogue subdomain or open redirect | Exact string match allowlist; audit client host for open redirects | Reject `*`, `http://`, or non-exact URIs |
+    | 4 | Multi-IdP without `iss` check | Mix-up attack sends good AS code to attacker AS | Require RFC 9207 `iss` validation or unique `redirect_uri` per IdP | Require `validate_iss_response: true` |
+    | 5 | Non-rotating 30-day refresh token | Stolen token grants silent 30-day account access | Shorten lifetime + Refresh Token Rotation w/ family revoke (or DPoP/mTLS) | Require rotation OR `sender_constrained: true` |
+
+    **Rollout Order:** (1) Exact `redirect_uri` match + PKCE `S256`, (2) Remove ROPC & Implicit, (3) Refresh rotation & `iss` check, (4) Sender-constrained tokens (mTLS/DPoP per TOP-211) to close stolen-token replay risk.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T210-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Implicit Flow"
+      prompt: "What does RFC 9700 say about the OAuth 2.0 Implicit grant (`response_type=token`)?"
+      options:
+        - "Do not use it — access tokens in redirect URLs are too easily leaked or replayed"
+        - "Use it for all wire transfers"
+        - "Use it only without HTTPS"
+        - "It replaces PKCE"
+      correct_index: 0
+      explanation: "Replace Implicit flow with Authorization Code + PKCE (`S256`)."
+    - id: "T210-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "ROPC Grant"
+      prompt: "Why is ROPC (`grant_type=password`) banned by RFC 9700?"
+      options:
+        - "It exposes raw user passwords directly to client apps and breaks modern MFA/phishing-resistant logins"
+        - "It only supports TLS 1.3"
+        - "It makes tokens too short"
+        - "It blocks JSON"
+      correct_index: 0
+      explanation: "Customers should enter credentials only at the trusted Authorization Server."
+    - id: "T210-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "PKCE Method"
+      prompt: "Which PKCE `code_challenge_method` must banking Authorization Servers require?"
+      options:
+        - "`S256` (reject `plain` and missing challenges)"
+        - "`plain`"
+        - "`md5`"
+        - "`none`"
+      correct_index: 0
+      explanation: "`plain` leaks the verifier if the authorization request is intercepted."
+    - id: "T210-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Redirect URI Validation"
+      prompt: "An Authorization Server checks `redirect_uri.startsWith('https://app.bank.example/cb')`. Which URL slips past?"
+      options:
+        - "`https://app.bank.example/cb.attacker.test/steal`"
+        - "`http://localhost`"
+        - "`ftp://bank.example`"
+        - "None — `startsWith` is exact"
+      correct_index: 0
+      explanation: "Always enforce exact string equality with zero wildcards."
+    - id: "T210-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Mix-Up Attack"
+      prompt: "What happens in an OAuth 2.0 mix-up attack?"
+      options:
+        - "A client using multiple IdPs is tricked into sending an honest authorization code from Bank A to an attacker-controlled token endpoint"
+        - "Two database rows collide"
+        - "TLS downgrades to SSLv2"
+        - "A firewall drops ICMP"
+      correct_index: 0
+      explanation: "Validate the `iss` response parameter (RFC 9207) or use unique redirect URIs per IdP."
+    - id: "T210-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Refresh Token Rotation"
+      prompt: "A rotated-out refresh token is presented a second time after a legitimate refresh already ran. Best banking response?"
+      options:
+        - "Assume theft — revoke the entire refresh token family immediately and force fresh login/alert"
+        - "Issue a new token anyway"
+        - "Ignore it silently"
+        - "Extend expiry to 1 year"
+      correct_index: 0
+      explanation: "Reuse detection limits the blast radius of a stolen refresh token."
+    - id: "T210-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Open Redirector"
+      prompt: "Why does an open redirector (`/goto?url=https://evil.test`) on a banking client domain threaten OAuth security?"
+      options:
+        - "Attackers can chain it with a registered URL to bounce authorization codes and Referer headers to their own server"
+        - "It crashes PostgreSQL"
+        - "It fills `/tmp`"
+        - "It disables checksums"
+      correct_index: 0
+      explanation: "RFC 9700 explicitly warns clients not to expose open redirectors."
+    - id: "T210-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Confidential Client PKCE"
+      prompt: "A backend developer says 'We have a `client_secret`, so we skipped PKCE.' How does RFC 9700 respond?"
+      options:
+        - "Still use PKCE (`S256`) — it adds defense-in-depth against authorization code injection and CSRF even for confidential clients"
+        - "Agree and disable PKCE"
+        - "Switch to Implicit flow"
+        - "Remove `client_secret`"
+      correct_index: 0
+      explanation: "PKCE protects the code binding regardless of client type."
+    - id: "T210-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Code Lifetime"
+      prompt: "A bank discovers its authorization codes stay valid for 30 minutes and can be reused 3 times. Fix?"
+      options:
+        - "Make codes single-use and short-lived (e.g., <=60 seconds), revoking issued tokens if code replay occurs"
+        - "Increase to 24 hours"
+        - "Email the code instead"
+        - "Add wildcards"
+      correct_index: 0
+      explanation: "Short single-use codes drastically shrink interception windows."
+    - id: "T210-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-210` RFC 9700 auditor scratch directory?"
+      options:
+        - "rm -rf /tmp/rfc9700_lab"
+        - "rm -rf /etc/ssl"
+        - "rm -rf /var/log"
+        - "killall python3"
+      correct_index: 0
+      explanation: "Delete only `/tmp/rfc9700_lab`."
+
+    - id: "T210-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "RFC 9700 Purpose"
+      prompt: "What is RFC 9700?"
+      options:
+        - "The IETF Best Current Practice for OAuth 2.0 Security consolidating modern attack mitigations"
+        - "A payment messaging XML schema"
+        - "A Linux firewall daemon"
+        - "A PostgreSQL replication flag"
+      correct_index: 0
+      explanation: "RFC 9700 updates original RFC 6749/6819 assumptions with modern security mandates."
+    - id: "T210-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "RFC 9207 iss"
+      prompt: "Which attack does returning and checking the `iss` parameter on authorization responses (RFC 9207) directly stop?"
+      options:
+        - "OAuth mix-up attacks between multiple authorization servers"
+        - "Disk bit rot"
+        - "Split-brain PostgreSQL"
+        - "ARP spoofing"
+      correct_index: 0
+      explanation: "`iss` proves which Authorization Server actually issued the returned code."
+    - id: "T210-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Authorization Code Interception"
+      prompt: "What happens if an attacker intercepts a victim's authorization code when PKCE `S256` is enforced?"
+      options:
+        - "The attacker cannot exchange the code because they lack the secret `code_verifier`"
+        - "The attacker gets an admin token"
+        - "The AS falls back to Implicit"
+        - "The code turns into a password"
+      correct_index: 0
+      explanation: "Only the client that generated the original `code_verifier` can complete the token exchange."
+    - id: "T210-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "State CSRF"
+      prompt: "Why validate an unpredictable `state` value (or PKCE/OIDC `nonce`) on the OAuth callback?"
+      options:
+        - "To prevent CSRF login attacks where an attacker binds their own account session to a victim's browser"
+        - "To compress JWT payloads"
+        - "To pick a database replica"
+        - "To disable HTTPS"
+      correct_index: 0
+      explanation: "Binding the authorization response to the initiating browser session blocks login-CSRF."
+    - id: "T210-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Access Token in Query"
+      prompt: "An API accepts `?access_token=...` in the URL query string. RFC 9700 verdict?"
+      options:
+        - "Reject it — query tokens leak into proxy logs, web server logs, and Referer headers; require the `Authorization` header"
+        - "Prefer it for payments"
+        - "Store it in GET forms"
+        - "Log it in plaintext"
+      correct_index: 0
+      explanation: "Credentials never belong in URL query strings."
+    - id: "T210-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Audience Check"
+      prompt: "Why must a banking API verify the JWT `aud` (audience) claim?"
+      options:
+        - "To block token confusion where a valid token issued for a low-risk service (e.g., news API) is replayed at the Payments API"
+        - "To make the JWT shorter"
+        - "To bypass signature checks"
+        - "No reason"
+      correct_index: 0
+      explanation: "Audience restriction prevents cross-API replay."
+    - id: "T210-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "HTTP Redirect"
+      prompt: "A vendor requests `http://app.bank.example/cb` (plain HTTP, non-loopback) for a live mobile web callback. Verdict?"
+      options:
+        - "Reject — mandate HTTPS/TLS 1.3 for all non-loopback redirect URIs"
+        - "Allow on Wi-Fi"
+        - "Allow on weekends"
+        - "Only warn in comments"
+      correct_index: 0
+      explanation: "Plain HTTP leaks authorization codes in transit."
+    - id: "T210-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Alg Confusion"
+      prompt: "An API accepts any JWT header `alg`, including `none`. Critical risk?"
+      options:
+        - "Attackers forge arbitrary unsigned banking tokens with zero private key"
+        - "Slightly slower CPU"
+        - "Broken CSS"
+        - "Harmless debug flag"
+      correct_index: 0
+      explanation: "Always pin an explicit asymmetric algorithm allow-list (e.g., `ES256` or `PS256`)."
+    - id: "T210-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Wildcard Subdomain"
+      prompt: "Why is `https://*.nordicmeridian.example/cb` dangerous even under HTTPS?"
+      options:
+        - "One compromised dev, marketing, or forgotten subdomain can immediately receive real banking auth codes"
+        - "TLS does not work on subdomains"
+        - "JSON forbids asterisks"
+        - "Wildcards disable DNS"
+      correct_index: 0
+      explanation: "Wildcards widen the blast radius to every subdomain you control or forget."
+    - id: "T210-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Public Client RT"
+      prompt: "Which two RFC 9700 defenses protect refresh tokens issued to public clients (SPAs/mobile apps)?"
+      options:
+        - "Sender-constrained tokens (DPoP/mTLS) OR refresh token rotation with reuse detection"
+        - "365-day expiry + plaintext localStorage"
+        - "Disabling HTTPS"
+        - "Base64 encoding"
+      correct_index: 0
+      explanation: "Public clients cannot keep a shared `client_secret`, so refresh tokens need stronger protection."

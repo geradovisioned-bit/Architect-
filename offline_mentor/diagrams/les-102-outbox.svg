@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">Transactional Outbox and Idempotency Flow</title>
+  <desc id="desc">Diagram showing one atomic PostgreSQL transaction writing both ledger postings and an outbox row with an idempotency key and payload hash, then a relay worker claiming rows with FOR UPDATE SKIP LOCKED and delivering to an idempotent consumer.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Transactional Outbox &amp; Idempotency Flow (Nordic Meridian Bank)</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">No dual writes · One atomic DB commit · Relay uses SKIP LOCKED · Receiver deduplicates by key + hash</text>
+
+  <!-- Step 1: Payment API -->
+  <rect x="28" y="84" width="146" height="96" rx="6" fill="#f7f8fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="42" y="106" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#0b3b66">1. Payment API</text>
+  <text x="42" y="126" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#0f172a">POST /transfers</text>
+  <text x="42" y="143" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">key: pay-9001</text>
+  <text x="42" y="159" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#64748b">sha256: a4f2..9c</text>
+
+  <!-- Arrow 1->2 -->
+  <line x1="174" y1="132" x2="204" y2="132" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="204,127 214,132 204,137" fill="#0b3b66"/>
+
+  <!-- Step 2: Single DB TX -->
+  <rect x="214" y="72" width="212" height="120" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.8"/>
+  <text x="228" y="94" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#0b3b66">2. One ACID Transaction</text>
+  <rect x="226" y="104" width="188" height="34" rx="4" fill="#ffffff" stroke="#475569" stroke-width="1"/>
+  <text x="234" y="119" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700" fill="#0f172a">ledger_postings</text>
+  <text x="234" y="132" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#475569">D Receiver / C Sender</text>
+  <rect x="226" y="145" width="188" height="36" rx="4" fill="#ffffff" stroke="#475569" stroke-width="1"/>
+  <text x="234" y="160" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700" fill="#0f172a">payment_outbox</text>
+  <text x="234" y="173" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#047857">UNIQUE(idempotency_key)</text>
+
+  <!-- Arrow 2->3 -->
+  <line x1="426" y1="132" x2="456" y2="132" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="456,127 466,132 456,137" fill="#0b3b66"/>
+
+  <!-- Step 3: Relay Worker -->
+  <rect x="466" y="84" width="152" height="96" rx="6" fill="#f7f8fa" stroke="#475569" stroke-width="1.5"/>
+  <text x="480" y="106" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#0f172a">3. Relay Worker</text>
+  <text x="480" y="125" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">Polls PENDING rows</text>
+  <text x="480" y="142" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#0b3b66">FOR UPDATE</text>
+  <text x="480" y="155" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#0b3b66">SKIP LOCKED</text>
+  <text x="480" y="170" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#64748b">Marks SENT on ACK</text>
+
+  <!-- Arrow 3->4 -->
+  <line x1="618" y1="132" x2="648" y2="132" stroke="#0b3b66" stroke-width="1.8"/>
+  <polygon points="648,127 658,132 648,137" fill="#0b3b66"/>
+
+  <!-- Step 4: Receiver -->
+  <rect x="658" y="84" width="134" height="96" rx="6" fill="#f7f8fa" stroke="#047857" stroke-width="1.5"/>
+  <text x="670" y="106" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#047857">4. Consumer</text>
+  <text x="670" y="125" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#0f172a">pacs.008 rail</text>
+  <text x="670" y="142" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Same key + hash</text>
+  <text x="670" y="156" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#047857">-&gt; Safe replay</text>
+  <text x="670" y="170" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#b91c1c">Diff hash -&gt; 409</text>
+
+  <!-- Footer safety bar -->
+  <rect x="28" y="212" width="764" height="70" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="235" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">Failure Safety Formula</text>
+  <text x="44" y="253" font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#0b3b66">At-least-once relay delivery + idempotent receiver = effectively-once payment</text>
+  <text x="44" y="270" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#475569">If a crash happens after publish and before marking SENT, the relay retries safely with the same idempotency_key.</text>
+</svg>

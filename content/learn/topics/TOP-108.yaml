@@ -1,0 +1,418 @@
+schema_version: "1.0"
+id: "TOP-108"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Network Isolation"
+title: "Linux Network Namespaces, veth Pairs & VRF Routing"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Connect isolated Linux network namespaces using `veth` virtual cable pairs, enable forwarding strictly inside a router namespace, verify multi-hop routing, and explain when a VRF routing table fits instead."
+  prerequisites:
+    - "Completed LES-103 (banking zone segmentation basics)."
+    - "Comfortable with IPv4 CIDR subnets (like `10.20.1.0/24`) and basic `ip addr` / `ip route` commands."
+  why_bank_cares: "Banks separate untrusted gateways, payment workers, audit collectors, and management networks so one breach cannot jump everywhere. Testing those multi-hop topologies safely inside Linux namespaces prevents accidental outages on real host interfaces and prepares you for VLAN/VRF designs in data centers."
+  concepts:
+    - heading: "1. What a network namespace actually isolates"
+      body: "Each Linux network namespace (`ip netns`) owns its own network interfaces, IP addresses, routing table, loopback device (`lo`), ARP table, and firewall rules. Processes inside `ns-client` literally cannot see sockets or routes inside `ns-server` unless you wire a link between them."
+    - heading: "2. Wiring namespaces with veth pairs"
+      body: "A `veth` pair works like a virtual Ethernet patch cable with two ends. Any packet sent into one end exits the other end immediately. You create the pair together, move one end into `ns-client` and the other end into `ns-router`, assign matching `/24` IP addresses, and bring both ends `up`."
+    - heading: "3. Loopback (`lo`) and IPv4 forwarding"
+      body: "A fresh namespace starts with `lo` (`127.0.0.1`) turned OFF (`DOWN`). Always bring `lo` up so local tests work. Next, Linux does not route packets between interfaces by default. Enable `sysctl -w net.ipv4.ip_forward=1` ONLY inside `ns-router`, leaving your host OS forwarding setting untouched."
+    - heading: "4. Default return routes"
+      body: "Even with `ip_forward=1`, `ns-client` (`10.20.1.2`) cannot reach `ns-server` (`10.20.2.2`) unless `ns-client` knows to send unknown traffic to `10.20.1.1` (`ns-router`). Likewise, `ns-server` needs a default route back via `10.20.2.1`. Missing return routes are the number-one cause of 'ping hangs forever' in routing labs."
+    - heading: "5. VRF (Virtual Routing and Forwarding) vs namespaces"
+      body: "A network namespace isolates the entire network stack (interfaces, ports, sockets, firewalls). A Linux VRF keeps one shared system stack while creating separate Layer-3 routing tables — for example, separating management traffic from payment traffic inside one host or switch. Use namespaces for full sandbox labs; use VRFs on routers and hosts that need isolated routing planes under one daemon."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Two-Hop Lab Link"
+    scenario: "You build `ns-client` (`10.20.1.2/24`), `ns-router` (`10.20.1.1/24` and `10.20.2.1/24`), and `ns-server` (`10.20.2.2/24`) to test a firewall rule safely offline."
+    steps:
+      - "Create three namespaces: `ns-client`, `ns-router`, and `ns-server`."
+      - "Create two `veth` pairs: `veth-c <-> veth-r1` and `veth-r2 <-> veth-s`."
+      - "Move each cable end into its namespace, assign IPs, bring `lo` and all `veth` links `up`."
+      - "Enable `net.ipv4.ip_forward=1` strictly inside `ns-router` via `ip netns exec ns-router sysctl -w`."
+      - "Add `ip route add default via 10.20.1.1` in `ns-client` and `default via 10.20.2.1` in `ns-server`. `ping` now crosses both hops cleanly."
+  diagram_path: "diagrams/top-108-netns-veth-vrf.svg"
+  diagram_caption: "Figure 1: Three-namespace lab topology connected by two veth pairs with forwarding enabled strictly inside ns-router, plus VRF comparison."
+  common_mistakes:
+    - "Forgetting `ip link set lo up` inside new namespaces, breaking localhost checks."
+    - "Enabling `net.ipv4.ip_forward=1` on the Ubuntu host instead of inside `ip netns exec ns-router`."
+    - "Adding the forward route on `ns-client` while forgetting the return route on `ns-server`."
+    - "Expecting pings to work before bringing BOTH ends of a `veth` pair `UP`."
+    - "Leaving test namespaces running after finishing the lab."
+  key_terms:
+    - "TERM-IP-FORWARDING"
+    - "TERM-IP-NETNS"
+    - "TERM-LOOPBACK"
+    - "TERM-ROUTING-TABLE"
+    - "TERM-VETH"
+    - "TERM-VRF"
+  summary:
+    - "Network namespaces give every lab node its own isolated interfaces, routes, and firewall tables."
+    - "`veth` pairs act as virtual cables linking two namespaces; bring up both ends and `lo`."
+    - "Enable `ip_forward=1` strictly inside the router namespace and configure routes in both directions."
+    - "Use VRFs when you need separate Layer-3 routing tables without splitting the whole network stack."
+  sources:
+    - title: "Linux man-pages — ip-netns(8)"
+      url: "https://man7.org/linux/man-pages/man8/ip-netns.8.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Linux Kernel Documentation — Virtual Routing and Forwarding (VRF)"
+      url: "https://docs.kernel.org/networking/vrf.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Linux man-pages — veth(4)"
+      url: "https://man7.org/linux/man-pages/man4/veth.4.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a real working 3-namespace routed topology (`ns-client` -> `ns-router` -> `ns-server`) using `veth` pairs, prove end-to-end ping crosses the router, and roll back completely."
+  time_needed: "75 minutes (setup + routing test + fault diagnosis + rollback)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or dedicated KVM lab guest."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "`iproute2` (`ip`) and `iputils-ping` — check installed versions locally `[UNVERIFIED]`"
+  isolation_warning: "Prefix every `sysctl`, `ip addr`, `ip route`, and `ping` command with `sudo ip netns exec <name>`. Host routes remain untouched."
+  setup:
+    - "Check existing namespaces with `ip netns list`."
+    - "Verify host `sysctl net.ipv4.ip_forward` value before starting so you can prove it stayed unchanged."
+  steps:
+    - step: 1
+      title: "Create namespaces and veth pairs"
+      command: |
+        sudo ip netns add ns-client && sudo ip netns add ns-router && sudo ip netns add ns-server
+        sudo ip link add veth-c type veth peer name veth-r1
+        sudo ip link add veth-r2 type veth peer name veth-s
+        sudo ip link set veth-c netns ns-client
+        sudo ip link set veth-r1 netns ns-router
+        sudo ip link set veth-r2 netns ns-router
+        sudo ip link set veth-s netns ns-server
+      expected_output: "Commands exit 0 with no errors (not yet run on your host)."
+    - step: 2
+      title: "Assign IPv4 addresses, bring up interfaces, and enable router forwarding"
+      command: |
+        for ns in ns-client ns-router ns-server; do sudo ip netns exec "$ns" ip link set lo up; done
+        sudo ip netns exec ns-client ip addr add 10.20.1.2/24 dev veth-c && sudo ip netns exec ns-client ip link set veth-c up
+        sudo ip netns exec ns-router ip addr add 10.20.1.1/24 dev veth-r1 && sudo ip netns exec ns-router ip link set veth-r1 up
+        sudo ip netns exec ns-router ip addr add 10.20.2.1/24 dev veth-r2 && sudo ip netns exec ns-router ip link set veth-r2 up
+        sudo ip netns exec ns-server ip addr add 10.20.2.2/24 dev veth-s && sudo ip netns exec ns-server ip link set veth-s up
+        sudo ip netns exec ns-router sysctl -w net.ipv4.ip_forward=1
+      expected_output: "Prints 'net.ipv4.ip_forward = 1' strictly inside ns-router (not yet run on your host)."
+    - step: 3
+      title: "Add default routes on both endpoints and ping across ns-router"
+      command: |
+        sudo ip netns exec ns-client ip route add default via 10.20.1.1
+        sudo ip netns exec ns-server ip route add default via 10.20.2.1
+        sudo ip netns exec ns-client ping -c 2 10.20.2.2
+      expected_output: "2 packets transmitted, 2 received, 0% packet loss (not yet run on your host)."
+  verification:
+    command: "sudo ip netns exec ns-router ip route show && ip netns list"
+    expected_output: "Shows connected routes for 10.20.1.0/24 and 10.20.2.0/24 inside ns-router and lists all 3 namespaces (not yet run on your host)."
+  rollback:
+    command: "for ns in ns-client ns-router ns-server; do sudo ip netns del \"$ns\" 2>/dev/null || true; done"
+    note: "Deleting each namespace automatically removes the veth interfaces inside it."
+  injected_fault:
+    title: "Ping Fails Because Return Route Is Missing on ns-server"
+    broken_snippet: |
+      sudo ip netns exec ns-client ip route add default via 10.20.1.1
+      # Forgot: sudo ip netns exec ns-server ip route add default via 10.20.2.1
+      sudo ip netns exec ns-client ping -c 2 10.20.2.2
+    symptom: "ICMP echo requests arrive at `ns-server` (visible in `tcpdump`), yet `ns-client` shows `100% packet loss`."
+    diagnosis_prompt: "Why does `ns-server` receive the packet yet fail to reply back to `10.20.1.2`?"
+    fix: "`ns-server` only knows its connected subnet `10.20.2.0/24`. Without `default via 10.20.2.1`, it has no route back to `10.20.1.2` and drops the reply. Add `sudo ip netns exec ns-server ip route add default via 10.20.2.1`."
+
+practical:
+  title: "Add a Dedicated Management Namespace (Nordic Meridian Bank)"
+  brief: "Extend the 3-namespace lab mentally or in your VM with an isolated management jump namespace `ns-mgmt` (`10.20.3.2/24`) linked to `ns-router` (`10.20.3.1/24`). Write the exact commands to wire `ns-mgmt`, configure routing, verify reachability to `10.20.2.2`, and contrast when a bank would pick a VRF over a namespace on a production router. Do NOT use step-by-step hints."
+  constraints:
+    - "Host routes and host `ip_forward` must remain untouched."
+    - "Both ends of the new `veth` pair must be brought `up`."
+    - "Include full rollback deleting only the lab namespace."
+  deliverables:
+    - "Commands creating `ns-mgmt`, linking `veth-m <-> veth-r3`, assigning IPs, and setting default route."
+    - "Verification commands (`ip route` + `ping`)."
+    - "Short note (2–3 sentences) explaining namespace vs VRF choice in production."
+    - "One-line rollback command."
+  rubric:
+    - criterion: "Creates `ns-mgmt` and links `veth-m` / `veth-r3` into the right namespaces"
+      points: 25
+    - criterion: "Assigns `10.20.3.2/24` and `10.20.3.1/24` and brings `lo` plus both `veth` ends `UP`"
+      points: 20
+    - criterion: "Adds return route `default via 10.20.3.1` and verifies with `ping` + `ip route`"
+      points: 20
+    - criterion: "Accurate explanation of namespaces (full stack sandbox) vs VRFs (shared stack, separate L3 tables)"
+      points: 20
+    - criterion: "Clean rollback leaving host untouched"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    ```bash
+    sudo ip netns add ns-mgmt
+    sudo ip link add veth-m type veth peer name veth-r3
+    sudo ip link set veth-m netns ns-mgmt
+    sudo ip link set veth-r3 netns ns-router
+    sudo ip netns exec ns-mgmt ip link set lo up
+    sudo ip netns exec ns-mgmt ip addr add 10.20.3.2/24 dev veth-m
+    sudo ip netns exec ns-mgmt ip link set veth-m up
+    sudo ip netns exec ns-router ip addr add 10.20.3.1/24 dev veth-r3
+    sudo ip netns exec ns-router ip link set veth-r3 up
+    sudo ip netns exec ns-mgmt ip route add default via 10.20.3.1
+    sudo ip netns exec ns-mgmt ping -c 2 10.20.2.2
+    ```
+    **Namespace vs VRF:** Use namespaces when you need full process/socket/firewall isolation (containers, sandbox labs). Use VRFs on production routers or multi-tenant hosts when you want separate Layer-3 routing tables (such as separating out-of-band management from payment traffic) without duplicating the entire network stack.
+
+    **Rollback:** `sudo ip netns del ns-mgmt` (removing `ns-mgmt` tears down `veth-m` and its peer `veth-r3` automatically).
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T108-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Loopback State"
+      prompt: "When you create a brand-new Linux network namespace, what state is its `lo` (loopback) interface in?"
+      options:
+        - "UP automatically"
+        - "DOWN until you run `ip link set lo up` inside that namespace"
+        - "Deleted permanently"
+        - "Bridged to eth0"
+      correct_index: 1
+      explanation: "New namespaces start with `lo` down; bring it up for local loopback services."
+    - id: "T108-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "veth Pair"
+      prompt: "How does a Linux `veth` interface always work?"
+      options:
+        - "Alone as one unconnected card"
+        - "In a linked pair acting like a virtual cable: packets entering one end exit the other"
+        - "Only over Wi-Fi"
+        - "Only for IPv6"
+      correct_index: 1
+      explanation: "veth pairs connect two network namespaces directly."
+    - id: "T108-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Forwarding"
+      prompt: "Which kernel setting enables routing packets between two interfaces inside `ns-router`?"
+      options:
+        - "net.ipv4.ip_forward=1 (set strictly inside `ip netns exec ns-router`)"
+        - "fs.file-max=1"
+        - "vm.swappiness=0"
+        - "kernel.hostname=router"
+      correct_index: 0
+      explanation: "Linux drops transit packets unless `ip_forward=1` is enabled inside the router namespace."
+    - id: "T108-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Namespace vs VRF"
+      prompt: "A bank wants separate routing tables for management and payment traffic on one Linux router without running two separate network stacks. What fits best?"
+      options:
+        - "Linux VRF (Virtual Routing and Forwarding)"
+        - "Two extra monitors"
+        - "Turning off DNS"
+        - "Disabling SSH"
+      correct_index: 0
+      explanation: "VRFs isolate Layer-3 routing tables inside a single host network stack."
+    - id: "T108-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Host Safety"
+      prompt: "Running `sysctl -w net.ipv4.ip_forward=1` without `ip netns exec ns-router` changes what?"
+      options:
+        - "Only `ns-router`"
+        - "The entire Ubuntu host OS forwarding behavior"
+        - "Nothing at all"
+        - "Only PostgreSQL"
+      correct_index: 1
+      explanation: "Always prefix namespace commands with `ip netns exec`."
+    - id: "T108-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Cleanup Behavior"
+      prompt: "What happens to `veth-c` and its peer `veth-r1` when you run `sudo ip netns del ns-client`?"
+      options:
+        - "The `veth` pair is torn down automatically"
+        - "The Ubuntu host reboots"
+        - "They leak onto the public internet"
+        - "They rename themselves eth0"
+      correct_index: 0
+      explanation: "Deleting either namespace holding one end destroys the veth pair cleanly."
+    - id: "T108-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Subnet Overlap"
+      prompt: "If both `veth-r1` and `veth-r2` on `ns-router` are assigned `10.20.1.0/24`, what breaks?"
+      options:
+        - "Nothing — routers prefer duplicate subnets"
+        - "Routing becomes ambiguous because two interfaces claim the exact same subnet"
+        - "Disk speed doubles"
+        - "TLS stops working"
+      correct_index: 1
+      explanation: "Assign distinct non-overlapping subnets to each routed zone."
+    - id: "T108-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Missing Return Route"
+      prompt: "`ns-client` pings `10.20.2.2`. Packet capture sees echo requests arrive at `ns-server`, yet zero replies return. What is missing?"
+      options:
+        - "A default return route on `ns-server` (`ip route add default via 10.20.2.1`)"
+        - "More RAM"
+        - "A bigger SSD"
+        - "A PDF export"
+      correct_index: 0
+      explanation: "Routing must work in both directions — forward AND return."
+    - id: "T108-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Link Down"
+      prompt: "Pinging directly from `10.20.1.2` to `10.20.1.1` returns `Network is unreachable`. `ip addr` shows `state DOWN` on `veth-c`. What fixes it?"
+      options:
+        - "sudo ip netns exec ns-client ip link set veth-c up"
+        - "Reboot Ubuntu"
+        - "Reinstall PostgreSQL"
+        - "Flush host nftables"
+      correct_index: 0
+      explanation: "Interfaces remain inactive until explicitly brought `UP`."
+    - id: "T108-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Forwarding Off"
+      prompt: "Both endpoints ping `ns-router` fine, yet `ns-client` cannot ping `ns-server`. Both default routes exist. What check comes first?"
+      options:
+        - "Check `sudo ip netns exec ns-router sysctl net.ipv4.ip_forward` equals `1`"
+        - "Delete `lo`"
+        - "Change IP to floating point"
+        - "Disable SSH"
+      correct_index: 0
+      explanation: "If each hop reaches the router but traffic fails to cross, forwarding is likely `0` or blocked by firewall rules."
+
+    - id: "T108-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "iproute2 Tool"
+      prompt: "Which command lists every named network namespace currently present on Linux?"
+      options:
+        - "ip netns list"
+        - "lsblk"
+        - "df -h"
+        - "free -m"
+      correct_index: 0
+      explanation: "`ip netns list` enumerates named namespaces under `/run/netns`."
+    - id: "T108-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Routing Table"
+      prompt: "What does a Linux routing table decide?"
+      options:
+        - "Which interface or next-hop gateway to send each outgoing IP packet toward"
+        - "Which font to render"
+        - "How many CPU cores exist"
+        - "Database password hashing"
+      correct_index: 0
+      explanation: "Longest-prefix matching picks the outgoing link or gateway for every packet."
+    - id: "T108-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Connected Route"
+      prompt: "When you add `10.20.1.2/24` to `veth-c` and bring it `UP`, what route does Linux install automatically?"
+      options:
+        - "A connected route for `10.20.1.0/24` via `veth-c`"
+        - "A global internet BGP table"
+        - "A route to `192.168.0.0/16`"
+        - "No route at all"
+      correct_index: 0
+      explanation: "Assigning a subnet prefix automatically adds its directly connected route."
+    - id: "T108-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Isolation Check"
+      prompt: "A web server listens on `0.0.0.0:8080` inside `ns-server`. Can a process on the host connect to `127.0.0.1:8080`?"
+      options:
+        - "No — each namespace has its own loopback and socket table"
+        - "Yes, localhost is shared globally"
+        - "Only as root"
+        - "Only over UDP"
+      correct_index: 0
+      explanation: "Network namespaces isolate loopback and listening sockets completely."
+    - id: "T108-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Peer Creation"
+      prompt: "If you put `veth-c` into `ns-client` and accidentally leave `veth-r1` on the host instead of moving it to `ns-router`, what risk happens?"
+      options:
+        - "The lab namespace links directly into the host network stack instead of remaining isolated"
+        - "Nothing at all"
+        - "Better encryption"
+        - "Faster backups"
+      correct_index: 0
+      explanation: "Verify both ends of every `veth` pair sit inside intended lab namespaces."
+    - id: "T108-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "VRF Use Case"
+      prompt: "Why do enterprise banking routers use separate VRFs for Customer Data vs Out-of-Band Management?"
+      options:
+        - "So management routes never leak into customer traffic planes even on shared physical hardware"
+        - "To double power bills"
+        - "To skip firewalling"
+        - "To shrink cables"
+      correct_index: 0
+      explanation: "Separate VRF routing tables prevent cross-plane route leaking."
+    - id: "T108-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Host Hygiene"
+      prompt: "Why check `sysctl net.ipv4.ip_forward` on the host before and after a namespace lab?"
+      options:
+        - "To confirm objectively that the lab did not alter host-level routing state"
+        - "To upgrade the kernel"
+        - "To clear RAM"
+        - "To rotate certificates"
+      correct_index: 0
+      explanation: "Before/after comparison proves isolation hygiene."
+    - id: "T108-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Command"
+      prompt: "Running `ip netns exec ns-client ip link show` says `Cannot open network namespace 'ns-client'`. Why?"
+      options:
+        - "`ns-client` was not created yet or was already deleted during rollback"
+        - "PostgreSQL is stopped"
+        - "Disk is full"
+        - "TLS expired"
+      correct_index: 0
+      explanation: "Check `ip netns list` to confirm exact namespace names."
+    - id: "T108-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "NOARP / Down"
+      prompt: "Both ends of a `veth` pair show `LOWER_UP` missing and `state DOWN`. What single command per end fixes it?"
+      options:
+        - "ip link set <ifname> up (inside each namespace)"
+        - "ip addr flush"
+        - "nft flush ruleset"
+        - "killall ping"
+      correct_index: 0
+      explanation: "Both ends must be administratively UP for carrier link state."
+    - id: "T108-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Full Rollback"
+      prompt: "You want to delete `ns-client`, `ns-router`, and `ns-server` without touching any other namespace. Which loop is safe?"
+      options:
+        - "for ns in ns-client ns-router ns-server; do sudo ip netns del \"$ns\" 2>/dev/null || true; done"
+        - "sudo rm -rf /run/netns/*"
+        - "sudo ip link flush"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Delete only the explicitly named lab namespaces."

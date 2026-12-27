@@ -1,0 +1,424 @@
+schema_version: "1.0"
+id: "TOP-205"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Payment Rails"
+title: "End-of-Day Reconciliation & Duplicate-Payment Triage"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Build a reliable end-of-day (EOD) reconciliation check comparing internal Core Ledger postings against external clearing bank statements (`camt.053`), detect missing entries and duplicate UETRs, and triage exceptions cleanly under four-eyes control."
+  prerequisites:
+    - "Understanding of ISO 20022 `camt.053` and `UETR` from TOP-106."
+    - "Knowledge of clearing cut-off windows (TOP-107) and compensating entries (TOP-204)."
+  why_bank_cares: "Even well-designed payment systems hit edge cases: a retry bug posts the same payment twice, a partner rejects after cut-off, or a message arrives tomorrow instead of today. End-of-day reconciliation is the bank's financial safety net — comparing our books against the outside world's books so zero euros go silently missing."
+  concepts:
+    - heading: "1. Internal truth vs external truth"
+      body: "Checking your ledger against itself (`net_cents = 0`) proves internal balance — it does **not** prove the clearing bank received the same amount. **Reconciliation** compares your internal postings (`ledger_postings`) against the external partner's end-of-day statement (`camt.053`)."
+    - heading: "2. Match on exact stable keys + minor units"
+      body: "Join both datasets using **UETR** (or `EndToEndId`), **currency code**, and **exact integer minor units** (`amount_cents`). Never match on fuzzy customer names or floating-point euros (`10.00`)."
+    - heading: "3. Three clear reconciliation buckets"
+      body: "Every item lands in one of three buckets: **(1) Matched** (1 row each side, exact cents match → close), **(2) Break / Timing Difference** (present on only one side, or amount differs → move to suspense/exception queue), or **(3) Duplicate** (same `UETR` appears >=2 times → CRITICAL freeze & triage)."
+    - heading: "4. Timing breaks vs real breaks"
+      body: "A payment sent at 16:59 near cut-off may show in our ledger today and on the partner's `camt.053` tomorrow morning. Track **aging** on every open break (T+0, T+1, T+2). Real unresolved breaks trigger escalation — never silently erase them to make reports look green."
+    - heading: "5. Four-eyes rule for resolving exceptions"
+      body: "Fixing a duplicate or missing settlement moves real money. One operator drafts the reversing entry or recall request, and a **second independent reviewer** approves it (**four-eyes control**). Keep the full reconciliation run report immutable for auditors."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — 4-Row EOD Batch"
+    scenario: "Compare 4 internal ledger rows against 3 external `camt.053` statement lines at 18:00 UTC."
+    steps:
+      - "Step 1 (`UETR-1`, €100.00): 1 internal, 1 external, exact match → **Matched**."
+      - "Step 2 (`UETR-2`, €250.00): 2 internal rows (retry bug!), 1 external line → **CRITICAL Duplicate**! Freeze payout, reverse 2nd internal leg under four-eyes review."
+      - "Step 3 (`UETR-3`, €75.00): 1 internal (16:59 UTC), 0 external → **Timing Break** (hold open until next morning's `camt.053`)."
+      - "Step 4 (`UETR-4`, €40.00): 0 internal, 1 external → **External-Only Break** (possible missing booking or unrecorded return → urgent investigation)."
+      - "Step 5 (Sign-off): Never auto-delete `UETR-2` or hide `UETR-4`; record exception IDs and owners in the signed EOD recon pack."
+  diagram_path: "diagrams/top-205-eod-reconciliation.svg"
+  diagram_caption: "Figure 1: Automated EOD matching separating clean settlements from timing breaks and critical duplicate UETRs."
+  common_mistakes:
+    - "Checking only internal zero-sum balance and assuming external clearing matches."
+    - "Matching amounts as `FLOAT` instead of integer minor units (`BIGINT` cents)."
+    - "Auto-clearing or deleting unmatched breaks just to make the dashboard show 0 errors."
+    - "Letting the same single engineer create and approve a manual cash adjustment (breaking four-eyes control)."
+    - "Forgetting to check row counts per `UETR` — missing duplicate internal or external entries."
+  key_terms:
+    - "TERM-FOUR-EYES"
+    - "TERM-RECON-BREAK"
+    - "TERM-RECONCILIATION"
+    - "TERM-SUSPENSE-ACCOUNT"
+    - "TERM-TIMING-DIFFERENCE"
+  summary:
+    - "Compare internal ledger postings against external `camt.053` statements daily using exact UETR, currency, and integer cents."
+    - "Classify every line into Matched, Break/Timing, or Duplicate UETR — never silently erase exceptions."
+    - "Require aging SLAs and four-eyes approval before resolving duplicates or manual adjustments."
+  sources:
+    - title: "ISO 20022 Official Message Catalogue (`camt.053`)"
+      url: "https://www.iso20022.org/iso-20022-message-definitions"
+      status: "Verified"
+      cost: "Free"
+    - title: "BIS — BCBS 239 Risk Data Aggregation & Reconciliation Principles"
+      url: "https://www.bis.org/publ/bcbs239.htm"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Run a self-contained offline Python + SQLite reconciliation matcher inside `/tmp/recon_lab` that detects matched rows, a duplicate UETR, a timing break, and an external-only break."
+  time_needed: "45 minutes (seed fixture + run matcher + inspect break report + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Python 3.11+ (stdlib `sqlite3`, `json`) [UNVERIFIED exact host patch version]"
+  isolation_warning: "Runs solely inside `/tmp/recon_lab` using fictional `UETR` fixtures — never touches `data/mentor.db`."
+  setup:
+    - "Create `/tmp/recon_lab`."
+  steps:
+    - step: 1
+      title: "Create fixture tables and run the EOD recon SQL matcher"
+      command: |
+        mkdir -p /tmp/recon_lab && python3 - <<'PY'
+        import sqlite3
+        db = sqlite3.connect('/tmp/recon_lab/recon.db')
+        db.executescript("""
+        DROP TABLE IF EXISTS internal_ledger;
+        DROP TABLE IF EXISTS external_camt053;
+        CREATE TABLE internal_ledger (id INTEGER PRIMARY KEY, uetr TEXT, currency TEXT, amount_cents INTEGER);
+        CREATE TABLE external_camt053 (id INTEGER PRIMARY KEY, uetr TEXT, currency TEXT, amount_cents INTEGER);
+        INSERT INTO internal_ledger(uetr,currency,amount_cents) VALUES
+          ('UETR-1','EUR',10000),
+          ('UETR-2','EUR',25000), ('UETR-2','EUR',25000),
+          ('UETR-3','EUR',7500);
+        INSERT INTO external_camt053(uetr,currency,amount_cents) VALUES
+          ('UETR-1','EUR',10000),
+          ('UETR-2','EUR',25000),
+          ('UETR-4','EUR',4000);
+        """)
+        sql = """
+        WITH i AS (SELECT uetr, currency, COUNT(*) cnt, SUM(amount_cents) amt FROM internal_ledger GROUP BY uetr, currency),
+             e AS (SELECT uetr, currency, COUNT(*) cnt, SUM(amount_cents) amt FROM external_camt053 GROUP BY uetr, currency),
+             keys AS (SELECT uetr, currency FROM i UNION SELECT uetr, currency FROM e)
+        SELECT k.uetr,
+               COALESCE(i.cnt,0) AS int_cnt, COALESCE(e.cnt,0) AS ext_cnt,
+               COALESCE(i.amt,0) AS int_amt, COALESCE(e.amt,0) AS ext_amt,
+               CASE
+                 WHEN COALESCE(i.cnt,0) > 1 OR COALESCE(e.cnt,0) > 1 THEN 'CRITICAL_DUPLICATE'
+                 WHEN COALESCE(i.cnt,0) = 1 AND COALESCE(e.cnt,0) = 1 AND i.amt = e.amt THEN 'MATCHED'
+                 WHEN COALESCE(i.cnt,0) = 1 AND COALESCE(e.cnt,0) = 0 THEN 'INTERNAL_ONLY_TIMING'
+                 WHEN COALESCE(i.cnt,0) = 0 AND COALESCE(e.cnt,0) = 1 THEN 'EXTERNAL_ONLY_BREAK'
+                 ELSE 'AMOUNT_MISMATCH'
+               END AS status
+        FROM keys k
+        LEFT JOIN i ON i.uetr=k.uetr AND i.currency=k.currency
+        LEFT JOIN e ON e.uetr=k.uetr AND e.currency=k.currency
+        ORDER BY k.uetr;
+        """
+        for row in db.execute(sql).fetchall():
+            print(row)
+        PY
+      expected_output: "Classifies UETR-1 MATCHED, UETR-2 CRITICAL_DUPLICATE, UETR-3 INTERNAL_ONLY_TIMING, UETR-4 EXTERNAL_ONLY_BREAK (not yet run on your host)."
+    - step: 2
+      title: "Check total break count excluding matched items"
+      command: |
+        python3 -c "import sqlite3; db=sqlite3.connect('/tmp/recon_lab/recon.db'); print('INT_TOTAL:', db.execute('SELECT SUM(amount_cents) FROM internal_ledger').fetchone()[0], 'EXT_TOTAL:', db.execute('SELECT SUM(amount_cents) FROM external_camt053').fetchone()[0])"
+      expected_output: "Prints INT_TOTAL: 67500 EXT_TOTAL: 39000 — proving the €285.00 net discrepancy is fully explained (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/recon_lab/recon.db"
+    expected_output: "Shows recon.db exists inside /tmp/recon_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/recon_lab"
+    note: "Deletes only the disposable reconciliation lab directory."
+  injected_fault:
+    title: "Silent Auto-Match Script Hiding Duplicates"
+    broken_snippet: |
+      SELECT DISTINCT a.uetr
+      FROM internal_ledger a
+      INNER JOIN external_camt053 b ON a.uetr = b.uetr;
+    symptom: "Management sees `UETR-1` and `UETR-2` as 'matched', completely missing that `UETR-2` was posted twice internally, `UETR-3` is missing externally, and `UETR-4` arrived unbooked."
+    diagnosis_prompt: "Identify all THREE fatal flaws in that SQL query."
+    fix: "(1) `INNER JOIN` drops `INTERNAL_ONLY` (`UETR-3`) and `EXTERNAL_ONLY` (`UETR-4`) rows completely. (2) `DISTINCT` hides duplicate postings (`UETR-2` count = 2). (3) Missing `amount_cents` & `currency` check allows mismatched amounts to look matched. Always group counts & sums across a full union of keys."
+
+practical:
+  title: "Duplicate-Payment Triage Runbook (Nordic Meridian Bank)"
+  brief: "At 18:10 UTC, Nordic Meridian Bank's EOD recon flags `UETR-2` (`€250.00`) as `CRITICAL_DUPLICATE` (2 internal debit postings, 1 settled line on `camt.053`) plus `UETR-4` (`€40.00`) as `EXTERNAL_ONLY_BREAK`. Write a concise operator triage runbook covering immediate containment, root-cause evidence collection, ledger correction steps (without deleting rows), four-eyes approval, and post-incident preventive controls. Do NOT use step-by-step hints."
+  constraints:
+    - "No `DELETE` or `UPDATE` on posted ledger rows."
+    - "Include explicit four-eyes sign-off requirement."
+    - "Prevent repeat duplicates without breaking safe retries."
+  deliverables:
+    - "Triage checklist for `UETR-2` (duplicate) and `UETR-4` (external-only)."
+    - "Exact accounting adjustment model (reversing entry + suspense booking if needed)."
+    - "Aging/escalation SLA rule and root-cause fix list."
+  rubric:
+    - criterion: "Immediate containment (freeze duplicate payout / verify single external settlement)"
+      points: 20
+    - criterion: "Clear distinction handling `CRITICAL_DUPLICATE` vs `EXTERNAL_ONLY_BREAK`"
+      points: 20
+    - criterion: "Immutable reversing entry + audit linkage (`reverses_key`) — zero DELETEs"
+      points: 25
+    - criterion: "Explicit four-eyes review & documented sign-off before posting adjustment"
+      points: 20
+    - criterion: "Preventive fix (UNIQUE idempotency key / outbox check / aging alert)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. `UETR-2` (`CRITICAL_DUPLICATE` — 2 internal, 1 external)**
+    - *Contain*: Verify on `camt.053` / partner portal that only ONE €250.00 actually left the bank. Place hold on any queued second outbound dispatch.
+    - *Evidence*: Pull both internal journal IDs, `idempotency_key` values, timestamps, and caller request IDs to confirm retry-bug root cause.
+    - *Fix (No DELETE)*: Draft a NEW compensating entry reversing ONLY the duplicate internal leg (linked via `reverses_key`).
+    - *Four-Eyes*: Independent Ops checker validates evidence and approves posting.
+
+    **2. `UETR-4` (`EXTERNAL_ONLY_BREAK` — 0 internal, 1 external)**
+    - Do NOT ignore or silently absorb. Book provisionally to a controlled `Suspense / Recon Exception` account pending investigation (`T+0` owner assigned, escalate if unresolved past `T+1` policy `[UNVERIFIED exact bank SLA]`). Confirm whether it is an unbooked return, fee, or external bank error and request recall if unauthorized.
+
+    **3. Preventive Controls**
+    Enforce `UNIQUE` constraint on `(client_id, idempotency_key)` and outbound `UETR`; keep full-union EOD recon with duplicate count check; alert on any `CRITICAL_DUPLICATE` immediately.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T205-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Recon Inputs"
+      prompt: "What two datasets are compared during end-of-day Nostro/clearing reconciliation?"
+      options:
+        - "Internal Core Ledger postings and external clearing bank `camt.053` statements"
+        - "CSS files and font files"
+        - "Two copies of the same table"
+        - "CPU temperature and DNS cache"
+      correct_index: 0
+      explanation: "Reconciliation proves internal books match external settlement truth."
+    - id: "T205-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Four-Eyes Rule"
+      prompt: "What does 'four-eyes control' mean when resolving a payment break?"
+      options:
+        - "One person prepares the adjustment and a second independent person verifies and approves it"
+        - "Four monitors on one desk"
+        - "Running SQL four times"
+        - "Skipping review for small amounts"
+      correct_index: 0
+      explanation: "Dual approval stops honest mistakes and insider fraud."
+    - id: "T205-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Timing Difference"
+      prompt: "A transfer sent at 16:59 UTC shows in our ledger today and settles on tomorrow's `camt.053`. What is that called?"
+      options:
+        - "A timing difference (in-transit break) tracked with an aging timer"
+        - "A kernel panic"
+        - "A duplicate key"
+        - "A firewall drop"
+      correct_index: 0
+      explanation: "Track it openly until it matches on T+1; escalate if it fails to clear."
+    - id: "T205-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Duplicate Detection"
+      prompt: "Why does `SELECT DISTINCT uetr FROM internal JOIN external` fail as a reconciliation query?"
+      options:
+        - "It hides duplicates (`DISTINCT`), drops unmatched rows (`INNER JOIN`), and skips currency/amount checks"
+        - "It is too slow on 10 rows"
+        - "SQL forbids `DISTINCT`"
+        - "It encrypts the output"
+      correct_index: 0
+      explanation: "Use full key union, counts per side, and exact integer cent sums."
+    - id: "T205-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "External-Only Row"
+      prompt: "`UETR-4` (€40.00) appears on the external bank statement but NOT in our internal ledger. What should you do?"
+      options:
+        - "Flag it as `EXTERNAL_ONLY_BREAK`, assign an owner, and investigate (unbooked fee/return/error) — never ignore it"
+        - "Delete it from the downloaded XML"
+        - "Assume it is free money"
+        - "Reboot the DB"
+      correct_index: 0
+      explanation: "Unexplained external entries signal missing bookings, fees, or fraud."
+    - id: "T205-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Double Internal Posting"
+      prompt: "Our ledger shows 2 identical €250 entries for `UETR-2` while `camt.053` shows 1. How do you fix our ledger?"
+      options:
+        - "Verify only 1 settled externally, then post 1 NEW reversing entry for the duplicate leg under four-eyes approval"
+        - "Run `DELETE` on one row silently"
+        - "Reverse BOTH entries"
+        - "Ignore because `camt.053` is fine"
+      correct_index: 0
+      explanation: "Preserve full audit trail and offset only the duplicate posting."
+    - id: "T205-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Exact Money Math"
+      prompt: "Why must reconciliation compare `amount_cents` (`BIGINT`) instead of `FLOAT` euros?"
+      options:
+        - "Binary floats introduce rounding drift (e.g., 0.1 + 0.2 != 0.3), creating false penny breaks"
+        - "BIGINT sorts alphabetically"
+        - "FLOAT cannot store 0"
+        - "SQLite lacks FLOAT"
+      correct_index: 0
+      explanation: "Exact integer minor units eliminate rounding bugs completely."
+    - id: "T205-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Currency Mix-up"
+      prompt: "A matcher joins only on `uetr` and `amount_cents` without `currency`. What bug slips through?"
+      options:
+        - "100.00 EUR mistakenly matches 100.00 USD"
+        - "Tables lock forever"
+        - "UTF-8 breaks"
+        - "Nothing slips through"
+      correct_index: 0
+      explanation: "Always include currency code in the match key."
+    - id: "T205-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Hiding Breaks"
+      prompt: "An analyst runs a script every night that forces `status = 'MATCHED'` on breaks older than 7 days. Why is that a severe violation?"
+      options:
+        - "It hides real cash discrepancies from Risk, Finance, and auditors — breaks may only close with documented evidence"
+        - "It saves disk space"
+        - "It improves UI color"
+        - "Nothing wrong with it"
+      correct_index: 0
+      explanation: "Old breaks grow MORE urgent with age, never less."
+    - id: "T205-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Clean Lab Removal"
+      prompt: "Which command deletes only the `TOP-205` reconciliation scratch files?"
+      options:
+        - "rm -rf /tmp/recon_lab"
+        - "rm -rf portfolio/"
+        - "rm -rf data/"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Limit cleanup strictly to `/tmp/recon_lab`."
+
+    - id: "T205-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Suspense Account"
+      prompt: "What is a suspense account used for in banking operations?"
+      options:
+        - "A temporary holding account isolating unresolved reconciliation breaks until properly investigated and cleared"
+        - "A permanent employee bonus fund"
+        - "A test password table"
+        - "A DNS server"
+      correct_index: 0
+      explanation: "Suspense accounts keep open breaks visible and balanced while teams investigate."
+    - id: "T205-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "camt.053"
+      prompt: "Which ISO 20022 message carries the bank-to-customer end-of-day account statement used in reconciliation?"
+      options:
+        - "camt.053"
+        - "pacs.008"
+        - "X.509"
+        - "TLS 1.3"
+      correct_index: 0
+      explanation: "`camt.053` provides finalized end-of-day booked entries and balances."
+    - id: "T205-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Aging SLA"
+      prompt: "Why assign an aging timer (T+0, T+1, T+2) to every open recon break?"
+      options:
+        - "So unresolved cash discrepancies escalate automatically before growing into large losses or audit findings"
+        - "To delete old rows automatically"
+        - "To slow down batch jobs"
+        - "Just for decoration"
+      correct_index: 0
+      explanation: "Unaged queues hide problems indefinitely."
+    - id: "T205-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Amount Mismatch"
+      prompt: "`UETR-9` shows €100.00 internally and €98.00 externally (count = 1 each side). What might explain the €2.00 difference?"
+      options:
+        - "An unbooked correspondent/clearing fee — verify fee schedule and book explicitly with supporting evidence"
+        - "Ignore €2.00"
+        - "Delete the row"
+        - "Change our ledger silently"
+      correct_index: 0
+      explanation: "Every cent difference must map to a documented fee, tax, FX, or error."
+    - id: "T205-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Root Cause Fix"
+      prompt: "Two engineers fix a duplicate payment manually, then close the ticket without touching the retry bug. What happens next month?"
+      options:
+        - "The exact same duplicate bug fires again — always pair remediation with `UNIQUE` idempotency enforcement"
+        - "Duplicates stop forever"
+        - "Reconciliation becomes unnecessary"
+        - "SQLite auto-patches the app"
+      correct_index: 0
+      explanation: "Manual recon is a safety net, not a substitute for idempotency constraints."
+    - id: "T205-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Audit Artifact"
+      prompt: "Why keep signed EOD reconciliation run outputs immutable in archive storage?"
+      options:
+        - "To prove to auditors and regulators that every business day balanced or logged tracked exceptions"
+        - "To waste SSD space"
+        - "To bypass backups"
+        - "To disable logging"
+      correct_index: 0
+      explanation: "Historical recon packs are primary financial control evidence."
+    - id: "T205-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Same-Person Fix"
+      prompt: "Developer A both writes and approves an adjustment clearing a €5,000 break. Which control failed?"
+      options:
+        - "Four-eyes (segregation of duties)"
+        - "mTLS"
+        - "RAID-1"
+        - "DNSSEC"
+      correct_index: 0
+      explanation: "Segregation of duties prevents single-actor fraud or error."
+    - id: "T205-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Discrepancy Math"
+      prompt: "In the lab fixture, `INT_TOTAL = 67500` cents and `EXT_TOTAL = 39000` cents. Which rows explain the `28500` cent difference?"
+      options:
+        - "+25000 (duplicate UETR-2) + 7500 (internal-only UETR-3) - 4000 (external-only UETR-4) = +28500 cents"
+        - "Only UETR-1"
+        - "A random rounding bug"
+        - "Unexplained"
+      correct_index: 0
+      explanation: "Reconciliation proves 100% of the net difference down to the exact cent."
+    - id: "T205-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Statement"
+      prompt: "The clearing partner's `camt.053` file arrives 3 hours late. What should the recon job do?"
+      options:
+        - "Raise a missing-statement alert and mark EOD recon `INCOMPLETE` — NEVER report '0 breaks'"
+        - "Compare internal ledger to an empty list and report OK"
+        - "Re-use yesterday's file silently"
+        - "Delete the ledger"
+      correct_index: 0
+      explanation: "Missing input must fail loud, never falsely pass."
+    - id: "T205-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Duplicate External"
+      prompt: "Our ledger shows 1 row for `UETR-7`, but `camt.053` shows 2 identical external debits. What status should our matcher assign?"
+      options:
+        - "`CRITICAL_DUPLICATE` — contact clearing bank immediately for return/recall of the duplicate debit"
+        - "`MATCHED`"
+        - "Ignore the 2nd debit"
+        - "Delete our 1 row"
+      correct_index: 0
+      explanation: "Always check `COUNT(*) > 1` on BOTH the internal and external sides."

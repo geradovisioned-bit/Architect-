@@ -1,0 +1,424 @@
+schema_version: "1.0"
+id: "TOP-107"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Payment Foundations"
+title: "Clearing vs Settlement Rails & Cut-Off Windows"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Distinguish clearing from final settlement, compare Deferred Net Settlement (DNS) against Real-Time Gross Settlement (RTGS), and model cut-off windows plus Nostro/Vostro reconciliation entries in SQL."
+  prerequisites:
+    - "Completed LES-101 (double-entry ledger) and TOP-106 (ISO 20022 messages)."
+    - "Basic understanding of UTC timestamps and batch scheduling."
+  why_bank_cares: "A bank that confuses 'payment accepted' with 'cash settled' can let customers spend money the bank has not actually received yet. Missing a clearing cut-off window delays payroll by an entire business day and triggers regulatory or SLA breaches."
+  concepts:
+    - heading: "1. Clearing vs settlement in plain English"
+      body: "Clearing is calculating and validating payment instructions so both banks agree who owes what. Settlement is the actual movement of real funds between bank accounts (often at a central bank). Once settlement completes with settlement finality, the transfer cannot be undone — only reversed by a new separate payment."
+    - heading: "2. Deferred Net Settlement (DNS)"
+      body: "In a DNS rail, banks collect many payment orders during a window, offset opposite directions against each other, and settle only the net difference at the end. Example: Bank A owes Bank B EUR 100 and Bank B owes Bank A EUR 70, so only EUR 30 actually moves. That saves cash (liquidity), but adds wait time and brief credit exposure until the batch settles."
+    - heading: "3. Real-Time Gross Settlement (RTGS)"
+      body: "In an RTGS rail (such as the euro area's TARGET2 / T2 concept), every single payment settles individually in full (gross) and immediately, using central bank funds. There is no waiting batch and no offsetting credit risk between banks, but participants need far more ready cash intraday."
+    - heading: "4. Cut-off windows and value dates"
+      body: "Batch clearing rails run on strict UTC/local cut-off windows (for example, `16:00 CET` for same-day settlement). Orders arriving at `15:59:50` enter today's cycle; orders arriving at `16:00:05` roll over to the next business day's value date. Always store timestamps in UTC and evaluate cut-offs using an explicit bank calendar timezone."
+    - heading: "5. Nostro and Vostro accounts"
+      body: "When two banks settle across rails, they track cash held at correspondent or central banks using mirror accounts. 'Nostro' (our money held with you) is an asset account on your ledger. 'Vostro' (your money held with us) is a liability account on the holding bank's ledger."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Daily DNS Netting Calculation"
+    scenario: "Before a fictional `16:00 UTC` cut-off window, Bank A sends EUR 100.00 and EUR 50.00 to Bank B, while Bank B sends EUR 70.00 back to Bank A."
+    steps:
+      - "Gross payment volume equals `100 + 50 + 70 = EUR 220.00`."
+      - "At `16:00 UTC` cut-off, the clearing house nets both sides: Bank A owes `150 - 70 = EUR 80.00` net to Bank B."
+      - "Bank A moves `8000` cents (`EUR 80.00`) from its central-bank settlement account to Bank B's account."
+      - "Once the settlement confirmation arrives, liquidity savings equal `220 - 80 = EUR 140.00` (63.6% less cash needed than gross settlement)."
+      - "Any payment submitted at `16:00:02 UTC` is tagged with tomorrow's value date (`T+1`) so today's settled total stays accurate."
+  diagram_path: "diagrams/top-107-clearing-settlement.svg"
+  diagram_caption: "Figure 1: Side-by-side comparison of batch Deferred Net Settlement (DNS) with cut-off windows vs immediate Real-Time Gross Settlement (RTGS)."
+  common_mistakes:
+    - "Using server local time without timezone awareness for cut-off checks, breaking twice a year on Daylight Saving Time (DST) switches."
+    - "Letting customers treat a queued DNS order as irreversible final cash before settlement finality."
+    - "Assuming RTGS needs zero liquidity — in fact RTGS demands much higher intraday cash than DNS."
+    - "Mixing `Nostro` (our account at another bank) with `Vostro` (their account at our bank) and inverting debit/credit signs."
+    - "Hardcoding Monday–Friday in SQL without a holiday calendar table."
+  key_terms:
+    - "TERM-CLEARING"
+    - "TERM-CUT-OFF-WINDOW"
+    - "TERM-DNS"
+    - "TERM-NOSTRO-VOSTRO"
+    - "TERM-RTGS"
+    - "TERM-SETTLEMENT"
+    - "TERM-SETTLEMENT-FINALITY"
+    - "TERM-TARGET2"
+  summary:
+    - "Clearing calculates obligations; settlement moves real funds irreversibly."
+    - "DNS batches and nets orders to save liquidity; RTGS settles every payment individually for immediate finality."
+    - "Store timestamps in UTC and evaluate cut-off windows with an explicit timezone and business-day calendar."
+    - "Separate pending cleared obligations from finally settled balances in Nostro/Vostro accounts."
+  sources:
+    - title: "European Central Bank — T2 (TARGET2) Real-Time Gross Settlement Overview"
+      url: "https://www.ecb.europa.eu/paym/target/t2/html/index.en.html"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+    - title: "BIS Red Book — Payment, Clearing and Settlement Systems Glossary"
+      url: "https://www.bis.org/cpmi/publ/d00b.htm"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+    - title: "EUR-Lex — Settlement Finality Directive (98/26/EC) Reference"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:31998L0026"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Write and run a small offline Python script inside `/tmp/clearing_lab` that compares gross RTGS cash required vs net DNS cash required and assigns the right value date across a `16:00 UTC` cut-off window."
+  time_needed: "60 minutes (netting calculator + cut-off boundary test + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest `ea-lab-pg01`."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "Python 3.11+ (stdlib only — zero internet needed)"
+  isolation_warning: "Run strictly in `/tmp/clearing_lab` using fictional bank names and integer cents only."
+  setup:
+    - "Create disposable folder `/tmp/clearing_lab`."
+    - "Confirm `python3 --version` works."
+  steps:
+    - step: 1
+      title: "Run DNS netting vs RTGS gross liquidity simulation (integer cents)"
+      command: |
+        mkdir -p /tmp/clearing_lab && python3 - <<'PY' > /tmp/clearing_lab/netting_out.txt
+        orders = [
+            ("BANK-A", "BANK-B", 10000),
+            ("BANK-A", "BANK-B", 5000),
+            ("BANK-B", "BANK-A", 7000),
+        ]
+        gross = sum(a for _, _, a in orders)
+        net_a = sum(a if src == "BANK-A" else -a for src, _, a in orders)
+        net_cash_moved = abs(net_a)
+        print(f"Gross RTGS cash moved (cents): {gross}")
+        print(f"Net DNS cash moved (cents): {net_cash_moved}")
+        print(f"BANK-A owes BANK-B (cents): {net_a}")
+        print(f"Liquidity saved (cents): {gross - net_cash_moved}")
+        PY
+        cat /tmp/clearing_lab/netting_out.txt
+      expected_output: "Prints Gross=22000, Net=8000, BANK-A owes 8000, Liquidity saved=14000 (not yet run on your host)."
+    - step: 2
+      title: "Test strict UTC cut-off window boundary (15:59:59 vs 16:00:00)"
+      command: |
+        python3 - <<'PY'
+        from datetime import datetime, timezone, timedelta
+        def value_date(ts_utc: datetime, cutoff_hour=16):
+            cutoff = ts_utc.replace(hour=cutoff_hour, minute=0, second=0, microsecond=0)
+            return ts_utc.date() if ts_utc < cutoff else (ts_utc + timedelta(days=1)).date()
+        t1 = datetime(2026, 5, 12, 15, 59, 59, tzinfo=timezone.utc)
+        t2 = datetime(2026, 5, 12, 16, 0, 0, tzinfo=timezone.utc)
+        print("15:59:59 ->", value_date(t1))
+        print("16:00:00 ->", value_date(t2))
+        PY
+      expected_output: "Prints 15:59:59 -> 2026-05-12 and 16:00:00 -> 2026-05-13 (not yet run on your host)."
+  verification:
+    command: "cat /tmp/clearing_lab/netting_out.txt | grep -c 'Liquidity saved'"
+    expected_output: "Prints '1' (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/clearing_lab"
+    note: "Deletes only the disposable temporary lab folder."
+  injected_fault:
+    title: "Using `<=` Instead of `<` and Naive Local Time on Cut-Off"
+    broken_snippet: |
+      # Broken: naive datetime + ambiguous DST + inclusive <= cutoff
+      from datetime import datetime
+      def is_same_day(ts):
+          return ts.hour <= 16
+    symptom: "A transfer arriving at `16:59:00` gets assigned TODAY's value date (59 minutes late!), and server timezone changes shift cut-off by an hour during DST."
+    diagnosis_prompt: "Spot BOTH bugs in the 2-line function and describe the exact fix."
+    fix: "(1) `ts.hour <= 16` stays true for all of 16:00:00–16:59:59! Compare the full UTC timestamp with strict `< cutoff` (`hour=16, minute=0, second=0`). (2) Naive `datetime` ignores timezones and DST; always store UTC and convert with an explicit IANA zone (`zoneinfo.ZoneInfo`) when evaluating local bank cut-offs."
+
+practical:
+  title: "DNS vs RTGS Routing Policy (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank handles two fictional payment classes: (a) high-value interbank treasury transfers (EUR 500,000+) needing instant finality, and (b) routine retail invoice payments (under EUR 5,000). Write a short routing & ledger design recommending the right rail for each class, define the cut-off & holiday handling rule, and explain how Nostro balances stay honest before settlement arrives. Do NOT use step-by-step hints."
+  constraints:
+    - "High-value treasury must eliminate bilateral settlement credit risk."
+    - "Retail invoices must optimize intraday liquidity usage."
+    - "Cut-off logic must handle UTC, DST, and bank holidays explicitly."
+    - "Pending clearing obligations must never masquerade as final settled cash."
+  deliverables:
+    - "Routing table assigning treasury vs retail to RTGS vs DNS with clear justification."
+    - "Cut-off decision rule (strict inequality, UTC storage, holiday calendar lookup)."
+    - "Two-stage ledger posting rule separating `PENDING_CLEARING` from `SETTLED` on the Nostro account."
+    - "Operational fallback if the RTGS link goes down near cut-off."
+  rubric:
+    - criterion: "Routes high-value treasury to RTGS (immediate finality, no credit risk) and routine retail to DNS (liquidity savings)"
+      points: 25
+    - criterion: "Accurately states intraday liquidity vs credit-risk trade-off"
+      points: 20
+    - criterion: "Strict UTC cut-off rule with explicit timezone (`ZoneInfo`) and business-day calendar"
+      points: 20
+    - criterion: "Separates `PENDING_CLEARING` from `SETTLED` Nostro balances (two-stage accounting)"
+      points: 20
+    - criterion: "Names practical contingency/escalation plan for rail outage before cut-off"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Routing Table**
+    - **High-value treasury (EUR 500,000+):** Route to **RTGS** (e.g., T2 concept). Eliminates credit risk and achieves immediate settlement finality per transfer; higher intraday liquidity is acceptable for low count, high value.
+    - **Routine retail (< EUR 5,000):** Route to **DNS batch clearing**. Netting slashes cash needed intraday while short settlement wait times suit non-urgent invoices.
+
+    **2. Cut-Off & Holiday Rule**
+    Store `submitted_at_utc` in UTC (`TIMESTAMPTZ`). Convert to the rail's official IANA timezone (e.g. `Europe/Frankfurt`) strictly when comparing against the daily cut-off with `<` (exclusive). Check a `business_calendar` table so weekends and bank holidays roll forward to the next open business day.
+
+    **3. Two-Stage Nostro Accounting**
+    - On submission: debit `customer_acct` (pending hold) and credit `nostro_pending_clearing`.
+    - On confirmed settlement (`pacs.002` `ACSC` / `camt.053`): clear `nostro_pending_clearing` into `nostro_settled`. Customers and treasury dashboards read settled vs pending separately.
+
+    **4. Outage Fallback**
+    Trigger early incident bridge if rail ACK latency spikes 30 minutes before cut-off; hold queued batches safely in `payment_outbox`, notify treasury of liquidity shift, and roll unsubmitted orders cleanly to next value date only via approved ops runbook (never silently drop).
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T107-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Clearing vs Settlement"
+      prompt: "What is the main difference between clearing and settlement?"
+      options:
+        - "Clearing calculates obligations between banks; settlement moves real funds with finality"
+        - "They are identical words"
+        - "Settlement happens only in spreadsheets"
+        - "Clearing encrypts TLS traffic"
+      correct_index: 0
+      explanation: "Agreement on amounts (clearing) comes before irreversible fund transfer (settlement)."
+    - id: "T107-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "DNS"
+      prompt: "What does DNS stand for in payment rails (NOT Domain Name System)?"
+      options:
+        - "Deferred Net Settlement"
+        - "Direct Node Storage"
+        - "Digital Number Sync"
+        - "Daily Network Scan"
+      correct_index: 0
+      explanation: "Deferred Net Settlement batches payments and settles only the net difference."
+    - id: "T107-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "RTGS"
+      prompt: "Which key advantage does RTGS provide over DNS?"
+      options:
+        - "Lower intraday cash needed"
+        - "Immediate individual settlement finality with no bilateral credit exposure between batches"
+        - "Runs once per month"
+        - "Skips validation"
+      correct_index: 1
+      explanation: "RTGS settles each gross instruction immediately in central bank money."
+    - id: "T107-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Netting Math"
+      prompt: "Bank A sends EUR 100 and EUR 50 to Bank B; Bank B sends EUR 70 back. How much cash moves under DNS net settlement?"
+      options:
+        - "EUR 220"
+        - "EUR 80 (Bank A pays Bank B)"
+        - "EUR 150"
+        - "EUR 0"
+      correct_index: 1
+      explanation: "Net obligation is `150 - 70 = EUR 80`."
+    - id: "T107-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Nostro vs Vostro"
+      prompt: "On Nordic Meridian Bank's ledger, what is a **Nostro** account?"
+      options:
+        - "Our cash held at another (correspondent or central) bank"
+        - "Another bank's cash held with us"
+        - "A customer savings account"
+        - "An IT server budget"
+      correct_index: 0
+      explanation: "Nostro = 'ours with you'; Vostro = 'yours with us'."
+    - id: "T107-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Settlement Finality"
+      prompt: "Once a transfer achieves settlement finality, how can an erroneous payment be corrected?"
+      options:
+        - "Erase the old settlement row"
+        - "Issue a new separate return/reversal payment (you cannot un-happen finality)"
+        - "Change the database clock backward"
+        - "Reboot the rail"
+      correct_index: 1
+      explanation: "Final settlement is irreversible; errors require a new compensating transfer."
+    - id: "T107-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Holiday Calendar"
+      prompt: "A Saturday payment arrives after Friday's cut-off. Which value date should it receive for a Mon–Fri batch rail?"
+      options:
+        - "Previous Friday"
+        - "Next open business day (Monday, skipping bank holidays)"
+        - "Always Sunday"
+        - "Random date"
+      correct_index: 1
+      explanation: "Use an explicit business-day calendar table rather than naive `+1 day` math."
+    - id: "T107-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Cut-Off Bug"
+      prompt: "Code checks `ts.hour <= 16` for a `16:00` cut-off. Payments at `16:45` still enter today's batch and fail SLA. What is the bug?"
+      options:
+        - "`ts.hour <= 16` matches all of 16:00–16:59; compare exact timestamps with strict `< cutoff (16:00:00)`"
+        - "Python hates integers"
+        - "UTC runs backwards"
+        - "Missing floating point"
+      correct_index: 0
+      explanation: "Compare full timestamp instants strictly rather than just the hour field."
+    - id: "T107-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "DST Drift"
+      prompt: "Twice a year, your cut-off window shifts by one hour unexpectedly. What is the root cause?"
+      options:
+        - "Using naive local timestamps without UTC storage and explicit IANA timezone conversion"
+        - "Bad SQL indexes"
+        - "CPU thermal throttling"
+        - "Insufficient disk space"
+      correct_index: 0
+      explanation: "Store UTC (`TIMESTAMPTZ`) and evaluate local business cut-offs with explicit timezone rules."
+    - id: "T107-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Liquidity Shortfall"
+      prompt: "A bank switches all tiny EUR 5 retail invoices from DNS to RTGS and suddenly runs short of intraday cash. Why?"
+      options:
+        - "RTGS requires gross cash for every single transfer with no offsetting netting benefit"
+        - "DNS deletes money"
+        - "BIGINT doubles amounts"
+        - "Indexes block cash"
+      correct_index: 0
+      explanation: "High-volume small payments benefit greatly from DNS netting."
+
+    - id: "T107-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "TARGET2 / T2"
+      prompt: "Which type of rail is the euro area's TARGET2 / T2 system?"
+      options:
+        - "Real-Time Gross Settlement (RTGS)"
+        - "Paper cheque mail"
+        - "Weekly net CSV email"
+        - "Browser cache"
+      correct_index: 0
+      explanation: "T2 is the Eurosystem's RTGS settlement system."
+    - id: "T107-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Vostro"
+      prompt: "What is a **Vostro** account from the holding bank's point of view?"
+      options:
+        - "Another bank's money held on our books (a liability to us)"
+        - "Our cash held at another bank"
+        - "A firewall table"
+        - "A database backup"
+      correct_index: 0
+      explanation: "Vostro mirrors Nostro on the correspondent bank's ledger."
+    - id: "T107-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Value Date"
+      prompt: "What does a payment's **value date** mean?"
+      options:
+        - "The date when settled funds become available and interest/accounting value applies"
+        - "The date the server was bought"
+        - "The SSL certificate expiry"
+        - "The developer's birthday"
+      correct_index: 0
+      explanation: "Cut-off windows directly determine whether a payment receives T+0 or T+1 value date."
+    - id: "T107-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Gross vs Net"
+      prompt: "In a DNS window where Bank A sends EUR 300 to Bank B and Bank B sends EUR 300 to Bank A, how much net settlement cash moves?"
+      options:
+        - "EUR 600"
+        - "EUR 0 (positions offset exactly)"
+        - "EUR 300"
+        - "EUR 150"
+      correct_index: 1
+      explanation: "Equal opposing flows net out to zero cash movement."
+    - id: "T107-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Credit Risk"
+      prompt: "Why does DNS carry brief bilateral/settlement credit risk compared to RTGS?"
+      options:
+        - "Because a participating bank could fail before the deferred batch finishes settling"
+        - "Because DNS uses no passwords"
+        - "Because DNS skips SQL"
+        - "Because DNS runs on Wi-Fi"
+      correct_index: 0
+      explanation: "Until final settlement runs, net obligations remain open exposures."
+    - id: "T107-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Two-Stage Balance"
+      prompt: "A bank exposes pending incoming DNS items as immediately withdrawable final cash. What risk arises?"
+      options:
+        - "A customer can withdraw money that may never settle if the sender fails or rejects the batch"
+        - "Zero risk"
+        - "Faster database backups"
+        - "Smaller WAL files"
+      correct_index: 0
+      explanation: "Separate pending clearing balances from settled available funds."
+    - id: "T107-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "High-Value Choice"
+      prompt: "A bank treasurer needs to send EUR 25 million to another bank with zero credit exposure and immediate certainty. Which rail fits?"
+      options:
+        - "RTGS"
+        - "Next-day batch CSV"
+        - "Manual email"
+        - "DNS overnight"
+      correct_index: 0
+      explanation: "RTGS guarantees immediate finality for high-value treasury movements."
+    - id: "T107-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Sign Error"
+      prompt: "End-of-day Nostro reconciliation is off by exactly double every settlement amount. What classic mistake occurred?"
+      options:
+        - "Posting a debit as a credit (or vice versa) on the Nostro account — flipping the sign doubles the gap"
+        - "Missing TLS certificate"
+        - "Running on Ubuntu 24.04"
+        - "Using `TIMESTAMPTZ`"
+      correct_index: 0
+      explanation: "A reversed sign creates a `2x` discrepancy against the counterparty's `camt.053` statement."
+    - id: "T107-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Late Batch"
+      prompt: "A batch submitted at `16:00:01` was accidentally rolled into `16:00:00` settlement due to clock drift between API servers. How do you reduce that drift?"
+      options:
+        - "Sync all servers with NTP/chrony and assign cut-off decisions from one authoritative UTC database clock"
+        - "Turn off clocks"
+        - "Use client browser time"
+        - "Guess based on load"
+      correct_index: 0
+      explanation: "A single authoritative UTC clock avoids split-second cut-off disagreements."
+    - id: "T107-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes only the temporary lab files created during TOP-107?"
+      options:
+        - "rm -rf /tmp/clearing_lab"
+        - "sudo reboot"
+        - "rm -rf portfolio/"
+        - "dropdb meridian_ledger_lab"
+      correct_index: 0
+      explanation: "Remove only `/tmp/clearing_lab`."

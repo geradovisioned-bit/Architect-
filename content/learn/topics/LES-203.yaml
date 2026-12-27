@@ -1,0 +1,419 @@
+schema_version: "1.0"
+id: "LES-203"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "IAM & Audit"
+title: "OAuth 2.1, PKCE & Hash-Chained Immutable Audit Logging"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Secure banking API authorization using OAuth 2.1 / RFC 9700 with PKCE (`S256`), and build a SHA-256 hash-chained append-only audit log table that catches silent insider edits or deletions."
+  prerequisites:
+    - "Basic understanding of SHA-256 hashing, PostgreSQL tables, and HTTP redirects."
+    - "Isolated KVM guest `ea-lab-pg01` (`192.168.122.21`) for PostgreSQL audit-table drills."
+  why_bank_cares: "Old OAuth 2.0 implicit flows leaked bearer tokens inside browser URLs and proxy logs. Worse, if a privileged insider or attacker alters an ordinary audit log row, investigators lose proof of who moved the money. Combining PKCE (`S256`) with a cryptographic hash-chained audit table protects both API sign-in and forensic evidence under PCI DSS v4.0.1 and EU DORA."
+  concepts:
+    - heading: "1. Why implicit flow and `plain` PKCE are banned"
+      body: "Legacy OAuth implicit flow (`response_type=token`) puts access tokens straight into the browser URL fragment where scripts, extensions, and history can steal them. **RFC 9700** (OAuth 2.0 Security Best Current Practice, aligned with **OAuth 2.1** draft principles) bans implicit flow and recommends **Authorization Code + PKCE** (`S256`) even for confidential clients."
+    - heading: "2. How PKCE (`S256`) protects authorization codes"
+      body: "Before opening `/authorize`, the client invents a secret random string called the **code verifier**. It hashes the verifier with SHA-256 and sends only the hash (**code challenge**) with `code_challenge_method=S256`. When swapping the one-time auth code for a token later, it sends the raw verifier. An attacker who stole only the auth code cannot compute the missing verifier."
+    - heading: "3. Never put sensitive card data in audit logs"
+      body: "Audit logs should prove *who*, *when*, *what action*, and *which record ID* — never raw secrets. Under **PCI DSS v4.0.1**, never log full **PAN** (Primary Account Number), **CVV**, passwords, bearer tokens, or raw PKCE verifiers."
+    - heading: "4. How a SHA-256 hash chain makes logs tamper-evident"
+      body: "Every row in an **append-only** audit table stores `prev_hash` (the hash of the previous row, or `GENESIS` for row 1) and `row_hash = sha256(prev_hash || actor_id || action || redacted_payload)`. If anyone edits or deletes row 2, re-computing row 3 immediately produces a different hash — exposing tampering right away."
+    - heading: "5. Seal the chain tip off-host"
+      body: "A database superuser who owns the whole table could rewrite rows 1 through N and recalculate every hash locally. To defeat that, ship signed chain-tip hashes periodically to a separate WORM / immutable audit collector so offline history cannot be rewritten silently."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Catching an Edited Admin Event"
+    scenario: "Three events exist in `audit_chain`: Row 1 (`PAY_INIT`), Row 2 (`ROLE_EDIT` granting admin rights), Row 3 (`PAY_POST`)."
+    steps:
+      - "Step 1 (Row 1): `prev_hash = 'GENESIS'`, `row_hash = 'a1f9...'`."
+      - "Step 2 (Row 2): `prev_hash = 'a1f9...'`, `row_hash = '7c02...'`."
+      - "Step 3 (Row 3): `prev_hash = '7c02...'`, `row_hash = 'e4b8...'`."
+      - "Step 4 (Tamper attempt): A rogue admin deletes Row 2 or edits `ROLE_EDIT` to `VIEW_ONLY`."
+      - "Step 5 (Verify job): Re-hashing Row 2 produces `'99aa...'`, which no longer matches Row 3's `prev_hash` (`'7c02...'`). Alert fires immediately!"
+  diagram_path: "diagrams/les-203-oauth-pkce-audit-chain.svg"
+  diagram_caption: "Figure 1: OAuth 2.1 Authorization Code + PKCE (S256) exchange paired with an append-only SHA-256 hash-chained audit table."
+  common_mistakes:
+    - "Using `response_type=token` (deprecated implicit flow) instead of Authorization Code + PKCE."
+    - "Using `code_challenge_method=plain`, which sends the verifier in the clear."
+    - "Logging raw PAN, CVV, bearer tokens, or PKCE verifiers inside JSON audit payloads."
+    - "Forgetting to `REVOKE UPDATE, DELETE, TRUNCATE` from application and `PUBLIC` database roles."
+    - "Storing the only hash chain inside one mutable DB with zero off-host signed chain-tip checkpoints."
+  key_terms:
+    - "TERM-HASH-CHAIN"
+    - "TERM-IMPLICIT-FLOW"
+    - "TERM-OAUTH-21"
+    - "TERM-PKCE"
+    - "TERM-WORM"
+  summary:
+    - "Enforce Authorization Code + PKCE (`S256`) and reject implicit flow and `plain` PKCE."
+    - "Redact all PAN, CVV, tokens, and secrets before writing audit rows."
+    - "Revoke UPDATE/DELETE/TRUNCATE on `audit_chain`, chain rows with SHA-256, and archive chain tips off-host."
+  sources:
+    - title: "IETF RFC 9700 — Best Current Practice for OAuth 2.0 Security"
+      url: "https://www.rfc-editor.org/rfc/rfc9700"
+      status: "Verified"
+      cost: "Free"
+    - title: "IETF RFC 7636 — Proof Key for Code Exchange (PKCE)"
+      url: "https://www.rfc-editor.org/rfc/rfc7636"
+      status: "Verified"
+      cost: "Free"
+    - title: "PCI Security Standards Council — PCI DSS v4.0.1"
+      url: "https://www.pcisecuritystandards.org/document_library/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Generate a valid PKCE `S256` verifier/challenge pair offline with Python, create a hash-chained `audit_chain` table inside KVM guest `ea-lab-pg01`, verify `REVOKE` privileges, and clean up safely."
+  time_needed: "60 minutes (PKCE generation + SQL schema + hash-chain verify + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (Python step) and isolated KVM guest `ea-lab-pg01` (192.168.122.21)."
+    software:
+      - "Python 3.11+ (stdlib only)"
+      - "PostgreSQL 17 with `pgcrypto` [UNVERIFIED exact package versions on your host]"
+  isolation_warning: "Use strictly fictional dummy payloads and run SQL only inside `ea-lab-pg01` (`meridian_ledger_lab`). Never use real customer tokens or card data."
+  setup:
+    - "Verify `pgcrypto` extension is available inside `meridian_ledger_lab`."
+    - "Confirm no production secrets are pasted into the terminal."
+  steps:
+    - step: 1
+      title: "Generate a PKCE verifier and S256 challenge locally"
+      command: |
+        python3 -c "import base64,hashlib,secrets; v=secrets.token_urlsafe(32); c=base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b'=').decode(); print('VERIFIER:',v); print('S256_CHALLENGE:',c)"
+      expected_output: "Prints a 43-char URL-safe verifier and matching unpadded Base64URL S256 challenge (not yet run on your host)."
+    - step: 2
+      title: "Create append-only hash-chained audit table in ea-lab-pg01"
+      command: |
+        ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_ledger_lab" <<'SQL'
+        CREATE EXTENSION IF NOT EXISTS pgcrypto;
+        CREATE TABLE IF NOT EXISTS audit_chain (
+          seq_id BIGSERIAL PRIMARY KEY,
+          actor_id TEXT NOT NULL,
+          action TEXT NOT NULL,
+          redacted_payload JSONB NOT NULL,
+          prev_hash TEXT NOT NULL,
+          row_hash TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        REVOKE UPDATE, DELETE, TRUNCATE ON audit_chain FROM PUBLIC;
+        SQL
+      expected_output: "Outputs CREATE EXTENSION, CREATE TABLE, and REVOKE cleanly (not yet run on your host)."
+    - step: 3
+      title: "Insert 2 chained test rows and verify SHA-256 link"
+      command: |
+        ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_ledger_lab" <<'SQL'
+        INSERT INTO audit_chain(actor_id, action, redacted_payload, prev_hash, row_hash)
+        VALUES ('u-lab1','PAY_INIT','{"ref":"TX-101","amount_cents":5000}'::jsonb,'GENESIS',
+          encode(digest('GENESIS|u-lab1|PAY_INIT|{"ref":"TX-101","amount_cents":5000}','sha256'),'hex'));
+        SELECT seq_id, left(prev_hash,10) AS prev, left(row_hash,10) AS hash FROM audit_chain ORDER BY seq_id;
+        SQL
+      expected_output: "Inserts row 1 and prints seq_id = 1 with prev = GENESIS and 10-char hex hash prefix (not yet run on your host)."
+  verification:
+    command: |
+      ssh labuser@192.168.122.21 "psql -d meridian_ledger_lab -c '\dp audit_chain'"
+    expected_output: "Shows PUBLIC has no UPDATE, DELETE, or TRUNCATE privileges on audit_chain (not yet run on your host)."
+  rollback:
+    command: |
+      ssh labuser@192.168.122.21 "psql -d meridian_ledger_lab -c 'DROP TABLE IF EXISTS audit_chain;'"
+    note: "Removes only the disposable lab table inside meridian_ledger_lab."
+  injected_fault:
+    title: "Implicit Flow, Plain PKCE & Raw PAN Logged"
+    broken_snippet: |
+      GET /authorize?response_type=token&client_id=mobile&code_challenge_method=plain
+      INSERT INTO audit_chain(actor_id, action, redacted_payload, prev_hash, row_hash)
+      VALUES ('u-42', 'CARD_PAY', '{"pan":"4111-1111-1111-1111","cvv":"123"}', ...);
+    symptom: "A PCI DSS / security audit flags three critical violations simultaneously."
+    diagnosis_prompt: "Identify all three violations in the snippet above and state the fix for each."
+    fix: "(1) `response_type=token` uses deprecated implicit flow — replace with `response_type=code`. (2) `code_challenge_method=plain` exposes the verifier — enforce `S256`. (3) Logging raw PAN and CVV breaks PCI DSS v4.0.1 sensitive data rules — redact/tokenize before writing audit logs."
+
+practical:
+  title: "Auth & Audit Design Checklist for Mobile Payments API"
+  brief: "Nordic Meridian Bank launches a mobile payments API that authenticates users via OAuth and records privileged transfers in PostgreSQL. Produce a concise security specification defining the OAuth grant/PKCE flow, token lifetime/rotation rules, audit log field allowlist (what IS and IS NOT logged), hash-chain verification algorithm, and off-host sealing strategy. Do NOT use step-by-step hints."
+  constraints:
+    - "Must align with RFC 9700 / RFC 7636 and PCI DSS v4.0.1 logging principles."
+    - "Must survive a compromised app-tier DB role trying to wipe its own trail."
+    - "No real secrets, PANs, or unverified legal deadlines."
+  deliverables:
+    - "OAuth 2.1 + PKCE (`S256`) sequence rules and forbidden flows list."
+    - "Audit table allowlist/denylist table."
+    - "Tamper-detection verification rule plus off-host chain-tip anchoring."
+  rubric:
+    - criterion: "Authorization Code + PKCE (`S256`) enforced; implicit flow & `plain` explicitly rejected"
+      points: 25
+    - criterion: "Short-lived access tokens + refresh token rotation / reuse detection"
+      points: 15
+    - criterion: "Explicit allowlist & strict denylist (no PAN, CVV, passwords, bearer tokens, verifiers)"
+      points: 25
+    - criterion: "Append-only DB privileges + deterministic SHA-256 chain formula (`prev_hash || payload`)"
+      points: 20
+    - criterion: "Off-host WORM / signed chain-tip anchoring defeating DB-superuser rewrite"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. OAuth 2.1 + PKCE Rules**
+    - Grant: `response_type=code` ONLY with exact pre-registered redirect URIs.
+    - Reject `response_type=token` (implicit), password grant, and `code_challenge_method=plain`.
+    - Require `code_challenge_method=S256` with CSPRNG verifier (43–128 chars).
+    - Tokens: short-lived access token (e.g., 5–15 min); rotating single-use refresh tokens with reuse detection revoking the token family.
+
+    **2. Audit Log Allowlist vs Denylist**
+    - *Allow*: `seq_id`, `utc_ts`, `actor_id`, `role`, `action`, `resource_id`, `outcome`, `source_ip`, `prev_hash`, `row_hash`.
+    - *Forbid*: full PAN, CVV/CVC, PIN, password hashes, raw JWT/bearer tokens, PKCE verifier, private keys.
+
+    **3. Append-Only Hash Chain & Off-Host Seal**
+    - `REVOKE UPDATE, DELETE, TRUNCATE ON audit_chain FROM PUBLIC, app_role;`
+    - Formula: `row_hash = sha256(prev_hash || '|' || actor_id || '|' || action || '|' || canonical_json(redacted_payload))` (row 1 uses `prev_hash = 'GENESIS'`).
+    - Scheduled verifier recomputes every row sequentially and compares against the latest signed chain-tip shipped hourly to an isolated WORM audit collector (TCP `6514` TLS 1.3).
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L203-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "PKCE Method"
+      prompt: "Which PKCE challenge method MUST banking apps enforce?"
+      options:
+        - "S256 (SHA-256 hash of the verifier)"
+        - "plain"
+        - "base64-only"
+        - "none"
+      correct_index: 0
+      explanation: "Only `S256` hides the raw verifier during the authorization redirect."
+    - id: "L203-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "RFC 9700"
+      prompt: "Which legacy OAuth 2.0 flow does RFC 9700 explicitly deprecate because tokens leak in URLs?"
+      options:
+        - "Implicit flow (`response_type=token`)"
+        - "Authorization Code + PKCE"
+        - "mTLS client auth"
+        - "TLS 1.3"
+      correct_index: 0
+      explanation: "Tokens must never appear directly in browser URL fragments."
+    - id: "L203-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Hash Chain Link"
+      prompt: "What makes a hash-chained audit table tamper-evident?"
+      options:
+        - "Each row's SHA-256 hash includes the previous row's hash, so altering any past row breaks every following link"
+        - "Sorting rows alphabetically"
+        - "Using FLOAT timestamps"
+        - "Turning off backups"
+      correct_index: 0
+      explanation: "Any silent edit or deletion causes a deterministic hash mismatch."
+    - id: "L203-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Stolen Auth Code"
+      prompt: "An attacker intercepts an authorization code on a mobile redirect URL. Why can't they redeem it with PKCE `S256`?"
+      options:
+        - "They do not know the secret code verifier stored locally inside the legitimate client"
+        - "Auth codes are 100 MB long"
+        - "SHA-256 blocks mobile phones"
+        - "The server never checks the verifier"
+      correct_index: 0
+      explanation: "The auth server hashes the presented verifier and confirms it matches the original `code_challenge`."
+    - id: "L203-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "PCI Redaction"
+      prompt: "A developer asks to store full card PAN and CVV in `audit_chain` 'just for debugging'. What is the right answer?"
+      options:
+        - "Reject immediately — log only safe references/tokens; never store CVV or raw PAN in audit logs"
+        - "Allow it in plain JSON"
+        - "Store it in the HTTP URL instead"
+        - "Allow it on Fridays"
+      correct_index: 0
+      explanation: "PCI DSS v4.0.1 strictly forbids keeping sensitive authentication data like CVV after authorization."
+    - id: "L203-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "DB Superuser Rewrite"
+      prompt: "A rogue DB superuser alters Row 2 AND recomputes `row_hash` for Rows 2..500. What catches this attack?"
+      options:
+        - "Comparing the DB's latest chain tip against previously shipped signed tips stored in an isolated WORM collector"
+        - "Nothing can ever catch it"
+        - "Dropping the primary key"
+        - "Enabling `plain` PKCE"
+      correct_index: 0
+      explanation: "Off-host immutable anchoring defeats local history rewriting."
+    - id: "L203-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Append-Only Grants"
+      prompt: "Which PostgreSQL command stops the normal `PUBLIC` role from erasing rows in `audit_chain`?"
+      options:
+        - "REVOKE UPDATE, DELETE, TRUNCATE ON audit_chain FROM PUBLIC;"
+        - "GRANT ALL ON audit_chain TO PUBLIC;"
+        - "DROP TABLE audit_chain;"
+        - "VACUUM FULL audit_chain;"
+      correct_index: 0
+      explanation: "Audit tables should only accept `INSERT` and authorized `SELECT`."
+    - id: "L203-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Hash Mismatch"
+      prompt: "Your nightly verifier reports Row #42's computed hash matches, but Row #43's `prev_hash` does not match Row #42's `row_hash`. What happened?"
+      options:
+        - "A row was altered, deleted, or inserted out of order between #42 and #43 — open an immediate security incident"
+        - "Disk defragmentation sped up the DB"
+        - "Python changed colors"
+        - "Ignore it and truncate the table"
+      correct_index: 0
+      explanation: "Chain breaks signal potential tampering or race-condition serialization bugs."
+    - id: "L203-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "pgcrypto Missing"
+      prompt: "Running `digest(...)` in PostgreSQL prints `function digest(text, unknown) does not exist`. What fixes it?"
+      options:
+        - "Run `CREATE EXTENSION IF NOT EXISTS pgcrypto;` inside the target lab database"
+        - "Reboot the Ubuntu host"
+        - "Switch to `plain` PKCE"
+        - "Disable TLS"
+      correct_index: 0
+      explanation: "PostgreSQL's `digest()` function comes from the `pgcrypto` extension."
+    - id: "L203-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Verifier Padding"
+      prompt: "Your PKCE `S256` challenge fails strict server validation because it contains `=` signs. Why?"
+      options:
+        - "RFC 7636 requires Base64URL encoding WITHOUT trailing `=` padding"
+        - "SHA-256 only accepts spaces"
+        - "Challenges must be uppercase hex"
+        - "The verifier must be 4 chars"
+      correct_index: 0
+      explanation: "Use `.rstrip(b'=')` after `urlsafe_b64encode`."
+
+    - id: "L203-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "PKCE Acronym"
+      prompt: "What does PKCE stand for?"
+      options:
+        - "Proof Key for Code Exchange"
+        - "Public Key Certificate Encryption"
+        - "Payment Kernel Control Engine"
+        - "Private Key Copy Export"
+      correct_index: 0
+      explanation: "PKCE (RFC 7636) binds the token request to the original authorization request."
+    - id: "L203-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "GENESIS Row"
+      prompt: "Why does Row 1 of a hash-chained audit table use a fixed `prev_hash` like `'GENESIS'`?"
+      options:
+        - "Because no earlier row exists yet, giving the verifier a known deterministic starting anchor"
+        - "To bypass encryption"
+        - "To make the table writable"
+        - "To skip timestamps"
+      correct_index: 0
+      explanation: "Every chain needs a clearly defined initial seed value."
+    - id: "L203-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "WORM Meaning"
+      prompt: "What does WORM stand for in audit-log archiving?"
+      options:
+        - "Write Once, Read Many"
+        - "Write Over, Reset Memory"
+        - "Web OAuth Redirect Mode"
+        - "Wide Open Read Map"
+      correct_index: 0
+      explanation: "WORM storage blocks silent deletion or editing for a locked retention period."
+    - id: "L203-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Redirect URI"
+      prompt: "Why should an OAuth server require EXACT string matching on `redirect_uri`?"
+      options:
+        - "To prevent attackers from swapping wildcards to steal authorization codes"
+        - "To speed up DNS"
+        - "To shorten cookies"
+        - "To disable HTTPS"
+      correct_index: 0
+      explanation: "RFC 9700 forbids loose prefix/wildcard redirect matching."
+    - id: "L203-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Refresh Rotation"
+      prompt: "An already-used refresh token is replayed 20 minutes later. What should a hardened bank auth server do?"
+      options:
+        - "Reject it AND revoke the entire token family as a likely theft signal"
+        - "Issue 10 new tokens silently"
+        - "Extend expiry to 5 years"
+        - "Ignore it"
+      correct_index: 0
+      explanation: "Refresh-token reuse detection limits damage from stolen sessions."
+    - id: "L203-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Confidential Client PKCE"
+      prompt: "Our backend server already has a client secret. Should it STILL use PKCE (`S256`)?"
+      options:
+        - "Yes — RFC 9700 recommends PKCE for all authorization-code clients for defense-in-depth"
+        - "No — PKCE breaks servers"
+        - "Only on Sundays"
+        - "Only without TLS"
+      correct_index: 0
+      explanation: "PKCE protects against authorization-code injection even on confidential clients."
+    - id: "L203-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Token Logging"
+      prompt: "An HTTP reverse proxy logs full query strings including `?code=...&state=...` in plaintext world-readable logs. What is the risk?"
+      options:
+        - "Info disclosure / token hijack risk — redact sensitive query parameters and restrict log ACLs"
+        - "No risk at all"
+        - "Better SEO"
+        - "Faster backups"
+      correct_index: 0
+      explanation: "Protect authorization codes and tokens everywhere, including proxy logs."
+    - id: "L203-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Canonical JSON"
+      prompt: "Why can hash verification falsely fail if JSON keys change order (`{\"a\":1,\"b\":2}` vs `{\"b\":2,\"a\":1}`)?"
+      options:
+        - "SHA-256 hashes exact bytes — serialize canonical/fixed-order text (or hash the exact stored text column)"
+        - "SHA-256 ignores letters"
+        - "PostgreSQL deletes random keys"
+        - "JSON cannot be hashed"
+      correct_index: 0
+      explanation: "Always hash a deterministic, canonical byte representation."
+    - id: "L203-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Concurrent Inserts"
+      prompt: "Two concurrent transactions read the same latest `row_hash` and both insert Row N+1 pointing to it. How do you prevent forks?"
+      options:
+        - "Serialize chain appends with a lock (e.g., advisory lock) or compute chain batches sequentially in one writer"
+        - "Ignore forks"
+        - "Drop `prev_hash`"
+        - "Use FLOAT seq_id"
+      correct_index: 0
+      explanation: "A single linear chain requires serialized `prev_hash` assignment."
+    - id: "L203-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup Lab Table"
+      prompt: "Which command removes the `LES-203` lab table cleanly?"
+      options:
+        - "DROP TABLE IF EXISTS audit_chain; (inside meridian_ledger_lab on ea-lab-pg01)"
+        - "DROP DATABASE meridian_ledger_lab;"
+        - "rm -rf /var/lib/postgresql"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Drop only the disposable `audit_chain` table created for this drill."

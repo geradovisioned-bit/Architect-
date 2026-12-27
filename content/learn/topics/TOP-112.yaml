@@ -1,0 +1,405 @@
+schema_version: "1.0"
+id: "TOP-112"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Crypto & PKI"
+title: "HSM Key Custody, PKCS#11 & Threat Modeling"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Explain why banks protect signing keys inside HSMs rather than disk files, describe the PKCS#11 API and dual-custody ceremonies, and practice an honest software token workflow using SoftHSMv2."
+  prerequisites:
+    - "Completed TOP-110 (internal Root CA / Issuing CA PKI)."
+    - "Basic understanding of signing, hashing, and Linux file permissions."
+  why_bank_cares: "A single stolen Root CA key or payment-signing key breaks trust across the entire bank. Plaintext `.key` files on disk get copied into VM snapshots, backups, and support bundles. HSMs (Hardware Security Modules) physically resist extraction so the private key never leaves the module."
+  concepts:
+    - heading: "1. What an HSM does"
+      body: "An HSM is a hardened, tamper-resistant security computer built solely to generate, store, and use cryptographic keys. Instead of your app reading a private key file into RAM, your app sends a digest (hash) INTO the HSM. The HSM signs it internally and sends only the signature back."
+    - heading: "2. Non-extractable keys (`CKA_EXTRACTABLE = FALSE`)"
+      body: "Keys generated inside a banking HSM are flagged non-extractable. Even a root Linux administrator cannot copy the raw key bytes out over SSH. Standards such as FIPS 140-3 define independent validation levels for hardware modules `[UNVERIFIED exact bank tier requirements by EU member state]`."
+    - heading: "3. PKCS#11 — the shared API"
+      body: "PKCS#11 (Cryptoki) is the standard C API applications use to talk to HSMs and smart cards across vendors. That lets your CA software or payment gateway swap between HSM vendors (or use SoftHSMv2 in dev labs) without rewriting app logic."
+    - heading: "4. Dual custody and key ceremonies"
+      body: "No single employee should ever control a Root CA key alone. Banks use **dual custody / M-of-N quorum** (for example, 2 of 3 trusted security officers each holding one smart-card share) to initialize keys, authorize backups, and log every action with witnesses."
+    - heading: "5. Threat modeling key storage honestly"
+      body: "SoftHSMv2 is a great free **software simulator** for learning PKCS#11 commands offline. Never pretend SoftHSMv2 provides hardware tamper resistance — it still stores encrypted token files on disk. Always state clearly in design docs what is lab simulation vs production HSM."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Root CA Key Ceremony Design"
+    scenario: "The bank replaces an aging offline Root CA with a new HSM-backed Root CA requiring quorum approval."
+    steps:
+      - "Step 1: Convene 3 key custodians (2-of-3 quorum) plus 1 independent auditor in a locked ceremony room with a written script."
+      - "Step 2: Initialize the HSM partition, create Officer PINs/smart-card shares separately so no single person knows 2 shares."
+      - "Step 3: Generate the Root CA ECDSA key pair directly inside the HSM with `CKA_EXTRACTABLE = FALSE`."
+      - "Step 4: Sign only the Issuing CA CSR inside the HSM, export the public certificate, and seal encrypted quorum-split HSM backup tokens in separate safes."
+      - "Step 5: Sign the ceremony log, verify hash digests, and store the Root HSM offline until the next Issuing CA renewal."
+  diagram_path: "diagrams/top-112-hsm-pkcs11.svg"
+  diagram_caption: "Figure 1: Plaintext private key files on disk vs HSM / PKCS#11 boundary where signing happens inside the module and keys remain non-extractable."
+  common_mistakes:
+    - "Storing Root CA private keys as unencrypted `.pem` files on a normal VM included in daily backups."
+    - "Assuming SoftHSMv2 offers real physical tamper protection (it is a software lab simulator only)."
+    - "Giving one single sysadmin full HSM Security Officer AND Crypto User PINs (breaks dual custody)."
+    - "Skipping backup recovery drills — discovering years later that quorum backup tokens cannot be read."
+    - "Hardcoding HSM user PINs inside source code or Git repositories."
+  key_terms:
+    - "TERM-FIPS-140-3"
+    - "TERM-HSM"
+    - "TERM-KEY-CUSTODY"
+    - "TERM-PKCS11"
+    - "TERM-SOFTHSM"
+  summary:
+    - "Bring data to sign INTO the HSM; never export private key bytes to app servers."
+    - "Use PKCS#11 as a vendor-neutral API and enforce `CKA_EXTRACTABLE = FALSE`."
+    - "Protect Root keys with dual custody (M-of-N quorum) and witnessed ceremonies."
+    - "Treat SoftHSMv2 strictly as an offline PKCS#11 learning tool, never as a production HSM."
+  sources:
+    - title: "OASIS PKCS#11 Cryptographic Token Interface Specification"
+      url: "https://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/os/pkcs11-base-v2.40-os.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "NIST FIPS 140-3 Cryptographic Module Validation Program"
+      url: "https://csrc.nist.gov/projects/cryptographic-module-validation-program"
+      status: "Verified"
+      cost: "Free"
+    - title: "SoftHSMv2 Open-Source PKCS#11 Simulator (check Ubuntu 24.04 package version locally)"
+      url: "https://github.com/opendnssec/SoftHSMv2"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Prepare an isolated PKCS#11 threat-model & SoftHSMv2 dry-run checklist inside `/tmp/hsm_lab` (optional apt install of `softhsm2` and `opensc` only if you choose to run it inside a KVM guest)."
+  time_needed: "60 minutes (isolated threat matrix + optional SoftHSMv2 token test + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS KVM guest `ea-lab-pg01` (keep host clean)."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "Optional inside KVM guest: `softhsm2`, `opensc` (`pkcs11-tool`) — verify exact package versions locally `[UNVERIFIED]`"
+  isolation_warning: "If installing `softhsm2`, install it inside a disposable KVM guest ONLY, never as a production key store. Delete `/tmp/hsm_lab` afterward."
+  setup:
+    - "Create `/tmp/hsm_lab` with `chmod 700`."
+    - "Decide whether to run the optional `softhsm2-util` steps or complete the dry-run custody worksheet offline."
+  steps:
+    - step: 1
+      title: "Create isolated SoftHSM2 config pointing strictly to /tmp/hsm_lab/tokens"
+      command: |
+        mkdir -p /tmp/hsm_lab/tokens && chmod 700 /tmp/hsm_lab
+        cat <<'CONF' > /tmp/hsm_lab/softhsm2.conf
+        directories.tokendir = /tmp/hsm_lab/tokens
+        objectstore.backend = file
+        log.level = WARNING
+        CONF
+      expected_output: "Creates isolated config pointing tokendir to /tmp/hsm_lab/tokens (not yet run on your host)."
+    - step: 2
+      title: "Initialize a disposable test token (requires softhsm2 inside KVM guest)"
+      command: |
+        SOFTHSM2_CONF=/tmp/hsm_lab/softhsm2.conf softhsm2-util --init-token --free --label "meridian-lab" --pin 123456 --so-pin 654321
+      expected_output: "Prints 'The token has been initialized and is reassigned to slot ...' (not yet run on your host — requires softhsm2 package)."
+    - step: 3
+      title: "List token slots to verify non-host storage"
+      command: "SOFTHSM2_CONF=/tmp/hsm_lab/softhsm2.conf softhsm2-util --show-slots"
+      expected_output: "Displays slot details with Label 'meridian-lab' stored under /tmp/hsm_lab/tokens (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/hsm_lab/softhsm2.conf /tmp/hsm_lab/tokens"
+    expected_output: "Confirms token artifacts stayed strictly inside /tmp/hsm_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/hsm_lab"
+    note: "Removes the isolated config and disposable lab token files."
+  injected_fault:
+    title: "Single Admin Holds Both Security Officer PIN & Key Backup"
+    broken_snippet: |
+      # Key custody note:
+      # "Lead sysadmin Alice holds HSM SO PIN, User PIN, and full VM backup of ca.key."
+    symptom: "Audit immediately flags a critical segregation-of-duties finding: one insider or phished laptop can forge bank certificates or tamper with signing keys undetected."
+    diagnosis_prompt: "Identify the two custody flaws and describe the minimum quorum redesign."
+    fix: "(1) Single-person control breaks dual custody. Split officer/user roles across separate individuals using M-of-N quorum (e.g., 2-of-3 officers) with independent ceremony witnessing. (2) A plaintext VM backup of `ca.key` defeats HSM protection; store only HSM-wrapped quorum-split backup tokens."
+
+practical:
+  title: "Key Custody & Threat-Model Memo (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank plans to store its fictional instant-payment message-signing key either (A) as a chmod-600 PEM file on the payment server disk or (B) inside a dual-custody HSM accessed via PKCS#11. Write a concise 1-page decision memo covering threats, mitigations, dual-custody roles, honest cost/complexity trade-offs, and why SoftHSMv2 is acceptable ONLY in dev/test. Do NOT use step-by-step hints."
+  constraints:
+    - "Identify at least 3 concrete threats against disk-based PEM keys."
+    - "Enforce segregation of duties (no single role holds full custody)."
+    - "State clearly what SoftHSMv2 can and cannot guarantee."
+  deliverables:
+    - "Threat table (disk PEM vs HSM + PKCS#11)."
+    - "Quorum & role separation model (Security Officer, Key Custodians, Auditor, App Service)."
+    - "Short backup/recovery rule protecting against permanent key loss."
+  rubric:
+    - criterion: "Lists 3+ real threats to disk PEM keys (backup leak, snapshot copy, root/malware exfiltration)"
+      points: 20
+    - criterion: "Clearly explains PKCS#11 non-extractable boundary (`CKA_EXTRACTABLE = FALSE`)"
+      points: 25
+    - criterion: "Defines clear dual-custody / M-of-N quorum separating officer, custodian, and auditor duties"
+      points: 25
+    - criterion: "Honestly contrasts SoftHSMv2 (lab API simulation) vs production FIPS 140-3 HSMs"
+      points: 15
+    - criterion: "Includes periodic backup recovery drill and audit logging"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **Recommendation:** Option B — FIPS 140-3 validated HSM accessed via PKCS#11 with `CKA_EXTRACTABLE = FALSE`.
+
+    **Threats to Disk PEM (Option A):**
+    1. Silent copy via VM snapshots, backups, or disk cloning.
+    2. Root shell or app RCE reading `/etc/keys/sign.key` straight into memory and exfiltrating it.
+    3. Undetected reuse after departure of a former administrator who kept a copy.
+
+    **Dual Custody Model:**
+    - **Key Custodians (3 people, 2-of-3 quorum):** Authorize Root/backup ceremonies.
+    - **Independent Auditor:** Witnesses and signs immutable ceremony logs; holds NO PIN shares.
+    - **Application Role:** Signs hashes over PKCS#11 only; cannot export keys or alter policy.
+
+    **Backup Rule:** Store encrypted HSM-wrapped backup shares across physically separated safes and run an annual restore test into a spare module.
+
+    **SoftHSMv2 Boundary:** SoftHSMv2 is free and ideal for testing PKCS#11 client code in KVM labs, yet it stores software token files on disk — never use it to satisfy production bank key custody controls.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T112-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "HSM Purpose"
+      prompt: "What is the main security rule of an HSM (Hardware Security Module)?"
+      options:
+        - "Data to sign enters the HSM, signing happens inside, and the private key never leaves"
+        - "Private keys are emailed to every app server"
+        - "Keys are stored in plaintext CSV"
+        - "HSMs replace firewalls"
+      correct_index: 0
+      explanation: "Keeping private keys inside tamper-resistant hardware stops silent key copying."
+    - id: "T112-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "PKCS#11"
+      prompt: "What role does PKCS#11 serve?"
+      options:
+        - "A vendor-neutral standard API allowing apps to talk to HSMs and tokens"
+        - "A SQL database index"
+        - "An IPv4 routing protocol"
+        - "An HTML template language"
+      correct_index: 0
+      explanation: "PKCS#11 (Cryptoki) abstracts cryptographic token vendors cleanly."
+    - id: "T112-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Non-Extractable"
+      prompt: "What does `CKA_EXTRACTABLE = FALSE` prevent?"
+      options:
+        - "Exporting the raw private key bytes outside the HSM"
+        - "Verifying signatures"
+        - "Generating hashes"
+        - "Logging timestamps"
+      correct_index: 0
+      explanation: "Ensures keys stay locked inside the cryptographic module."
+    - id: "T112-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "SoftHSM Limit"
+      prompt: "A project team proposes running SoftHSMv2 in production to save money on hardware HSMs. How should an architect respond?"
+      options:
+        - "Reject it for production key custody — SoftHSMv2 is a software simulator storing files on disk with no hardware tamper resistance"
+        - "Approve immediately as identical to FIPS hardware"
+        - "Tell them to remove PINs too"
+        - "Store the tokens in Git"
+      correct_index: 0
+      explanation: "Be honest: SoftHSMv2 is for testing PKCS#11 integration, not production hardware protection."
+    - id: "T112-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Dual Custody"
+      prompt: "What does a 2-of-3 quorum key ceremony protect against?"
+      options:
+        - "One single administrator acting maliciously or losing one share permanently"
+        - "Network packet loss"
+        - "Slow SQL queries"
+        - "DST clock jumps"
+      correct_index: 0
+      explanation: "2-of-3 resists both single-person abuse and loss of one custodian share."
+    - id: "T112-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Backup Risk"
+      prompt: "Why is `chmod 600 ca.key` on a normal VM still risky for a bank's Root CA?"
+      options:
+        - "VM snapshots, backups, and root compromise can silently copy the raw key file"
+        - "chmod 600 is world-readable"
+        - "Linux ignores chmod on .key files"
+        - "It slows TCP"
+      correct_index: 0
+      explanation: "File permissions do not protect against backups or root-level exfiltration."
+    - id: "T112-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "PIN Hygiene"
+      prompt: "Where should an HSM user PIN NOT be placed?"
+      options:
+        - "Hardcoded inside source code or committed to Git"
+        - "Protected secret injection / HSM smart-card quorum"
+        - "Rotated custody vault"
+        - "None of the above"
+      correct_index: 0
+      explanation: "Never embed cryptographic PINs or secrets in code repos."
+    - id: "T112-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Untested Backups"
+      prompt: "A bank keeps HSM backup tokens locked in a vault for 5 years without ever testing recovery. What risk does that create?"
+      options:
+        - "When the primary HSM dies, damaged tokens or forgotten procedures can cause permanent loss of the Root key"
+        - "No risk at all"
+        - "Faster signing"
+        - "Smaller CRLs"
+      correct_index: 0
+      explanation: "Untested backups are assumptions — rehearse restoration safely."
+    - id: "T112-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Wrong Env Var"
+      prompt: "Running `softhsm2-util --show-slots` without `SOFTHSM2_CONF=/tmp/hsm_lab/softhsm2.conf` fails to show your `meridian-lab` token. Why?"
+      options:
+        - "It looked in the system default tokendir instead of `/tmp/hsm_lab/tokens`"
+        - "The key expired"
+        - "PKCS#11 deleted it"
+        - "TLS broke"
+      correct_index: 0
+      explanation: "Point `SOFTHSM2_CONF` explicitly to keep lab tokens isolated."
+    - id: "T112-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Segregation of Duties"
+      prompt: "An auditor should attend a key ceremony to witness logs. Should the auditor also hold one of the HSM PIN shares?"
+      options:
+        - "No — auditors verify independently and must not hold operational key-custody shares"
+        - "Yes, give them all 3 shares"
+        - "Yes, email it"
+        - "Skip the auditor"
+      correct_index: 0
+      explanation: "Separating oversight from custody prevents conflicts of interest."
+
+    - id: "T112-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "FIPS 140-3"
+      prompt: "What does NIST FIPS 140-3 validate?"
+      options:
+        - "Security requirements and independent testing of cryptographic modules (like HSMs)"
+        - "SQL indexing rules"
+        - "HTTP status codes"
+        - "Linux filesystem speed"
+      correct_index: 0
+      explanation: "FIPS 140-3 defines assurance standards for cryptographic hardware/software modules."
+    - id: "T112-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Split Knowledge"
+      prompt: "What does 'split knowledge' mean in banking key custody?"
+      options:
+        - "Dividing secret control across multiple people so no single person knows the whole secret"
+        - "Publishing keys on a wiki"
+        - "Storing passwords in two folders on one laptop"
+        - "Sharing PINs on chat"
+      correct_index: 0
+      explanation: "Multiple independent custodians must combine shares to authorize sensitive operations."
+    - id: "T112-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "SoftHSMv2"
+      prompt: "What is SoftHSMv2 best used for?"
+      options:
+        - "Free offline lab development and testing of PKCS#11 integrations"
+        - "Replacing banking Root CA hardware HSMs"
+        - "Blocking DDoS attacks"
+        - "Routing network namespaces"
+      correct_index: 0
+      explanation: "Use SoftHSMv2 strictly for learning and automated CI/lab testing."
+    - id: "T112-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Vendor Lock-In"
+      prompt: "How does coding against PKCS#11 help a bank manage vendor lock-in?"
+      options:
+        - "Applications can migrate between compliant HSM vendors without rewriting crypto logic"
+        - "It makes hardware free"
+        - "It skips key ceremonies"
+        - "It turns off audit logging"
+      correct_index: 0
+      explanation: "Standard interfaces support vendor exit strategies."
+    - id: "T112-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Performance Bottleneck"
+      prompt: "An app opens a brand-new HSM PKCS#11 session for every single HTTP request and times out under peak load. What pattern helps?"
+      options:
+        - "Pool persistent authenticated PKCS#11 sessions safely and size HSM TPS capacity"
+        - "Export the key to disk"
+        - "Disable signing"
+        - "Remove TLS"
+      correct_index: 0
+      explanation: "Session pooling keeps signing latency predictable while keys stay inside hardware."
+    - id: "T112-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Physical Threat"
+      prompt: "What happens if an attacker physically pries open a certified hardware HSM?"
+      options:
+        - "Tamper-response circuitry detects intrusion and zeroizes (erases) stored keys"
+        - "It prints the keys on paper"
+        - "It emails backups"
+        - "Nothing happens"
+      correct_index: 0
+      explanation: "Active tamper detection erases secrets on physical attack."
+    - id: "T112-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Off-Site Storage"
+      prompt: "Where should 2-of-3 quorum HSM backup shares be kept?"
+      options:
+        - "In separate physically secured safes / locations under different custodians"
+        - "All three taped under one keyboard"
+        - "In a shared cloud drive"
+        - "On `/tmp`"
+      correct_index: 0
+      explanation: "Physical separation prevents losing all shares in one incident or insider event."
+    - id: "T112-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "PIN Lockout"
+      prompt: "A worker retries a wrong HSM PIN 1,000 times in a loop and locks the token slot. What preventive rule helps?"
+      options:
+        - "Fail fast on auth errors without blind retries and alert ops immediately"
+        - "Remove the PIN"
+        - "Retry faster"
+        - "Use `123456` forever"
+      correct_index: 0
+      explanation: "Blind retry loops trip hardware lockout thresholds during config bugs."
+    - id: "T112-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Log Tampering"
+      prompt: "If an HSM signs 10,000 unexpected messages overnight, what should let investigators see who called it?"
+      options:
+        - "Tamper-evident audit logs recording timestamp, calling identity, key label, and operation (never raw secrets)"
+        - "Browser history"
+        - "Guessing"
+        - "Clearing logs"
+      correct_index: 0
+      explanation: "Strong audit trails support DORA incident investigations."
+    - id: "T112-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "Which command removes the temporary SoftHSM2 lab files?"
+      options:
+        - "rm -rf /tmp/hsm_lab"
+        - "sudo rm -rf /var/lib/softhsm"
+        - "sudo reboot"
+        - "nft flush ruleset"
+      correct_index: 0
+      explanation: "Remove only `/tmp/hsm_lab`."

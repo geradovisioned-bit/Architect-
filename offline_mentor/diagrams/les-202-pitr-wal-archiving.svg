@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="l202-title l202-desc">
+  <title id="l202-title">Point-in-Time Recovery (PITR) Timeline with WAL Archiving</title>
+  <desc id="l202-desc">Timeline diagram illustrating a consistent base backup plus continuous off-host WAL segment archiving, enabling isolated restore to a named restore point just before a bad batch update.</desc>
+  <defs>
+    <marker id="arr202" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr202-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Point-in-Time Recovery (PITR) with Continuous WAL Archiving</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Replay WAL segments onto a base backup inside an isolated restore VM to stop right before bad data hits.</text>
+
+  <!-- Timeline axis -->
+  <line x1="48" y1="126" x2="772" y2="126" stroke="#0b3b66" stroke-width="3" marker-end="url(#arr202)"/>
+  <text x="768" y="114" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0b3b66">Time →</text>
+
+  <!-- Base backup node -->
+  <rect x="52" y="76" width="136" height="40" rx="5" fill="#0b3b66"/>
+  <text x="120" y="94" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#ffffff">Full Base Backup</text>
+  <text x="120" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#cbd5e1">02:00 UTC · pgBackRest</text>
+  <circle cx="120" cy="126" r="6" fill="#0b3b66"/>
+
+  <!-- WAL segments -->
+  <rect x="218" y="92" width="70" height="24" rx="3" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="253" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#0b3b66">WAL 001</text>
+  <rect x="298" y="92" width="70" height="24" rx="3" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="333" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#0b3b66">WAL 002</text>
+  <rect x="378" y="92" width="70" height="24" rx="3" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="413" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#0b3b66">WAL 003</text>
+
+  <!-- Named Restore Point -->
+  <line x1="482" y1="68" x2="482" y2="144" stroke="#047857" stroke-width="2.5" stroke-dasharray="4,2"/>
+  <rect x="424" y="148" width="146" height="36" rx="4" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="497" y="164" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#047857">Named Restore Point</text>
+  <text x="497" y="177" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#064e3b">pre_batch_20261227</text>
+
+  <!-- Bad Batch -->
+  <rect x="598" y="84" width="132" height="32" rx="4" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="664" y="104" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#991b1b">✗ Bad Batch (14:22)</text>
+  <circle cx="664" cy="126" r="6" fill="#b91c1c"/>
+
+  <!-- Off-host Immutable Repo -->
+  <rect x="52" y="206" width="320" height="72" rx="6" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.5" stroke-dasharray="5,3"/>
+  <text x="68" y="226" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#0b3b66">Off-Host Immutable Backup Repo</text>
+  <text x="68" y="244" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#334155">Separate disk/host from primary · Checksum verified</text>
+  <text x="68" y="260" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#475569">NEVER archive_command = '/bin/true'</text>
+
+  <path d="M 120 132 L 120 206" fill="none" stroke="#0b3b66" stroke-width="1.5" marker-end="url(#arr202)"/>
+  <path d="M 333 116 L 333 206" fill="none" stroke="#0b3b66" stroke-width="1.2" stroke-dasharray="3,2" marker-end="url(#arr202)"/>
+
+  <!-- Restore arrow -->
+  <line x1="372" y1="242" x2="444" y2="242" stroke="#047857" stroke-width="2" marker-end="url(#arr202-green)"/>
+  <text x="408" y="233" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#047857">Restore</text>
+
+  <!-- Isolated Restore VM -->
+  <rect x="448" y="206" width="344" height="72" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+  <text x="464" y="226" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#047857">Isolated Guest · ea-lab-restore01</text>
+  <text x="464" y="244" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#064e3b">1. Stop replay at pre_batch_20261227 &amp; promote</text>
+  <text x="464" y="260" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#064e3b">2. Verify net_cents = 0 &amp; record elapsed RTO</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#92400e">DORA Resilience Rule: An untested backup is not evidence — measure real RTO and prove ledger balance = 0 on every drill.</text>
+</svg>

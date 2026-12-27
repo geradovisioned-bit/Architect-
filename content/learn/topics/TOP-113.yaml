@@ -1,0 +1,414 @@
+schema_version: "1.0"
+id: "TOP-113"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "EA Basics"
+title: "C4 Context & Container Diagrams (Offline SVG)"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Draw clear, consistent C4 Level 1 (System Context) and Level 2 (Container) architecture diagrams as plain offline SVG files stored in Git, with explicit trust boundaries and labeled protocols."
+  prerequisites:
+    - "Basic understanding of the banking zones, APIs, databases, and queues from PH-1."
+    - "Familiarity with reading plain text/XML/SVG files in a Git repository."
+  why_bank_cares: "Messy 'boxes and arrows' slides confuse engineers, auditors, and regulators alike. No one knows which box is a database, which arrow uses mTLS vs HTTP, or where the network trust boundary sits. Clear C4 diagrams let an Architecture Review Board (ARB) spot security gaps in two minutes."
+  concepts:
+    - heading: "1. The four levels of the C4 model"
+      body: "C4 stands for Context, Containers, Components, and Code — like zooming into a map. **Level 1 (Context)** shows your whole system as one box surrounded by users and external systems. **Level 2 (Containers)** zooms inside that box to show deployable apps, workers, and databases. Start every banking design with Level 1 and Level 2."
+    - heading: "2. Every box needs three things"
+      body: "Never draw an unlabeled box. Give every box a **Name** (e.g., `Ledger DB`), a **Type / Role** (`[Container: PostgreSQL 17]` or `[External System]`), and a short **Responsibility** (`Stores immutable double-entry postings`)."
+    - heading: "3. Every arrow needs direction, action, and protocol"
+      body: "A bare line between two boxes tells nobody what flows across it. Add an arrowhead pointing from caller to receiver, a plain verb (`Posts transfer`), and the exact protocol/port (`[mTLS / TCP 8443]` or `[SQL / TCP 5432]`)."
+    - heading: "4. Draw explicit trust boundaries"
+      body: "Use a dashed rectangle to show security zones or system ownership (for example, `DMZ`, `Payments Zone`, `Core Ledger Zone`). A reviewer should see instantly whether an arrow crosses an internet boundary or jumps straight from DMZ to Core."
+    - heading: "5. Keep diagrams offline in Git as SVG"
+      body: "Cloud whiteboard links break when networks go dark or licenses expire. Plain SVG files render in every browser offline, stay crisp at any zoom level, diff cleanly in Git pull requests, and embed cleanly into PDFs and runbooks."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Reviewing the Existing Portfolio C4 SVG"
+    scenario: "Inspect `portfolio/diagrams/nordic-meridian-c4.svg` in this repository and check whether it satisfies C4 Level 1/2 hygiene rules."
+    steps:
+      - "Step 1: Locate the external people/systems (Retail Customer, Clearing Rail) outside the bank boundary."
+      - "Step 2: Trace inside the dashed boundary: API Gateway (DMZ) -> Payment Service (Payments Zone) -> Ledger DB (Core Zone)."
+      - "Step 3: Verify protocol labels exist on crossing arrows (`TLS 1.3`, `mTLS`, `5432`)."
+      - "Step 4: Confirm Outbox Relay links Ledger DB asynchronously to the external Clearing Rail (`pacs.008`)."
+      - "Step 5: Note one missing detail you would add for an ARB review (e.g., explicit key custody/HSM link or audit log collector)."
+  diagram_path: "diagrams/top-113-c4-diagrams.svg"
+  diagram_caption: "Figure 1: Combined C4 Level 1 Context and Level 2 Container view showing labeled actors, deployable units, protocols, and dashed trust boundaries."
+  common_mistakes:
+    - "Drawing unlabeled arrows with no direction or protocol."
+    - "Mixing Level 1 external banks, Level 2 containers, and Level 4 SQL classes randomly on one unreadable slide."
+    - "Using color alone to signal meaning without text tags (breaks grayscale PDF prints and colorblind readability)."
+    - "Storing architecture diagrams only in paid online slide tools with no offline SVG/source copy in Git."
+    - "Leaving out the system trust boundary line, hiding where external exposure begins."
+  key_terms:
+    - "TERM-C4-CONTAINER"
+    - "TERM-C4-CONTEXT"
+    - "TERM-C4-MODEL"
+    - "TERM-TRUST-BOUNDARY"
+  summary:
+    - "Use C4 Level 1 (Context) for stakeholders and Level 2 (Containers) for deployable systems."
+    - "Label every box with Name + Type/Tech + Purpose, and every arrow with Action + Protocol + Direction."
+    - "Show dashed trust boundaries and store crisp SVG files locally inside Git."
+  sources:
+    - title: "The C4 Model for Visualising Software Architecture (Simon Brown)"
+      url: "https://c4model.com/"
+      status: "Verified"
+      cost: "Free"
+    - title: "MDN Web Docs — SVG Element Reference"
+      url: "https://developer.mozilla.org/en-US/docs/Web/SVG"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Create and validate a clean offline C4 Container SVG file inside `/tmp/c4_lab` using Python's stdlib XML parser to verify zero broken tags, and compare it against `portfolio/diagrams/nordic-meridian-c4.svg`."
+  time_needed: "60 minutes (author minimal SVG + XML syntax check + checklist audit + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "Python 3.11+ (stdlib XML validation)"
+  isolation_warning: "Keep practice drafts inside `/tmp/c4_lab` so you do not overwrite the existing `portfolio/diagrams/nordic-meridian-c4.svg`."
+  setup:
+    - "Create `/tmp/c4_lab`."
+    - "Confirm `portfolio/diagrams/nordic-meridian-c4.svg` exists in the repository."
+  steps:
+    - step: 1
+      title: "Validate the existing portfolio C4 SVG as well-formed XML"
+      command: |
+        python3 -c "import xml.etree.ElementTree as ET; root=ET.parse('portfolio/diagrams/nordic-meridian-c4.svg').getroot(); print('Tag:', root.tag, 'Children:', len(list(root)))"
+      expected_output: "Prints SVG root tag and child element count with no XML syntax error (not yet run on your host)."
+    - step: 2
+      title: "Write a minimal standalone C4 Context SVG with title, desc, and boundary"
+      command: |
+        mkdir -p /tmp/c4_lab && cat <<'SVG' > /tmp/c4_lab/payments-context.svg
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220" width="640" height="220" role="img">
+          <title>Payments Context (Draft)</title>
+          <rect width="640" height="220" fill="#ffffff" stroke="#dce2ea"/>
+          <rect x="20" y="70" width="140" height="80" rx="6" fill="#0b3b66"/>
+          <text x="90" y="106" text-anchor="middle" fill="#fff" font-size="12" font-family="DejaVu Sans, sans-serif">Customer</text>
+          <text x="90" y="124" text-anchor="middle" fill="#cbd5e1" font-size="9" font-family="DejaVu Sans, sans-serif">[Person]</text>
+          <line x1="160" y1="110" x2="230" y2="110" stroke="#0b3b66" stroke-width="2"/>
+          <text x="195" y="102" text-anchor="middle" fill="#0b3b66" font-size="8" font-family="DejaVu Sans, sans-serif">TLS 1.3</text>
+          <rect x="230" y="55" width="180" height="110" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="2" stroke-dasharray="5,3"/>
+          <text x="320" y="104" text-anchor="middle" fill="#0b3b66" font-size="12" font-family="DejaVu Sans, sans-serif">Payments System</text>
+          <text x="320" y="122" text-anchor="middle" fill="#475569" font-size="9" font-family="DejaVu Sans, sans-serif">[Software System]</text>
+          <line x1="410" y1="110" x2="480" y2="110" stroke="#475569" stroke-width="2"/>
+          <text x="445" y="102" text-anchor="middle" fill="#475569" font-size="8" font-family="DejaVu Sans, sans-serif">pacs.008</text>
+          <rect x="480" y="70" width="140" height="80" rx="6" fill="#e2e8f0" stroke="#475569"/>
+          <text x="550" y="106" text-anchor="middle" fill="#0f172a" font-size="12" font-family="DejaVu Sans, sans-serif">Clearing Rail</text>
+          <text x="550" y="124" text-anchor="middle" fill="#475569" font-size="9" font-family="DejaVu Sans, sans-serif">[External System]</text>
+        </svg>
+        SVG
+      expected_output: "File /tmp/c4_lab/payments-context.svg written cleanly (not yet run on your host)."
+    - step: 3
+      title: "Verify your draft SVG parses cleanly and includes accessible title + protocol labels"
+      command: |
+        python3 -c "import xml.etree.ElementTree as ET; s=open('/tmp/c4_lab/payments-context.svg').read(); ET.fromstring(s); print('Valid SVG, bytes:', len(s), 'has TLS:', 'TLS 1.3' in s)"
+      expected_output: "Prints 'Valid SVG, bytes: ... has TLS: True' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/c4_lab/payments-context.svg"
+    expected_output: "Shows the standalone draft SVG exists in /tmp/c4_lab/ (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/c4_lab"
+    note: "Deletes only the disposable draft SVG folder."
+  injected_fault:
+    title: "Ambiguous Unlabeled 'Boxes and Lines' Diagram"
+    broken_snippet: |
+      [Web] --- [API] --- [DB] --- [Other]
+      # No direction arrows, no protocols, no tech stack, no trust boundary!
+    symptom: "During ARB security review, nobody can tell whether `[DB]` receives traffic directly from the internet, which protocol encrypts `[API] --- [Other]`, or whether `[Other]` is an external bank."
+    diagnosis_prompt: "List the 4 missing C4 elements needed to make this line readable by both engineers and auditors."
+    fix: "(1) Element type/tech (`[Container: PostgreSQL 17]`, `[External System]`). (2) Short purpose inside each box. (3) Directional arrows with action + exact protocol/port (`mTLS TCP 8443`, `SQL TCP 5432`). (4) Dashed trust boundaries grouping zones (DMZ, Payments, Core)."
+
+practical:
+  title: "C4 Container Spec for Audit Log Pipeline (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank adds an isolated Audit Log Collector (`meridian-audit`, TCP `6514` TLS syslog) receiving events from both Payments and Core Ledger, plus an encrypted WORM archive store. Produce a written C4 Level 2 Container specification (element list + directed relationship table + trust boundaries + legend) that any engineer could turn directly into an offline SVG. Do NOT use step-by-step hints."
+  constraints:
+    - "Every container must state Name, Type/Tech, Zone, and Responsibility."
+    - "Every relationship must state Source, Target, Action, Protocol, and Port."
+    - "Must work cleanly even when printed in black-and-white PDF."
+  deliverables:
+    - "Container table (at least 4 boxes including external auditor/archive boundary)."
+    - "Relationship table with direction + protocol + port."
+    - "Trust-boundary list and accessibility/print rule (no color-only meaning)."
+  rubric:
+    - criterion: "Complete Level 2 container inventory with Name, Type/Tech, Zone, and Responsibility"
+      points: 25
+    - criterion: "Every relationship includes direction, action verb, protocol, and port (`TLS 6514`, `SQL 5432`)"
+      points: 25
+    - criterion: "Explicit dashed trust boundaries separating DMZ, Payments, Core, and Audit"
+      points: 20
+    - criterion: "Includes forbidden path verification note (DMZ must NOT connect to Audit or Core)"
+      points: 15
+    - criterion: "Print/grayscale & offline SVG hygiene (`<title>`, `<desc>`, local fonts, zero CDN links)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Containers & External Actors**
+    - `Payment Service` — `[Container: App Service]` · Payments Zone · Processes transfers & emits audit events.
+    - `Ledger DB` — `[Container: PostgreSQL 17]` · Core Zone · Stores immutable double-entry postings.
+    - `Audit Collector` — `[Container: Syslog/TLS Receiver]` · Audit Zone · Receives & hashes append-only log streams.
+    - `WORM Archive` — `[Container: Object Lock Storage]` · Audit Zone · Retains logs immutably for statutory period.
+    - `Compliance Auditor` — `[Person: Read-Only]` · External/Internal Oversight · Queries verified audit exports.
+
+    **2. Directed Relationships**
+    - `Payment Service` -> `Ledger DB`: Writes postings (`SQL/mTLS`, TCP `5432`).
+    - `Payment Service` -> `Audit Collector`: Streams events (`Syslog over TLS 1.3`, TCP `6514`).
+    - `Ledger DB` -> `Audit Collector`: Streams DB audit logs (`Syslog over TLS 1.3`, TCP `6514`).
+    - `Audit Collector` -> `WORM Archive`: Writes hash-chained batches (`HTTPS/TLS 1.3`, TCP `443`).
+    - `Compliance Auditor` -> `WORM Archive`: Reads signed audit exports (`HTTPS/mTLS`, TCP `443`, read-only).
+
+    **3. Trust Boundaries & Print Rule**
+    Draw dashed boundaries around DMZ, Payments, Core, and Audit. Explicitly annotate `BLOCKED: DMZ -> Audit` and `BLOCKED: Audit -> Core:5432`. Use text labels alongside borders/fills plus SVG `<title>`/`<desc>` so diagrams remain clear in grayscale PDFs and offline browsers.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T113-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "C4 Levels"
+      prompt: "What are the 4 levels in the C4 model?"
+      options:
+        - "Context, Containers, Components, Code"
+        - "Cloud, Cache, CPU, Cable"
+        - "Create, Copy, Check, Commit"
+        - "Client, Core, Card, Cash"
+      correct_index: 0
+      explanation: "C4 zooms progressively from Context down to Code."
+    - id: "T113-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Context Diagram"
+      prompt: "Who is the main audience for a C4 Level 1 System Context diagram?"
+      options:
+        - "Both technical and non-technical stakeholders needing the big-picture boundary, users, and external systems"
+        - "Only SQL query optimizers"
+        - "Only kernel C programmers"
+        - "Only printer technicians"
+      correct_index: 0
+      explanation: "Context shows the whole system as one clear box with its external dependencies."
+    - id: "T113-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Container Meaning"
+      prompt: "In C4 terminology, what is a 'Container'?"
+      options:
+        - "A separately deployable/runnable app, API, worker, or database (NOT necessarily Docker!)"
+        - "Only a Kubernetes pod"
+        - "A shipping crate"
+        - "A CSS div"
+      correct_index: 0
+      explanation: "In C4, PostgreSQL, a web SPA, or a relay daemon are all Containers."
+    - id: "T113-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Arrow Hygiene"
+      prompt: "Which arrow label gives the BEST value during an architecture security review?"
+      options:
+        - "'connects'"
+        - "'Sends pacs.008 [mTLS / TCP 8443]'"
+        - "No label at all"
+        - "'data'"
+      correct_index: 1
+      explanation: "Action verb + exact protocol + port lets reviewers verify firewall and encryption controls."
+    - id: "T113-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Offline SVG"
+      prompt: "Why store architecture diagrams as plain SVG files in Git instead of only links to a paid web whiteboard?"
+      options:
+        - "Works offline, scales sharply in PDFs, versions cleanly alongside code/ADRs, and has zero vendor lock-in"
+        - "SVGs run SQL queries"
+        - "SVGs encrypt traffic"
+        - "Whiteboards cannot draw rectangles"
+      correct_index: 0
+      explanation: "Docs-as-code keeps architecture diagrams accessible and auditable offline."
+    - id: "T113-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Grayscale Print"
+      prompt: "An auditor prints your C4 PDF in black and white. How do you ensure meaning is NOT lost?"
+      options:
+        - "Add explicit text labels and dashed/solid line styles — never rely on color alone"
+        - "Use pale yellow text on white"
+        - "Remove all labels"
+        - "Shrink font to 3px"
+      correct_index: 0
+      explanation: "Text + shape/line patterns remain legible in grayscale and accessible to everyone."
+    - id: "T113-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Trust Boundary"
+      prompt: "Why draw a dashed rectangle around the Core Ledger zone?"
+      options:
+        - "It visually highlights where security trust levels change so reviewers inspect every crossing arrow"
+        - "To hide the database"
+        - "To indicate deleted servers"
+        - "Pure decoration"
+      correct_index: 0
+      explanation: "Crossing arrows across trust boundaries drive firewall, auth, and threat-model checks."
+    - id: "T113-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Broken SVG XML"
+      prompt: "Your hand-edited SVG fails to render in the browser. How can you quickly catch an unclosed tag offline?"
+      options:
+        - "Parse it with `python3 -c \"import xml.etree.ElementTree as ET; ET.parse('file.svg')\"`"
+        - "Reboot Ubuntu"
+        - "Install a cloud CDN"
+        - "Switch to FLOAT"
+      correct_index: 0
+      explanation: "SVG is XML — stdlib XML parsing immediately reports mismatched tags and line numbers."
+    - id: "T113-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Cluttered Diagram"
+      prompt: "A single slide crams 60 microservices, 12 tables, and 90 crossing arrows. How do you fix it?"
+      options:
+        - "Split it by C4 level and bounded domain (Context view + focused Container views) with clear legends"
+        - "Make the font smaller"
+        - "Delete the arrows"
+        - "Turn it into JPEG"
+      correct_index: 0
+      explanation: "Readable views beat exhaustive spaghetti diagrams."
+    - id: "T113-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Remote Fonts in SVG"
+      prompt: "Your SVG references a Google Font URL inside `<style>@import</style>`. What happens offline?"
+      options:
+        - "Network request fails or stalls, and text falls back inconsistently — use local system/bundled font names instead"
+        - "It embeds fonts automatically"
+        - "It speeds up PDF export"
+        - "Nothing at all"
+      correct_index: 0
+      explanation: "Offline diagrams must stay 100% self-contained with zero remote URLs."
+
+    - id: "T113-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Box Elements"
+      prompt: "Which three details should appear inside every C4 container box?"
+      options:
+        - "Name, Type/Technology, and short Responsibility"
+        - "IP, password, and birthday"
+        - "Server price, room number, and lunch menu"
+        - "Nothing but a circle"
+      correct_index: 0
+      explanation: "Consistent box metadata makes diagrams self-explanatory."
+    - id: "T113-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "SVG Accessibility"
+      prompt: "Which two SVG tags improve accessibility and screen-reader context inside a diagram?"
+      options:
+        - "<title> and <desc>"
+        - "<script> and <iframe>"
+        - "<blink> and <font>"
+        - "<audio> and <video>"
+      correct_index: 0
+      explanation: "`<title>` and `<desc>` summarize what the diagram shows."
+    - id: "T113-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Vector Crispness"
+      prompt: "Why do SVG diagrams look sharper in exported PDFs than low-resolution PNG screenshots?"
+      options:
+        - "SVG stores mathematical lines and text (vector), scaling sharply at any zoom level"
+        - "SVG uses more random pixels"
+        - "PNG has no colors"
+        - "PDF converts SVG to MP3"
+      correct_index: 0
+      explanation: "Vector graphics never pixelate when zoomed or printed."
+    - id: "T113-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "External System"
+      prompt: "How should a third-party Clearing Rail (like T2 or a card network) appear on a Level 1 Context diagram?"
+      options:
+        - "Outside your bank's system boundary, tagged `[External System]`"
+        - "Hidden completely"
+        - "Inside your Ledger DB box"
+        - "As a `[Person]`"
+      correct_index: 0
+      explanation: "Show external dependencies clearly outside the boundary you own."
+    - id: "T113-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Async Arrow"
+      prompt: "When depicting an outbox relay polling `payment_outbox` and sending `pacs.008`, what prevents confusion?"
+      options:
+        - "Label the arrow direction, trigger (`SKIP LOCKED poll` / `Async`), and message format (`pacs.008`)"
+        - "Draw a double-headed blank line"
+        - "Omit the outbox worker"
+        - "Use no text"
+      correct_index: 0
+      explanation: "Explicit labels distinguish synchronous API calls from async relays."
+    - id: "T113-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Drift Prevention"
+      prompt: "How do banking teams stop C4 diagrams from going stale 2 weeks after launch?"
+      options:
+        - "Store them in the same Git repo and require diagram updates during PR / ARB change reviews"
+        - "Never update them"
+        - "Draw them on whiteboards and erase them"
+        - "Email screenshots once a year"
+      correct_index: 0
+      explanation: "Co-locating diagrams with code and ADRs keeps documentation alive."
+    - id: "T113-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Review Question"
+      prompt: "What is the first question a security reviewer asks when looking at your C4 Container view?"
+      options:
+        - "Which arrows cross a trust boundary, and how are they authenticated, encrypted, and firewalled?"
+        - "What hex shade of blue was used?"
+        - "How big is the PNG?"
+        - "Does it spin?"
+      correct_index: 0
+      explanation: "Boundary crossings identify your primary attack surface."
+    - id: "T113-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Text Overflow"
+      prompt: "Long labels in a hand-coded SVG spill outside their rounded rectangle. What quick fix keeps text neat?"
+      options:
+        - "Shorten wording, split onto two `<text>` lines, or widen the `<rect>` and adjust `viewBox`"
+        - "Disable zooming"
+        - "Use white text"
+        - "Delete the rectangle"
+      correct_index: 0
+      explanation: "Always inspect rendered SVGs visually before committing."
+    - id: "T113-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Unescaped Ampersand"
+      prompt: "An XML parser rejects `<text>Clearing & Settlement</text>` in your SVG. Why?"
+      options:
+        - "In XML/SVG, literal `&` must be escaped as `&amp;`"
+        - "SVG forbids the letter S"
+        - "Spaces break XML"
+        - "Color must be black"
+      correct_index: 0
+      explanation: "Always escape `&`, `<`, and `>` inside SVG text nodes."
+    - id: "T113-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cleanup"
+      prompt: "Which command removes the practice folder created in TOP-113 without touching `portfolio/diagrams/`?"
+      options:
+        - "rm -rf /tmp/c4_lab"
+        - "rm -rf portfolio/diagrams/"
+        - "git reset --hard HEAD"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Delete only `/tmp/c4_lab`."

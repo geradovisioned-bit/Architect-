@@ -1,0 +1,434 @@
+schema_version: "1.0"
+id: "TOP-114"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "EA Basics"
+title: "Markdown ADRs (MADR) & STRIDE Threat Modeling"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Write clear Markdown Architectural Decision Records (MADR) in Git and run a structured STRIDE threat model against every trust-boundary crossing before a banking design goes live."
+  prerequisites:
+    - "Basic understanding of C4 Level 1/2 diagrams and trust boundaries from TOP-113."
+    - "Familiarity with Git commits, diffs, and plain Markdown files."
+  why_bank_cares: "Two years after a system ships, nobody remembers why you picked PostgreSQL over a message broker or why a rule exists. Auditors and EU DORA reviewers ask for written proof of decisions and risk reviews. Plain Markdown ADRs plus STRIDE threat tables give permanent, reviewable evidence right inside the code repository."
+  concepts:
+    - heading: "1. What an ADR (Architecture Decision Record) does"
+      body: "An **ADR** is a short text file that captures one important technical choice, its context, and its trade-offs. Think of it as a dated diary entry for your architecture. MADR (Markdown Any Decision Records) is a free, lightweight template that stores ADRs cleanly in Git."
+    - heading: "2. The core sections of a MADR file"
+      body: "Keep every ADR to one or two readable pages. Include a **Status** (`Proposed`, `Accepted`, `Deprecated`, or `Superseded by ADR-XXX`), **Context** (problem and rules), **Decision Drivers** (SLA, risk, cost), **Considered Options** (at least 2 or 3 honest choices), **Decision Outcome**, and **Consequences** (both good and bad)."
+    - heading: "3. Never silently rewrite history"
+      body: "If business rules change next year, do not edit an accepted ADR to hide the old choice. Write a new ADR explaining the new context, then mark the old ADR `Superseded by ADR-00X`. Auditors trust teams that show an honest trail of how decisions evolved."
+    - heading: "4. What STRIDE checks on every boundary arrow"
+      body: "**STRIDE** is a simple six-letter checklist created to spot security threats before you build. Walk every arrow that crosses a trust boundary and ask: **S**poofing (fake identity?), **T**ampering (altered bytes?), **R**epudiation (can someone deny doing it?), **I**nformation Disclosure (leaked secrets?), **D**enial of Service (flood or crash?), and **E**levation of Privilege (gaining extra rights?)."
+    - heading: "5. Connect every threat to a concrete control and test"
+      body: "A threat table is useless if it stops at scary words. Pair every high-risk finding with a specific **Mitigation** (for example, `mTLS 1.3`, `SHA-256 hash chain`, `nftables rate limit`), an **Owner**, and a **Verification test** you can actually run."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — ADR + STRIDE for Payment Outbox Relay"
+    scenario: "Before approving the Payment Outbox Relay connecting the Core Ledger DB (`5432`) to the Clearing Gateway (`8443`), the Architecture Review Board requires one MADR summary and one STRIDE pass."
+    steps:
+      - "Step 1 (MADR): Document two options — Option A (direct dual write in app) vs Option B (transactional outbox + relay). Reject Option A because network drops lose messages."
+      - "Step 2 (Status): Mark ADR as `Proposed` until Security and Operations sign off in the pull request, then change to `Accepted`."
+      - "Step 3 (STRIDE S & T): Check Spoofing (`mTLS` client cert required) and Tampering (signed `pacs.008` payload hash verified)."
+      - "Step 4 (STRIDE R & I): Check Repudiation (append-only hash-chained audit log) and Info Disclosure (no raw PAN or private keys in logs)."
+      - "Step 5 (STRIDE D & E): Check DoS (`SKIP LOCKED` batch cap + queue alert) and Elevation of Privilege (relay DB role has `SELECT`/`UPDATE` on outbox table only, zero `DROP`/`DELETE`)."
+  diagram_path: "diagrams/top-114-madr-stride.svg"
+  diagram_caption: "Figure 1: Pairing a versioned MADR decision record in Git with the six STRIDE threat checks across every trust-boundary crossing."
+  common_mistakes:
+    - "Listing only the winning option in an ADR instead of comparing 2–3 real alternatives honestly."
+    - "Writing ADRs with only positive outcomes and hiding operational costs or new risks."
+    - "Overwriting an accepted ADR instead of creating a new ADR that marks the old one `Superseded`."
+    - "Skipping Repudiation or Denial of Service during threat modeling because teams only think about hackers guessing passwords."
+    - "Leaving STRIDE mitigations vague (e.g., 'be secure') instead of naming a testable control and owner."
+  key_terms:
+    - "TERM-ADR"
+    - "TERM-MADR"
+    - "TERM-STRIDE"
+    - "TERM-SUPERSEDED"
+    - "TERM-REPUDIATION"
+  summary:
+    - "Store short MADR files in Git capturing context, 2–3 options, decision, and honest consequences."
+    - "Never delete or rewrite accepted ADRs — supersede them with a new numbered ADR."
+    - "Run all 6 STRIDE checks on every trust-boundary crossing and map each risk to a testable control."
+  sources:
+    - title: "MADR — Markdown Architectural Decision Records (Official Site)"
+      url: "https://adr.github.io/madr/"
+      status: "Verified"
+      cost: "Free"
+    - title: "OWASP Threat Modeling Process Guide"
+      url: "https://owasp.org/www-community/Threat_Modeling_Process"
+      status: "Verified"
+      cost: "Free"
+    - title: "EUR-Lex — Regulation (EU) 2022/2554 (DORA)"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Draft a clean MADR file and accompanying STRIDE threat table inside `/tmp/adr_lab` and validate required sections automatically with a short offline Python script."
+  time_needed: "60 minutes (author MADR + STRIDE table + automated section check + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host or KVM guest."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "Python 3.11+ (stdlib only) [UNVERIFIED exact host patch version]"
+  isolation_warning: "Keep draft ADRs inside `/tmp/adr_lab` so you do not overwrite existing records in `portfolio/adrs/`."
+  setup:
+    - "Create `/tmp/adr_lab`."
+    - "Inspect one existing ADR under `portfolio/adrs/` for naming style."
+  steps:
+    - step: 1
+      title: "List existing ADRs in the portfolio folder"
+      command: |
+        ls -1 portfolio/adrs/
+      expected_output: "Lists ADR Markdown files such as ADR-001..ADR-004 (not yet run on your host)."
+    - step: 2
+      title: "Create a draft MADR + STRIDE file in /tmp/adr_lab"
+      command: |
+        mkdir -p /tmp/adr_lab && cat <<'MD' > /tmp/adr_lab/ADR-901-audit-collector.md
+        # ADR-901: Isolated TLS Audit Log Collector
+
+        * Status: Proposed
+        * Date: 2026-12-27
+
+        ## Context and Problem Statement
+        Payments and Core Ledger services need tamper-evident audit logs isolated from app hosts.
+
+        ## Considered Options
+        * Option 1: Local text files on each app server
+        * Option 2: Dedicated Audit Collector over TLS 1.3 (TCP 6514) with WORM storage
+
+        ## Decision Outcome
+        Chosen option: Option 2, because local files can be wiped by a compromised app host.
+
+        ## Consequences
+        * Good: Independent retention and hash-chain verification.
+        * Bad: Adds a new collector service to monitor and patch.
+
+        ## STRIDE Threat Checks
+        | Category | Threat | Mitigation | Test |
+        | --- | --- | --- | --- |
+        | Spoofing | Rogue host injects fake logs | Require mTLS client cert | Reject unsigned client |
+        | Tampering | Log edited in transit or disk | TLS 1.3 + SHA-256 chain | Verify chain hash |
+        | Repudiation | Admin denies rule change | Immutable WORM + actor ID | Attempt DELETE as app role |
+        | Info Disclosure | Secrets leaked in log line | Field allowlist redaction | Regex scan for PAN/keys |
+        | Denial of Service | Log storm fills disk | Per-source rate limit + alert | Burst test in netns |
+        | Elevation of Privilege | Collector accesses Core DB | nftables blocks Audit->Core | Verify drop counter |
+        MD
+      expected_output: "File /tmp/adr_lab/ADR-901-audit-collector.md created cleanly (not yet run on your host)."
+    - step: 3
+      title: "Verify all MADR headings and all 6 STRIDE letters exist using Python"
+      command: |
+        python3 -c "t=open('/tmp/adr_lab/ADR-901-audit-collector.md').read(); req=['Status:','Context','Considered Options','Decision Outcome','Consequences','Spoofing','Tampering','Repudiation','Info Disclosure','Denial of Service','Elevation of Privilege']; missing=[r for r in req if r not in t]; print('MISSING:', missing); assert not missing"
+      expected_output: "Prints 'MISSING: []' with exit code 0 (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/adr_lab/ADR-901-audit-collector.md"
+    expected_output: "Shows draft ADR file exists inside /tmp/adr_lab/ (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/adr_lab"
+    note: "Deletes only the disposable draft ADR folder."
+  injected_fault:
+    title: "Rubber-Stamp ADR With Missing Options & Silent Overwrite"
+    broken_snippet: |
+      # ADR-002: Database Choice
+      Status: Accepted
+      We chose Vendor X because it is fast and popular.
+      # (Note: Previous choice edited in place; zero risks or alternatives listed.)
+    symptom: "Six months later, a regulator asks why simpler open-source options were rejected and what security threats were checked before sign-off. The team has zero evidence."
+    diagnosis_prompt: "Identify 3 governance flaws in this ADR and explain how to repair the record without erasing history."
+    fix: "(1) Missing Context/drivers and 2–3 Considered Options. (2) Missing negative Consequences and STRIDE threat review. (3) Silent in-place edit destroyed history — write a new ADR documenting options, risks, and STRIDE mitigations, and link the old record as `Superseded`."
+
+practical:
+  title: "ADR & STRIDE Review Packet for Third-Party Webhook Gateway"
+  brief: "Nordic Meridian Bank wants to receive instant settlement status callbacks (`pacs.002`) from an external clearing partner over the internet into the DMZ Webhook Gateway, then forward them to the Payments Zone. Write a complete MADR decision record comparing at least 2 integration options plus a 6-row STRIDE threat model covering the boundary. Do NOT use step-by-step hints."
+  constraints:
+    - "Include Status, Date, Context, Decision Drivers, Considered Options, Decision Outcome, and Good/Bad Consequences."
+    - "Every STRIDE letter must map to a concrete mitigation and a verification test."
+    - "Keep language plain and mark unknown partner SLAs or fees as [UNVERIFIED]."
+  deliverables:
+    - "Complete Markdown ADR (`Status: Proposed`)."
+    - "6-row STRIDE table (S, T, R, I, D, E) with Threat, Mitigation, Owner, and Test."
+    - "One-paragraph rule describing how future changes supersede this ADR."
+  rubric:
+    - criterion: "Complete MADR structure (Status, Context, Drivers, Decision, Honest Good+Bad Consequences)"
+      points: 25
+    - criterion: "Fair comparison of at least 2 realistic architectural options"
+      points: 20
+    - criterion: "All 6 STRIDE categories present with banking-specific threats (not generic slogans)"
+      points: 30
+    - criterion: "Every threat includes concrete technical mitigation, owner role, and testable check"
+      points: 15
+    - criterion: "Proper supersession rule and honest [UNVERIFIED] marks for unknown partner terms"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **ADR-902: Inbound Clearing Webhook (`pacs.002`) Boundary Design**
+    - **Status**: `Proposed` | **Date**: `2026-12-27`
+    - **Context**: External clearing partner pushes `pacs.002` callbacks over the internet. Partner rate limits and retry windows are `[UNVERIFIED]`.
+    - **Drivers**: Prevent forged settlement updates, isolate Core Ledger, survive bursts, preserve audit trail.
+    - **Options**:
+      - *Option A*: Direct webhook into Payment Service in Payments Zone (rejected: exposes internal app tier to internet).
+      - *Option B*: Terminating DMZ Webhook Gateway validates mTLS + XML XSD + signature, stores raw event in inbox table/queue for async worker (chosen).
+    - **Decision**: Choose Option B.
+    - **Consequences**: *Good*: Strong blast-radius isolation and replay buffering. *Bad*: Extra DMZ hop and slight processing delay.
+    - **Supersession Rule**: Never rewrite this accepted ADR; create a new numbered ADR and mark this one `Superseded by ADR-XXX`.
+
+    **STRIDE Table**
+    - **S (Spoofing)**: Fake partner posts settled status → *Mitigation*: Mutual TLS client cert + IP allowlist + signature check (Platform Sec) → *Test*: Call without valid client cert; expect TLS reject.
+    - **T (Tampering)**: Amount or `EndToEndId` altered → *Mitigation*: TLS 1.3 + payload signature/hash check + XSD check (Payments Eng) → *Test*: Flip 1 byte in test XML; expect HTTP 400.
+    - **R (Repudiation)**: Partner denies sending callback → *Mitigation*: Log raw signed payload hash + timestamp + cert serial to append-only audit log (Ops) → *Test*: Verify hash matches logged record.
+    - **I (Info Disclosure)**: Sensitive IBANs leaked in debug logs → *Mitigation*: Strict log redaction allowlist (Payments Eng) → *Test*: Automated log scan for raw account numbers.
+    - **D (Denial of Service)**: Callback flood exhausts DB → *Mitigation*: DMZ rate limit + max body size + queue backpressure (NetOps) → *Test*: Load-test 5× normal burst inside lab netns.
+    - **E (Elevation of Privilege)**: Compromised DMZ node queries Core DB → *Mitigation*: `nftables` default-deny blocks DMZ→Core:5432 (NetOps) → *Test*: Verify `BLOCK` + drop counter increment.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T114-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "ADR Purpose"
+      prompt: "What is the main purpose of an Architecture Decision Record (ADR)?"
+      options:
+        - "To record one key technical decision, its context, alternatives, and consequences permanently in Git"
+        - "To replace all unit tests"
+        - "To store database passwords"
+        - "To draw pixel art"
+      correct_index: 0
+      explanation: "ADRs preserve the 'why' behind major architecture choices so future teams and auditors can verify them."
+    - id: "T114-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "STRIDE Letters"
+      prompt: "What do the 6 letters in STRIDE stand for?"
+      options:
+        - "Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege"
+        - "Speed, Time, RAM, IP, Disk, Encryption"
+        - "Scale, Trace, Route, Index, Deploy, Export"
+        - "Backup, Restore, Failover, Sync, Audit, Patch"
+      correct_index: 0
+      explanation: "Each letter targets a distinct threat family during design reviews."
+    - id: "T114-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Repudiation"
+      prompt: "In STRIDE, what does 'Repudiation' mean?"
+      options:
+        - "A user or system falsely denies performing an action because reliable proof does not exist"
+        - "A firewall drops a ping"
+        - "A disk fills to 100%"
+        - "A server restarts slowly"
+      correct_index: 0
+      explanation: "Immutable, hash-chained audit logs and digital signatures stop repudiation."
+    - id: "T114-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "ADR Supersession"
+      prompt: "A bank replaces an accepted 2024 queue design with a new one in 2026. How should the team update the ADRs?"
+      options:
+        - "Create a new numbered ADR and mark the 2024 ADR as 'Superseded by ADR-XXX'"
+        - "Delete the 2024 ADR file immediately"
+        - "Silently overwrite the 2024 ADR text and keep the old date"
+        - "Leave both files unmarked with identical numbers"
+      correct_index: 0
+      explanation: "Superseding keeps an honest, auditable timeline of decisions."
+    - id: "T114-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Spoofing Control"
+      prompt: "An internal API receives forged payment callbacks from an unknown host. Which STRIDE threat is this, and what fixes it?"
+      options:
+        - "Spoofing — fix with mTLS client certificates and strict caller verification"
+        - "Denial of Service — fix by buying bigger disks"
+        - "Info Disclosure — fix by hiding the keyboard"
+        - "Tampering — fix by disabling backups"
+      correct_index: 0
+      explanation: "Strong mutual authentication defeats impersonation (spoofing)."
+    - id: "T114-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Honest Consequences"
+      prompt: "Why must a banking ADR list negative ('Bad') consequences alongside good ones?"
+      options:
+        - "Every design adds trade-offs (cost, complexity, failure modes) that Operations and Risk must accept knowingly"
+        - "To guarantee the ADR is rejected"
+        - "To make the file longer"
+        - "Regulatory rules forbid good outcomes"
+      correct_index: 0
+      explanation: "Hiding downsides blinds reviewers and causes surprise outages later."
+    - id: "T114-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Elevation of Privilege"
+      prompt: "A read-only reporting app runs with PostgreSQL `SUPERUSER` rights. Which STRIDE threat does this create?"
+      options:
+        - "Elevation of Privilege — fix with least-privilege read-only DB role"
+        - "Spoofing — fix with shorter passwords"
+        - "Denial of Service — fix with wider monitors"
+        - "Repudiation — fix by removing logs"
+      correct_index: 0
+      explanation: "Excess permissions turn minor app bugs into full ledger compromises."
+    - id: "T114-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Vague Mitigation"
+      prompt: "A STRIDE row says: 'Tampering | Risk: High | Mitigation: Follow best practices.' Why will an ARB reject it?"
+      options:
+        - "The mitigation names no concrete technical control, owner, or verification test"
+        - "The table uses Markdown pipes"
+        - "High risk is spelled with a capital H"
+        - "Tampering is not in STRIDE"
+      correct_index: 0
+      explanation: "Replace slogans with exact verifiable controls (e.g., TLS 1.3 + SHA-256 verification test)."
+    - id: "T114-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Missing Options"
+      prompt: "An ADR presents only 1 option ('Buy Vendor Z'). How should you fix it before review?"
+      options:
+        - "Add at least 1–2 realistic alternatives (including do-nothing or open-source) and compare trade-offs objectively"
+        - "Remove the Context section"
+        - "Change font to italic"
+        - "Delete the file"
+      correct_index: 0
+      explanation: "Real architecture decisions evaluate alternatives against shared drivers."
+    - id: "T114-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Unknown External Facts"
+      prompt: "You do not yet have a vendor's written uptime SLA or renewal price while drafting an ADR. What should you write?"
+      options:
+        - "Mark the missing SLA/price clearly as `[UNVERIFIED]` so reviewers track it as an open gap"
+        - "Invent a realistic-sounding number"
+        - "Skip writing the ADR forever"
+        - "Hide the cost question"
+      correct_index: 0
+      explanation: "Never invent commercial or regulatory numbers — flag gaps honestly."
+
+    - id: "T114-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "MADR Meaning"
+      prompt: "What does MADR stand for?"
+      options:
+        - "Markdown Any Decision Records (a plain-text template for ADRs stored in Git)"
+        - "Managed Automated Disaster Recovery"
+        - "Multi-Account Data Replication"
+        - "Mandatory Annual Disk Reset"
+      correct_index: 0
+      explanation: "MADR keeps ADRs simple, versioned, and readable offline."
+    - id: "T114-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "ADR Statuses"
+      prompt: "Which sequence shows a healthy ADR status lifecycle?"
+      options:
+        - "Proposed → Accepted → Superseded (by a newer ADR)"
+        - "Deleted → Forgotten → Hidden"
+        - "Encrypted → Printed → Shredded"
+        - "Draft → Production → Anonymous"
+      correct_index: 0
+      explanation: "Statuses show clearly which decisions currently apply."
+    - id: "T114-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Info Disclosure"
+      prompt: "Logging raw credit card numbers (PAN) and API tokens in plaintext debug files maps to which STRIDE category?"
+      options:
+        - "Information Disclosure"
+        - "Denial of Service"
+        - "Repudiation"
+        - "Spoofing"
+      correct_index: 0
+      explanation: "Leaking sensitive data exposes customers and breaks PCI DSS rules."
+    - id: "T114-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Tampering Control"
+      prompt: "An attacker tries to edit historical rows in an audit table. Which STRIDE threat is that and what mitigates it?"
+      options:
+        - "Tampering — mitigate with REVOKE UPDATE/DELETE plus SHA-256 hash chaining and WORM off-host archive"
+        - "Denial of Service — mitigate with a faster CPU"
+        - "Spoofing — mitigate with brighter UI colors"
+        - "None — audit logs cannot be attacked"
+      correct_index: 0
+      explanation: "Append-only permissions plus cryptographic chaining detect tampering immediately."
+    - id: "T114-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DoS Control"
+      prompt: "A burst of malformed XML messages slows the Payment Gateway to a halt. Which control directly addresses STRIDE 'D'?"
+      options:
+        - "Strict payload size limits, rate limiting, and fast rejection before heavy parsing"
+        - "Adding more admin accounts"
+        - "Removing TLS"
+        - "Logging full XML bodies to stdout"
+      correct_index: 0
+      explanation: "Rate and size bounds keep one noisy sender from exhausting shared capacity."
+    - id: "T114-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Git Co-location"
+      prompt: "Why keep MADR files in the same Git repo as C4 SVGs and infrastructure configs?"
+      options:
+        - "Design decisions, diagrams, and code stay synchronized, searchable offline, and reviewed in the same pull request"
+        - "Git automatically fixes SQL bugs"
+        - "Because Markdown cannot be read locally"
+        - "To bypass change review"
+      correct_index: 0
+      explanation: "Docs-as-code keeps architecture decisions close to the living system."
+    - id: "T114-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Boundary Focus"
+      prompt: "Where should you focus STRIDE checks FIRST on a C4 Container diagram?"
+      options:
+        - "Every arrow crossing a trust boundary (e.g., Internet→DMZ, DMZ→Payments, Payments→Core)"
+        - "Only internal comments inside one variable"
+        - "Only the printer cable"
+        - "Only CSS button colors"
+      correct_index: 0
+      explanation: "Trust-boundary crossings carry the highest exposure and risk."
+    - id: "T114-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Owner"
+      prompt: "Your threat model lists 12 valid threats, but none have an owner or due date. What goes wrong next?"
+      options:
+        - "Nobody fixes them before launch because responsibility is unassigned"
+        - "The threats vanish automatically"
+        - "Git deletes the file"
+        - "Tests run twice as fast"
+      correct_index: 0
+      explanation: "Every mitigation needs a named role/owner and concrete check."
+    - id: "T114-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Automated Check"
+      prompt: "The Python check prints `MISSING: ['Repudiation']` on your draft ADR. What does that mean?"
+      options:
+        - "You skipped the 'R' (Repudiation) row in your STRIDE threat table"
+        - "Python failed to install"
+        - "Your network card died"
+        - "You must delete `/tmp`"
+      correct_index: 0
+      explanation: "Every STRIDE review must check all six categories explicitly."
+    - id: "T114-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Safe Cleanup"
+      prompt: "Which command removes only your TOP-114 scratch folder?"
+      options:
+        - "rm -rf /tmp/adr_lab"
+        - "rm -rf portfolio/adrs/"
+        - "rm -rf content/"
+        - "sudo poweroff"
+      correct_index: 0
+      explanation: "Keep cleanup scoped strictly to `/tmp/adr_lab`."

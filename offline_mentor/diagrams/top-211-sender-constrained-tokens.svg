@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t211-title t211-desc">
+  <title id="t211-title">Bearer Token Replay vs Sender-Constrained Tokens (mTLS RFC 8705 and DPoP RFC 9449)</title>
+  <desc id="t211-desc">Side-by-side comparison showing a stolen bearer token accepted by the Payments API because it has no key binding, versus a sender-constrained token carrying a cnf thumbprint where an attacker without the client private key receives HTTP 401.</desc>
+  <defs>
+    <marker id="arr211-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr211-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Sender-Constrained Tokens: Stopping Stolen-Token Replay</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">A bearer token works like cash — anyone holding it can spend it. mTLS (RFC 8705) and DPoP (RFC 9449) lock it to one private key.</text>
+
+  <!-- Left panel: Bearer (vulnerable) -->
+  <rect x="24" y="72" width="376" height="208" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="212" y="95" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#991b1b">Bearer Token (Unbound — Like Cash)</text>
+
+  <rect x="44" y="116" width="112" height="58" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="100" y="138" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#991b1b">Attacker</text>
+  <text x="100" y="153" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#7f1d1d">Steals token from</text>
+  <text x="100" y="165" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#7f1d1d">log, proxy, or RAM</text>
+
+  <line x1="156" y1="145" x2="252" y2="145" stroke="#b91c1c" stroke-width="2" marker-end="url(#arr211-red)"/>
+  <text x="204" y="134" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.7" fill="#991b1b">Bearer &lt;jwt&gt;</text>
+  <text x="204" y="159" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#7f1d1d">No key proof</text>
+
+  <rect x="258" y="116" width="122" height="58" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="319" y="138" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0f172a">Payments API</text>
+  <text x="319" y="153" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#991b1b">Only checks JWT sig</text>
+  <text x="319" y="166" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" font-weight="bold" fill="#991b1b">200 OK (FRAUD!)</text>
+
+  <rect x="44" y="198" width="336" height="62" rx="4" fill="#ffffff" stroke="#fca5a5"/>
+  <text x="58" y="217" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#7f1d1d">{ "sub": "acct-99", "aud": "pay-api", "exp": ... }</text>
+  <text x="58" y="235" font-family="DejaVu Sans, sans-serif" font-size="8.6" fill="#991b1b">No "cnf" claim — any machine on earth can replay</text>
+  <text x="58" y="249" font-family="DejaVu Sans, sans-serif" font-size="8.6" fill="#991b1b">this exact token until it expires.</text>
+
+  <!-- Right panel: Sender-constrained -->
+  <rect x="420" y="72" width="376" height="208" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="608" y="95" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#047857">Sender-Constrained (mTLS / DPoP — Bound to Key)</text>
+
+  <rect x="440" y="110" width="112" height="36" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="496" y="126" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.0" font-weight="bold" fill="#047857">Real Client</text>
+  <text x="496" y="139" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#064e3b">Holds private key</text>
+  <line x1="552" y1="128" x2="646" y2="128" stroke="#047857" stroke-width="2" marker-end="url(#arr211-grn)"/>
+  <text x="599" y="121" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#047857">Token + proof</text>
+
+  <rect x="440" y="152" width="112" height="36" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="496" y="168" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.0" font-weight="bold" fill="#991b1b">Attacker</text>
+  <text x="496" y="181" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#7f1d1d">NO private key!</text>
+  <line x1="552" y1="170" x2="646" y2="170" stroke="#b91c1c" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arr211-red)"/>
+  <text x="599" y="163" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#991b1b">Stolen token only</text>
+
+  <rect x="652" y="110" width="124" height="78" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="714" y="129" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0f172a">Payments API</text>
+  <text x="714" y="146" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.9" font-weight="bold" fill="#047857">Client → 200 OK</text>
+  <text x="714" y="161" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.9" font-weight="bold" fill="#991b1b">Attacker → 401</text>
+  <text x="714" y="176" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">cnf thumbprint check</text>
+
+  <rect x="440" y="198" width="336" height="62" rx="4" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="454" y="216" font-family="JetBrains Mono, monospace" font-size="7.9" fill="#064e3b">mTLS (RFC 8705):  "cnf": { "x5t#S256": "&lt;cert hash&gt;" }</text>
+  <text x="454" y="233" font-family="JetBrains Mono, monospace" font-size="7.9" fill="#064e3b">DPoP (RFC 9449):  "cnf": { "jkt": "&lt;key hash&gt;" }</text>
+  <text x="454" y="250" font-family="DejaVu Sans, sans-serif" font-size="8.3" fill="#065f46">API verifies live key proof matches cnf on every call.</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Rule of thumb: use mTLS (RFC 8705) for server-to-server banking APIs; use DPoP (RFC 9449) for SPAs and mobile apps.</text>
+</svg>

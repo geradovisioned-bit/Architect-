@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 310" width="820" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">PostgreSQL Lock Ordering and Deadlock Prevention</title>
+  <desc id="desc">Diagram comparing unsafe caller-order account locking that causes SQLSTATE 40P01 deadlock cycles against safe ascending UUID lock ordering that breaks circular waits completely.</desc>
+  <rect width="820" height="310" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="28" y="34" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="15" font-weight="700" fill="#0f172a">Lock Ordering &amp; Deadlock Prevention (PostgreSQL 17)</text>
+  <text x="28" y="54" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" fill="#475569">Two opposing transfers run at once: A -&gt; B and B -&gt; A · Consistent ORDER BY account_id breaks cycles</text>
+
+  <!-- Left panel: Deadlock -->
+  <rect x="28" y="76" width="372" height="162" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="44" y="99" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#b91c1c">UNSAFE: Lock in Caller Order</text>
+  <text x="44" y="122" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">TX-1 (A-&gt;B): locks A  ... waits for B</text>
+  <text x="44" y="142" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">TX-2 (B-&gt;A): locks B  ... waits for A</text>
+  <rect x="44" y="158" width="340" height="28" rx="4" fill="#ffffff" stroke="#b91c1c" stroke-width="1"/>
+  <text x="56" y="176" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#b91c1c">Circular wait: TX-1 -&gt; B -&gt; TX-2 -&gt; A -&gt; TX-1</text>
+  <text x="44" y="210" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#b91c1c">RESULT: Deadlock! SQLSTATE 40P01 aborts one TX</text>
+  <text x="44" y="226" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Latency spike after deadlock_timeout (default 1s)</text>
+
+  <!-- Right panel: Safe -->
+  <rect x="420" y="76" width="372" height="162" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="436" y="99" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#047857">SAFE: Lock in Sorted account_id Order</text>
+  <text x="436" y="122" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">TX-1 (A-&gt;B): ORDER BY id -&gt; locks A, then B</text>
+  <text x="436" y="142" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">TX-2 (B-&gt;A): ORDER BY id -&gt; waits for A</text>
+  <rect x="436" y="158" width="340" height="28" rx="4" fill="#ffffff" stroke="#047857" stroke-width="1"/>
+  <text x="448" y="176" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#047857">TX-1 commits -&gt; releases A, B -&gt; TX-2 runs</text>
+  <text x="436" y="210" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="700" fill="#047857">RESULT: Zero deadlock cycle · Clean queue</text>
+  <text x="436" y="226" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#475569">Pair with SET LOCAL lock_timeout = '3s'</text>
+
+  <!-- Footer -->
+  <rect x="28" y="252" width="764" height="40" rx="6" fill="#f7f8fa" stroke="#dce2ea" stroke-width="1"/>
+  <text x="44" y="275" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#334155">Index rule: Composite B-tree (account_id, created_at DESC) + partial index WHERE status = 'PENDING' keep locks brief and scans fast.</text>
+</svg>

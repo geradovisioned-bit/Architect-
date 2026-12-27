@@ -1,0 +1,419 @@
+schema_version: "1.0"
+id: "LES-201"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Database HA"
+title: "PostgreSQL 17 Streaming Replication & Split-Brain Fencing"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Set up synchronous physical streaming replication between two isolated KVM PostgreSQL 17 nodes and explain why majority quorum plus hard fencing is required to prevent dual-primary split-brain."
+  prerequisites:
+    - "Completion of PH-1 ledger integrity and Linux networking labs."
+    - "Two isolated KVM guests (`ea-lab-pg01` at `192.168.122.21` and `ea-lab-pg02` at `192.168.122.22`) running Ubuntu 24.04 LTS with PostgreSQL 17."
+  why_bank_cares: "A banking ledger aiming for RPO = 0 (zero lost committed payments) cannot trust asynchronous replication alone, because a sudden primary crash can lose transactions that never left memory or disk. Yet adding a standby brings a dangerous trap: split-brain. If a broken network link fools both nodes into accepting writes, customer balances fork permanently."
+  concepts:
+    - heading: "1. How physical streaming replication works"
+      body: "Every change in PostgreSQL is first written to the **WAL** (Write-Ahead Log). Streaming replication ships raw WAL bytes continuously from the **primary** (read-write) to one or more **standby** nodes (read-only). Using a **physical replication slot** stops the primary from deleting WAL segments before the standby receives them."
+    - heading: "2. Asynchronous vs synchronous commit (RPO = 0)"
+      body: "In **async** mode, the primary tells the client `COMMIT` immediately before the standby confirms receipt — fast, but recent commits can vanish in a crash. With `synchronous_commit = on` and `synchronous_standby_names = 'FIRST 1 (pg02_sync)'`, the primary waits until the standby flushes WAL to disk before replying `COMMIT`."
+    - heading: "3. The trade-off of strict synchronous mode"
+      body: "Strict sync protects data integrity at the cost of write availability and slight latency. If the only sync standby goes down, writes on the primary pause and wait until it returns (unless you have multiple standbys configured, such as `ANY 1 (pg02_sync, pg03_sync)`)."
+    - heading: "4. What split-brain is and why 2 nodes cannot solve it"
+      body: "**Split-brain** happens when a network break isolates the primary from the standby, yet both stay running and accept writes separately. With only **2 nodes**, neither node can tell whether its peer died or only the cable snapped. That is why a naive 2-node ping failover script eventually destroys data."
+    - heading: "5. Majority quorum (odd nodes) + hard fencing"
+      body: "Production clusters add a **3rd failure-domain witness** (for example, a 3-node consensus store like etcd managed by Patroni). Only the side holding a **majority quorum** (2 of 3 votes) may keep or claim the leader lease. **Fencing** (watchdog reset or STONITH power-off) forces an isolated old primary to stop writing before the new primary opens."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — 12-Second WAN Flap During Peak Clearing"
+    scenario: "Primary `ea-lab-pg01` and standby `ea-lab-pg02` run synchronous replication over a link that suffers a 12-second packet drop."
+    steps:
+      - "Step 1 (Broken 2-node design): A cron ping script on `pg02` misses 3 pings and runs `pg_ctl promote`. Meanwhile, `pg01` still accepts payments from App Server A."
+      - "Step 2 (Damage): For 10 seconds, payment `P-1001` commits on `pg01` while payment `P-1002` commits on `pg02`. Both nodes now have conflicting WAL timelines — split-brain!"
+      - "Step 3 (Fixed 3-node quorum design): `pg01`, `pg02`, and Witness W run a consensus lease. When the link drops, `pg01` loses majority? Wait — if `pg01` keeps talking to W (2 votes), `pg01` stays primary and `pg02` does NOT promote."
+      - "Step 4 (If `pg01` is isolated): `pg01` sees 1 of 3 votes, loses its leader lease, and its fencing/watchdog demotes or halts it immediately before `pg02` (with W, 2 of 3 votes) promotes safely."
+      - "Step 5 (Audit outcome): Zero dual-primary writes occur, and committed ledger rows stay strictly consistent (`net_cents = 0`)."
+  diagram_path: "diagrams/les-201-pg-replication-fencing.svg"
+  diagram_caption: "Figure 1: Synchronous WAL streaming between pg01 and pg02 paired with a 3rd-site quorum witness to prevent split-brain writes."
+  common_mistakes:
+    - "Using a 2-node ping-based auto-failover script with no 3rd-site witness or fencing."
+    - "Leaving a physical replication slot active for a dead standby forever — unconsumed WAL fills the primary's disk until PostgreSQL crashes."
+    - "Hardcoding real passwords or allowing `replicator` from `0.0.0.0/0` in `pg_hba.conf` instead of exact standby IP."
+    - "Confusing `sync_state = 'potential'` with `'sync'` when checking `pg_stat_replication`."
+    - "Testing replication commands directly against a host database instead of isolated KVM guests."
+  key_terms:
+    - "TERM-FENCING"
+    - "TERM-QUORUM"
+    - "TERM-REPLICATION-SLOT"
+    - "TERM-RPO"
+    - "TERM-SPLIT-BRAIN"
+    - "TERM-SYNC-REPLICATION"
+    - "TERM-WAL"
+  summary:
+    - "Synchronous streaming replication forces WAL flush confirmation on a standby before returning COMMIT (RPO = 0)."
+    - "A 2-node pair cannot distinguish a dead peer from a cut cable — always add an odd-node quorum witness."
+    - "Enforce hard fencing (lease drop / watchdog / STONITH) so an old primary stops writing before promotion."
+  sources:
+    - title: "PostgreSQL 17 Documentation — High Availability, Load Balancing, and Replication (Ch. 26)"
+      url: "https://www.postgresql.org/docs/17/high-availability.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "BIS — BCBS 239 Risk Data Aggregation Principles"
+      url: "https://www.bis.org/publ/bcbs239.htm"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Configure synchronous physical streaming replication between isolated KVM guests `ea-lab-pg01` and `ea-lab-pg02`, verify `sync_state = 'sync'`, and cleanly roll back the slot and setting afterward."
+  time_needed: "90 minutes (slot setup + sync config + base backup + verification + rollback)"
+  environment:
+    hardware: "Two isolated KVM guests (`ea-lab-pg01`: 192.168.122.21, `ea-lab-pg02`: 192.168.122.22) on the local SSD."
+    software:
+      - "Ubuntu 24.04 LTS inside KVM guests"
+      - "PostgreSQL 17 (`pg_basebackup`, `psql`) [UNVERIFIED exact minor version on your host]"
+  isolation_warning: "Run strictly inside KVM guests `ea-lab-pg01` and `ea-lab-pg02`. Never modify host PostgreSQL or host `pg_hba.conf`."
+  setup:
+    - "Confirm both guests are reachable over SSH on `192.168.122.21` and `192.168.122.22`."
+    - "Verify `pg_hba.conf` on `ea-lab-pg01` permits `host replication replicator 192.168.122.22/32 scram-sha-256`."
+  steps:
+    - step: 1
+      title: "Dry-run check that both KVM guests exist"
+      command: |
+        for h in ea-lab-pg01 ea-lab-pg02; do virsh -c qemu:///system dominfo "$h"; done
+      expected_output: "Prints domain status, memory, and vCPU info for ea-lab-pg01 and ea-lab-pg02 (not yet run on your host)."
+    - step: 2
+      title: "Create replication role and physical slot on primary (ea-lab-pg01)"
+      command: |
+        ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d postgres" <<'SQL'
+        CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD 'change-me-in-lab-only';
+        SELECT pg_create_physical_replication_slot('standby_pg02');
+        SQL
+      expected_output: "Outputs CREATE ROLE and slot name standby_pg02 with an empty LSN (not yet run on your host)."
+    - step: 3
+      title: "Enable synchronous standby acknowledgement on primary"
+      command: |
+        ssh labuser@192.168.122.21 "psql -d postgres -c \"ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (pg02_sync)';\" -c \"ALTER SYSTEM SET synchronous_commit = 'on';\" -c \"SELECT pg_reload_conf();\""
+      expected_output: "Prints ALTER SYSTEM twice and pg_reload_conf = t (not yet run on your host)."
+    - step: 4
+      title: "Clone base backup to standby (ea-lab-pg02) with primary_slot_name"
+      command: |
+        ssh labuser@192.168.122.22 "sudo systemctl stop postgresql && sudo -u postgres rm -rf /var/lib/postgresql/17/main/* && sudo -u postgres pg_basebackup -h 192.168.122.21 -U replicator -D /var/lib/postgresql/17/main -P -Xs -R -S standby_pg02 && sudo systemctl start postgresql"
+      expected_output: "Streams base backup with progress and restarts PostgreSQL in standby recovery mode (not yet run on your host)."
+    - step: 5
+      title: "Check application_name on standby and verify sync_state on primary"
+      command: |
+        ssh labuser@192.168.122.21 "psql -d postgres -c 'SELECT application_name, state, sync_state, replay_lag FROM pg_stat_replication;'"
+      expected_output: "Shows state = 'streaming' and sync_state = 'sync' once standby primary_conninfo sets application_name=pg02_sync (not yet run on your host)."
+  verification:
+    command: |
+      ssh labuser@192.168.122.21 "psql -d postgres -c 'SELECT slot_name, active, restart_lsn FROM pg_replication_slots;'"
+    expected_output: "Shows standby_pg02 with active = t and advancing restart_lsn (not yet run on your host)."
+  rollback:
+    command: |
+      ssh labuser@192.168.122.21 "psql -d postgres -c \"ALTER SYSTEM RESET synchronous_standby_names; SELECT pg_reload_conf(); SELECT pg_drop_replication_slot('standby_pg02');\""
+    note: "Removes the sync wait and drops the physical replication slot so WAL cannot pile up on the primary."
+  injected_fault:
+    title: "2-Node Ping Failover Without Quorum Witness"
+    broken_snippet: |
+      # Primary configured with FIRST 1 (pg02_sync), 2 nodes total, no witness:
+      synchronous_standby_names = 'FIRST 1 (pg02_sync)'
+      # Auto-failover cron script promotes pg02 after 10s ping loss:
+      # ping -c 3 192.168.122.21 || sudo -u postgres pg_ctl promote
+    symptom: "A 12-second packet drop promotes `pg02` while `pg01` stays alive serving pooled clients, causing permanent dual-primary ledger divergence."
+    diagnosis_prompt: "Why does a 2-node ping-based failover script guarantee split-brain risk, and what architectural fix removes it?"
+    fix: "A 2-node cluster cannot distinguish a dead peer from a severed network link (no majority quorum). Add a 3rd failure-domain witness (odd quorum, e.g., Patroni + 3-node etcd) and enforce hard fencing / lease revocation so an isolated old primary halts or drops to read-only BEFORE the new primary opens writes."
+
+practical:
+  title: "HA Design Note: Zero-Loss Core Ledger Cluster (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank must run its Core Ledger PostgreSQL 17 database across 2 data rooms (Room A and Room B) with zero lost committed transfers (`RPO = 0`) and zero dual-primary split-brain. Produce an HA architecture note specifying replication mode, `synchronous_standby_names`, witness placement, fencing mechanism, degraded-node behavior, and WAL-disk safeguard. Do NOT use step-by-step hints."
+  constraints:
+    - "Target `RPO = 0` during single-node failure."
+    - "Must survive a clean fiber cut between Room A and Room B with ZERO dual-primary writes."
+    - "Explain what happens if a standby stays offline for 12 hours."
+  deliverables:
+    - "Node & witness placement table across 3 failure domains."
+    - "Exact PostgreSQL sync config snippet and fencing rule."
+    - "WAL-slot disk-full alert and safe operational runbook trigger."
+  rubric:
+    - criterion: "Correct 3-domain quorum placement (Primary, Standby, independent 3rd-site Witness)"
+      points: 25
+    - criterion: "Accurate synchronous replication settings (`synchronous_commit = on`, `FIRST 1` or `ANY 1`)"
+      points: 20
+    - criterion: "Explicit fencing / lease-revocation design proving old primary stops BEFORE new promote"
+      points: 25
+    - criterion: "Honest trade-off analysis: write-pause when sync standby drops vs async risk"
+      points: 15
+    - criterion: "WAL replication slot monitoring + disk-exhaustion safeguard (`max_slot_wal_keep_size`)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Failure-Domain Placement (3-Node Quorum)**
+    - Room A (`Domain 1`): `pg01` (Primary) + DCS Member 1.
+    - Room B (`Domain 2`): `pg02` (Sync Standby) + DCS Member 2.
+    - Room C (`Domain 3`): Lightweight Witness VM (NO DB copy) + DCS Member 3.
+
+    **2. Replication Config (RPO = 0)**
+    ```sql
+    synchronous_commit = 'on'
+    synchronous_standby_names = 'FIRST 1 (pg02_sync)'
+    max_slot_wal_keep_size = '20GB'  -- prevents runaway disk fill if standby stays dead
+    ```
+
+    **3. Fencing & Partition Behavior**
+    - Consensus manager (e.g., Patroni + 3-node etcd) issues a short TTL leader lease only to the partition holding 2 of 3 votes.
+    - On fiber cut between Room A and Room B, whichever room can reach Room C keeps majority quorum (2/3). The isolated node loses its lease and is fenced via hardware watchdog/STONITH or forced read-only demotion **before** promotion runs.
+    - If `pg02` dies completely (no healthy sync standby), commits pause on `pg01` to protect `RPO = 0` until operations explicitly approves switching temporarily to async or bringing a replacement standby online.
+
+    **4. WAL-Disk Safeguard**
+    Alert at 70% WAL disk usage and inactive slot > 15 min. `max_slot_wal_keep_size` bounds primary disk consumption so a dead standby cannot crash the primary; if exceeded, rebuild the standby with `pg_basebackup`.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L201-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "WAL Meaning"
+      prompt: "What does WAL stand for in PostgreSQL?"
+      options:
+        - "Write-Ahead Log"
+        - "Web Access Layer"
+        - "Wide Area Link"
+        - "Worker Allocation List"
+      correct_index: 0
+      explanation: "PostgreSQL records every change sequentially in WAL before applying it to table pages."
+    - id: "L201-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "RPO=0"
+      prompt: "Which replication mode guarantees zero lost committed transactions (RPO = 0) when the primary host dies suddenly?"
+      options:
+        - "Synchronous replication (`synchronous_commit = on` with `synchronous_standby_names`)"
+        - "Asynchronous replication only"
+        - "Weekly CSV export"
+        - "Manual copy-paste"
+      correct_index: 0
+      explanation: "Waiting for standby WAL flush before replying COMMIT prevents committed-data loss."
+    - id: "L201-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Quorum Math"
+      prompt: "How many votes make a majority quorum in a 3-node cluster?"
+      options:
+        - "2 out of 3"
+        - "1 out of 3"
+        - "3 out of 3 only"
+        - "0 out of 3"
+      correct_index: 0
+      explanation: "A strict majority guarantees at most one side of a network split can act as leader."
+    - id: "L201-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Split-Brain Cause"
+      prompt: "Why does a 2-node cluster with a ping-based auto-promote script risk split-brain?"
+      options:
+        - "A cut link makes each node think the other died, so both accept writes independently"
+        - "Ping uses too much RAM"
+        - "PostgreSQL blocks ICMP"
+        - "Standbys cannot hold tables"
+      correct_index: 0
+      explanation: "Without a 3rd witness and fencing, neither node can prove it holds majority."
+    - id: "L201-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Sync Standby Down"
+      prompt: "You run `FIRST 1 (pg02_sync)` with only one standby (`pg02`), and `pg02` powers off. What happens to new writes on `pg01`?"
+      options:
+        - "They block/wait for standby confirmation to preserve RPO = 0"
+        - "They delete old ledger rows"
+        - "They automatically become async silently"
+        - "They double every balance"
+      correct_index: 0
+      explanation: "Strict sync refuses to acknowledge COMMIT until the required standby flushes WAL."
+    - id: "L201-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Physical Slot Risk"
+      prompt: "Standby `pg02` crashes and stays off for 3 days while slot `standby_pg02` remains active on `pg01`. What breaks?"
+      options:
+        - "Unconsumed WAL segments accumulate on `pg01` until disk fills up and PostgreSQL crashes"
+        - "The standby auto-repairs itself"
+        - "CPU drops to zero and deletes tables"
+        - "Nothing at all"
+      correct_index: 0
+      explanation: "Always monitor inactive slots and bound retention with `max_slot_wal_keep_size`."
+    - id: "L201-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Fencing Order"
+      prompt: "During failover, what MUST happen to the old primary before the new primary accepts writes?"
+      options:
+        - "The old primary must lose its leader lease and be fenced (stopped or forced read-only)"
+        - "Send it a thank-you email"
+        - "Wait 24 hours"
+        - "Reset its hostname only"
+      correct_index: 0
+      explanation: "Hard fencing ensures two primaries never write simultaneously."
+    - id: "L201-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "pg_stat_replication Check"
+      prompt: "You expect synchronous mode, but `pg_stat_replication` shows `sync_state = 'async'`. What is the most common cause?"
+      options:
+        - "The standby's `application_name` does not match the name inside `synchronous_standby_names`"
+        - "PostgreSQL 17 lacks replication"
+        - "Disks are too large"
+        - "SSH is enabled"
+      correct_index: 0
+      explanation: "`synchronous_standby_names` matches standbys by `application_name`."
+    - id: "L201-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Rollback Slot"
+      prompt: "After finishing your lab, which command removes the unused replication slot on `ea-lab-pg01`?"
+      options:
+        - "SELECT pg_drop_replication_slot('standby_pg02');"
+        - "DROP DATABASE postgres;"
+        - "rm -rf /var/lib/postgresql/17/main"
+        - "sudo reboot"
+      correct_index: 0
+      explanation: "Dropping the unused slot lets PostgreSQL recycle old WAL safely."
+    - id: "L201-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Isolation Check"
+      prompt: "Why should replication lab scripts restrict `pg_hba.conf` to `192.168.122.22/32` instead of `0.0.0.0/0`?"
+      options:
+        - "To enforce least-privilege network access so only the authorized standby guest can stream WAL"
+        - "Because `/32` encrypts faster"
+        - "Because `0.0.0.0/0` blocks localhost"
+        - "To disable passwords"
+      correct_index: 0
+      explanation: "Tight CIDR rules prevent unauthorized hosts from pulling raw database WAL."
+
+    - id: "L201-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "pg_basebackup"
+      prompt: "Which PostgreSQL tool clones an initial physical base backup from a running primary to build a standby?"
+      options:
+        - "pg_basebackup"
+        - "psql --clone"
+        - "pg_dumpall --sync"
+        - "nft list"
+      correct_index: 0
+      explanation: "`pg_basebackup -R` copies the data directory and creates standby config automatically."
+    - id: "L201-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Split-Brain Definition"
+      prompt: "What is 'split-brain' in a database cluster?"
+      options:
+        - "Two nodes both act as writable primary at the same time, causing divergent data histories"
+        - "A standby running read-only reports"
+        - "Two CPUs sharing one disk"
+        - "A slow SQL index scan"
+      correct_index: 0
+      explanation: "Split-brain breaks banking ledger integrity permanently without painful manual repair."
+    - id: "L201-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Witness Role"
+      prompt: "Does a 3rd-site quorum witness VM need a full copy of the banking ledger database?"
+      options:
+        - "No — it only holds consensus votes (e.g., etcd member) to break ties across 3 failure domains"
+        - "Yes — it must hold 2× the data"
+        - "Yes — it must run client UIs"
+        - "No — witnesses run inside the primary VM"
+      correct_index: 0
+      explanation: "A tiny independent witness prevents split-brain cheaply — never co-locate it with the primary."
+    - id: "L201-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ANY 1 vs FIRST 1"
+      prompt: "You have 2 sync-capable standbys (`pg02`, `pg03`). Why might you pick `ANY 1 (pg02_sync, pg03_sync)`?"
+      options:
+        - "So the primary keeps committing at RPO = 0 even if one standby is down for patching"
+        - "To disable WAL completely"
+        - "To double latency deliberately"
+        - "To allow split-brain"
+      correct_index: 0
+      explanation: "Any single healthy standby satisfies synchronous durability without pausing writes."
+    - id: "L201-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Host Safety"
+      prompt: "Where must all `LES-201` replication commands run?"
+      options:
+        - "Strictly inside isolated KVM guests `ea-lab-pg01` and `ea-lab-pg02`"
+        - "Directly on the Ubuntu host's main cluster"
+        - "On a live bank database"
+        - "Inside `/etc/ssl/certs`"
+      correct_index: 0
+      explanation: "Guest isolation keeps host services clean and rollback trivial."
+    - id: "L201-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Witness Placement Fault"
+      prompt: "A team places the '3rd-site witness' VM on the SAME physical hypervisor as Primary `pg01`. What fails?"
+      options:
+        - "Loss of that one hypervisor kills BOTH `pg01` and the witness, removing quorum and blocking failover"
+        - "Disk speed drops by half"
+        - "TLS certs expire early"
+        - "Nothing fails"
+      correct_index: 0
+      explanation: "Quorum members must sit in separate failure domains."
+    - id: "L201-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Read-Only Standby"
+      prompt: "What happens if an app sends an `INSERT` statement to a healthy standby node?"
+      options:
+        - "PostgreSQL rejects it because standby nodes run in read-only recovery mode"
+        - "It writes to the standby silently"
+        - "It crashes the kernel"
+        - "It deletes the slot"
+      correct_index: 0
+      explanation: "Only the active primary accepts writes."
+    - id: "L201-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "pg_basebackup Error"
+      prompt: "`pg_basebackup` fails with `permission denied for replication`. Which two things should you check first?"
+      options:
+        - "Role has `REPLICATION` attribute and `pg_hba.conf` allows `replication` from the standby IP"
+        - "DNS name of Google"
+        - "Monitor brightness"
+        - "Browser cache"
+      correct_index: 0
+      explanation: "Both the role privilege and `pg_hba.conf` entry are required for streaming."
+    - id: "L201-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Slot Safeguard"
+      prompt: "Which PostgreSQL setting limits how much WAL a lagging replication slot can pin on disk?"
+      options:
+        - "max_slot_wal_keep_size"
+        - "work_mem"
+        - "search_path"
+        - "log_timezone"
+      correct_index: 0
+      explanation: "Bounding slot WAL prevents a dead standby from causing a primary disk-full outage."
+    - id: "L201-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Reset Sync"
+      prompt: "Which command resets `synchronous_standby_names` back to default during lab rollback?"
+      options:
+        - "ALTER SYSTEM RESET synchronous_standby_names; SELECT pg_reload_conf();"
+        - "TRUNCATE pg_stat_replication;"
+        - "iptables -F"
+        - "rm -f postgresql.conf"
+      correct_index: 0
+      explanation: "Reset + reload cleanly restores normal standalone behavior."

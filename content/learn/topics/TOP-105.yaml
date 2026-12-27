@@ -1,0 +1,444 @@
+schema_version: "1.0"
+id: "TOP-105"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Core Integrity"
+title: "PostgreSQL Indexing, Locking & Deadlock Prevention"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design fast B-tree and partial indexes for banking ledgers, verify query plans with `EXPLAIN ANALYZE`, and stop SQLSTATE `40P01` deadlocks with deterministic lock ordering."
+  prerequisites:
+    - "Completed LES-101 and TOP-104 (double-entry schema, MVCC, and row locks)."
+    - "Access to KVM guest `ea-lab-pg01` with disposable database privileges."
+  why_bank_cares: "A slow query holds database locks longer. Long locks stall other payments, fill connection pools, and turn peak payroll hour into an outage. Deadlocks abort customer transfers randomly and generate urgent operations alerts."
+  concepts:
+    - heading: "1. How a B-tree index saves disk scans"
+      body: "Without an index, PostgreSQL reads every single row in a table (a sequential scan). A B-tree index sorts key values in a balanced tree so PostgreSQL jumps straight to the matching rows (an index scan). On a 10-million-row `ledger_postings` table, indexing `(account_id, created_at DESC)` turns a multi-second statement scan into a millisecond lookup."
+    - heading: "2. Column order matters in composite indexes"
+      body: "A composite index covers two or more columns in order. Think of a phone book sorted by last name, then first name. An index on `(account_id, created_at DESC)` serves queries that filter by `account_id` alone OR by `account_id` plus date range. It does NOT help a query filtering only by `created_at`."
+    - heading: "3. Partial indexes keep hot queues tiny"
+      body: "A partial index includes only rows matching a `WHERE` filter. Most rows in an outbox or approval table sit in `SENT` or `APPROVED`. Adding `WHERE status = 'PENDING'` shrinks the index to a handful of active rows, keeping inserts fast and polls tiny."
+    - heading: "4. Read query plans with EXPLAIN ANALYZE"
+      body: "`EXPLAIN` prints the plan PostgreSQL guesses it will use. `EXPLAIN ANALYZE` actually runs the query inside the database and prints real row counts, loops, and execution time. Always run write tests (`UPDATE`/`DELETE`) with `EXPLAIN ANALYZE` wrapped in `BEGIN; ... ROLLBACK;` inside your lab VM."
+    - heading: "5. Break circular waits to eliminate deadlocks"
+      body: "A deadlock occurs when Transaction 1 locks row A and waits for row B while Transaction 2 locks row B and waits for row A. PostgreSQL waits `deadlock_timeout` (default 1 second), picks one victim, and aborts it with SQLSTATE `40P01`. To prevent this cycle completely, always lock accounts in ascending `account_id` order (`ORDER BY account_id FOR UPDATE`) and keep a `lock_timeout`."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Peak Payroll Transfer Deadlock"
+    scenario: "Account A (`1111...`) sends EUR 50.00 to Account B (`2222...`) at the exact moment Account B sends EUR 20.00 back to Account A. The posting table has 2 million rows."
+    steps:
+      - "Broken code locks `sender_id` first, then `receiver_id`. TX-1 locks `1111...` and waits for `2222...`. TX-2 locks `2222...` and waits for `1111...`."
+      - "PostgreSQL waits 1 second, detects the cycle, and aborts TX-2 with SQLSTATE `40P01` (`deadlock detected`)."
+      - "Fixed code queries `SELECT account_id FROM accounts WHERE account_id IN ($1, $2) ORDER BY account_id FOR UPDATE;`."
+      - "Both TX-1 and TX-2 try to lock `1111...` first. TX-1 wins, locks `1111...` then `2222...`, posts its balanced entry using the composite index, and commits."
+      - "TX-2 immediately acquires `1111...` then `2222...` and completes cleanly with zero deadlock."
+  diagram_path: "diagrams/top-105-indexing-locks.svg"
+  diagram_caption: "Figure 1: Circular wait deadlock (SQLSTATE 40P01) caused by caller-order locks vs deadlock-free sorted account_id locking."
+  common_mistakes:
+    - "Adding indexes on every single column, which slows every `INSERT` because PostgreSQL must update every index on write."
+    - "Creating an index on `(created_at, account_id)` when every customer statement filters on `account_id` equality first."
+    - "Running `CREATE INDEX` (without `CONCURRENTLY`) on a huge live table, blocking writes while the index builds."
+    - "Locking rows in caller order (`sender`, then `receiver`) instead of sorted `ORDER BY account_id`."
+    - "Never setting `SET LOCAL lock_timeout`, letting one blocked session tie up connection pools for minutes."
+  key_terms:
+    - "TERM-BTREE"
+    - "TERM-DEADLOCK"
+    - "TERM-EXPLAIN-ANALYZE"
+    - "TERM-HOT-ROW"
+    - "TERM-INDEX-SCAN"
+    - "TERM-PARTIAL-INDEX"
+    - "TERM-SQLSTATE-40P01"
+  summary:
+    - "Put equality columns before range/sort columns in composite B-tree indexes."
+    - "Use partial indexes for small active states such as `WHERE status = 'PENDING'`."
+    - "Check real query speed and scan types using `EXPLAIN ANALYZE` in your lab VM."
+    - "Prevent `40P01` deadlocks by locking multi-row targets in deterministic ascending ID order with bounded `lock_timeout`."
+  sources:
+    - title: "PostgreSQL 17 Documentation — Chapter 11 (Indexes & Partial Indexes)"
+      url: "https://www.postgresql.org/docs/17/indexes.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "PostgreSQL 17 Documentation — Chapter 13.3 (Explicit Locking & Deadlocks)"
+      url: "https://www.postgresql.org/docs/17/explicit-locking.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "PostgreSQL 17 Documentation — Using EXPLAIN"
+      url: "https://www.postgresql.org/docs/17/using-explain.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Seed a 100,000-row fictional ledger inside KVM guest `ea-lab-pg01`, compare `Seq Scan` vs `Index Scan` with `EXPLAIN ANALYZE`, and prove sorted locking eliminates deadlocks."
+  time_needed: "90 minutes (seed data + explain plan before/after index + deadlock drill + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (32 cores, 64 GB RAM, 1 TB SSD). Lab guest `ea-lab-pg01`: 2 vCPU, 4 GB RAM, 20 GB qcow2 disk."
+    software:
+      - "Ubuntu 24.04 LTS"
+      - "PostgreSQL 17 (`postgresql-17`, `postgresql-client-17`) inside `ea-lab-pg01`"
+  isolation_warning: "Run strictly inside KVM guest `ea-lab-pg01` using disposable database `meridian_idx_lab`."
+  setup:
+    - "Confirm guest `ea-lab-pg01` accepts `psql` connections."
+    - "Create disposable database `meridian_idx_lab`."
+  steps:
+    - step: 1
+      title: "Create and seed 100,000 fictional posting rows"
+      command: |
+        ssh labuser@192.168.122.21 "createdb meridian_idx_lab && psql -v ON_ERROR_STOP=1 -d meridian_idx_lab" <<'SQL'
+        CREATE TABLE acct_bal (account_id INT PRIMARY KEY, bal_cents BIGINT NOT NULL);
+        INSERT INTO acct_bal VALUES (1, 50000), (2, 50000);
+        CREATE TABLE postings_perf (
+          id BIGSERIAL PRIMARY KEY,
+          account_id INT NOT NULL,
+          amount_cents BIGINT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL
+        );
+        INSERT INTO postings_perf (account_id, amount_cents, status, created_at)
+        SELECT (g % 500) + 1, 100, CASE WHEN g % 1000 = 0 THEN 'PENDING' ELSE 'SETTLED' END, now() - (g || ' seconds')::interval
+        FROM generate_series(1, 100000) AS g;
+        ANALYZE postings_perf;
+        SQL
+      expected_output: "CREATE TABLE (x2), INSERT 0 2, INSERT 0 100000, ANALYZE (not yet run on your host)."
+    - step: 2
+      title: "Inspect slow sequential scan BEFORE creating an index"
+      command: "ssh labuser@192.168.122.21 \"psql -d meridian_idx_lab -c 'EXPLAIN ANALYZE SELECT * FROM postings_perf WHERE account_id = 42 ORDER BY created_at DESC LIMIT 20;'\""
+      expected_output: "Shows Seq Scan on postings_perf followed by Sort (not yet run on your host)."
+    - step: 3
+      title: "Create composite B-tree index and partial pending index"
+      command: |
+        ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_idx_lab" <<'SQL'
+        CREATE INDEX idx_postings_acct_time ON postings_perf (account_id, created_at DESC);
+        CREATE INDEX idx_postings_pending ON postings_perf (created_at) WHERE status = 'PENDING';
+        ANALYZE postings_perf;
+        SQL
+      expected_output: "CREATE INDEX (x2), ANALYZE (not yet run on your host)."
+    - step: 4
+      title: "Re-run EXPLAIN ANALYZE and verify index size vs table size"
+      command: "ssh labuser@192.168.122.21 \"psql -d meridian_idx_lab -c 'EXPLAIN ANALYZE SELECT * FROM postings_perf WHERE account_id = 42 ORDER BY created_at DESC LIMIT 20;' -c \\\"SELECT pg_size_pretty(pg_relation_size('idx_postings_pending')) AS pending_idx, pg_size_pretty(pg_relation_size('postings_perf')) AS table_sz;\\\"\""
+      expected_output: "Plan switches to Index Scan using idx_postings_acct_time with no Sort step; partial index is much smaller than full table (not yet run on your host)."
+  verification:
+    command: "ssh labuser@192.168.122.21 \"psql -d meridian_idx_lab -c '\\di idx_postings_*'\""
+    expected_output: "Lists both idx_postings_acct_time and idx_postings_pending (not yet run on your host)."
+  rollback:
+    command: "ssh labuser@192.168.122.21 'dropdb --if-exists meridian_idx_lab'"
+    note: "Drops only the disposable index lab database inside the guest VM."
+  injected_fault:
+    title: "Opposite Lock Order Causes Random 40P01 Deadlocks"
+    broken_snippet: |
+      -- Worker A (Transfer 1 -> 2):
+      BEGIN;
+      SELECT * FROM acct_bal WHERE account_id = 1 FOR UPDATE;
+      SELECT * FROM acct_bal WHERE account_id = 2 FOR UPDATE;
+      -- Worker B (Transfer 2 -> 1) runs at the same time:
+      BEGIN;
+      SELECT * FROM acct_bal WHERE account_id = 2 FOR UPDATE;
+      SELECT * FROM acct_bal WHERE account_id = 1 FOR UPDATE;
+    symptom: "Both sessions pause for about 1 second, then one aborts with `ERROR: deadlock detected` (SQLSTATE `40P01`)."
+    diagnosis_prompt: "What exact cycle formed, and what single SQL change guarantees the cycle can never form again?"
+    fix: "TX-A holds row 1 waiting on row 2, while TX-B holds row 2 waiting on row 1. Replace the two separate selects with one sorted lock statement: `SELECT account_id FROM acct_bal WHERE account_id IN ($1, $2) ORDER BY account_id FOR UPDATE;`."
+
+practical:
+  title: "Statement Query & Lock-Safety Tune-Up (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank's fictional retail statement endpoint runs `SELECT * FROM ledger_postings WHERE account_id = $1 AND posted_at >= $2 ORDER BY posted_at DESC LIMIT 50` on a 40-million-row table. Meanwhile, peer-to-peer transfers deadlock during evening rush. Recommend the exact indexing plan, zero-downtime creation flag, lock-ordering query, and timeout guard. Do NOT use step-by-step hints."
+  constraints:
+    - "Indexes must avoid blocking live production writes during creation."
+    - "Include one partial index specifically for pending reconciliation items."
+    - "Account locks must handle transfers in either direction (`A->B` and `B->A`) with zero circular waits."
+    - "Must bound wait time so one slow session cannot exhaust the DB connection pool."
+  deliverables:
+    - "Exact `CREATE INDEX CONCURRENTLY` DDL statements with justification for column ordering."
+    - "Safe lock-acquisition SQL statement using `ORDER BY` and `SET LOCAL lock_timeout`."
+    - "Short explanation of how to prove the speedup using `EXPLAIN (ANALYZE, BUFFERS)`."
+    - "One trade-off warning about adding too many indexes on write-heavy ledgers."
+  rubric:
+    - criterion: "Composite index uses `(account_id, posted_at DESC)` in correct leading-column order"
+      points: 25
+    - criterion: "Uses `CONCURRENTLY` to avoid write-blocking locks during online builds"
+      points: 15
+    - criterion: "Includes a small partial index covering only active/pending items"
+      points: 15
+    - criterion: "Sorted `ORDER BY account_id FOR UPDATE` eliminates `40P01` deadlock cycles"
+      points: 25
+    - criterion: "Sets `SET LOCAL lock_timeout`, mentions `EXPLAIN (ANALYZE, BUFFERS)`, and notes write-amplification trade-off"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Online Indexes**
+    ```sql
+    -- Run outside BEGIN/COMMIT (CONCURRENTLY cannot run inside a transaction block):
+    CREATE INDEX CONCURRENTLY idx_lp_acct_posted
+      ON ledger_postings (account_id, posted_at DESC);
+
+    CREATE INDEX CONCURRENTLY idx_lp_pending_recon
+      ON ledger_postings (posted_at)
+      WHERE recon_status = 'PENDING';
+    ```
+    `account_id` comes first because it is an equality predicate; `posted_at DESC` satisfies both the range filter and the `ORDER BY ... LIMIT 50` without an extra sort step.
+
+    **2. Deadlock-Free Lock Statement**
+    ```sql
+    BEGIN;
+    SET LOCAL lock_timeout = '3s';
+    SELECT account_id
+    FROM accounts
+    WHERE account_id IN ($1, $2)
+    ORDER BY account_id
+    FOR UPDATE;
+    -- Balance check and balanced posting inserts follow inside the same transaction.
+    COMMIT;
+    ```
+
+    **3. Verification & Trade-off**
+    Run `EXPLAIN (ANALYZE, BUFFERS)` before and after indexing to verify `Seq Scan` disappears, `shared hit/read` buffers drop sharply, and execution drops to low milliseconds. Avoid over-indexing: each extra B-tree index adds write I/O and WAL overhead on every ledger `INSERT`.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T105-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "SQLSTATE 40P01"
+      prompt: "Which PostgreSQL error code identifies a detected deadlock?"
+      options:
+        - "23505"
+        - "40P01"
+        - "22P02"
+        - "08006"
+      correct_index: 1
+      explanation: "PostgreSQL emits SQLSTATE 40P01 (`deadlock_detected`) when aborting a deadlock victim."
+    - id: "T105-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Partial Index"
+      prompt: "What makes a partial index smaller and faster than a full B-tree index?"
+      options:
+        - "It drops every column"
+        - "It indexes only rows matching a `WHERE` predicate such as `WHERE status = 'PENDING'`"
+        - "It stores data in plain text files"
+        - "It skips crash recovery"
+      correct_index: 1
+      explanation: "Excluding finished/historical rows keeps active queue indexes compact."
+    - id: "T105-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "EXPLAIN ANALYZE"
+      prompt: "How does `EXPLAIN ANALYZE` differ from plain `EXPLAIN`?"
+      options:
+        - "It only checks spelling"
+        - "It executes the query and reports actual row counts and run times alongside the plan"
+        - "It deletes unused tables"
+        - "It disables indexes"
+      correct_index: 1
+      explanation: "Actual timings reveal planner estimate errors and slow steps."
+    - id: "T105-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Composite Order"
+      prompt: "A statement query filters `WHERE account_id = $1 ORDER BY created_at DESC LIMIT 20`. Which B-tree index fits best?"
+      options:
+        - "(created_at DESC, account_id)"
+        - "(account_id, created_at DESC)"
+        - "(amount_cents)"
+        - "No index needed"
+      correct_index: 1
+      explanation: "Put the equality filter column first (`account_id`), then the sort/range column (`created_at DESC`)."
+    - id: "T105-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Online Build"
+      prompt: "You must add an index to a live 40-million-row banking table without blocking concurrent `INSERT`s. Which keyword do you add?"
+      options:
+        - "UNLOGGED"
+        - "CONCURRENTLY (run outside a transaction block)"
+        - "CASCADE"
+        - "CASCADE DROP"
+      correct_index: 1
+      explanation: "`CREATE INDEX CONCURRENTLY` builds the index while normal writes continue."
+    - id: "T105-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Over-Indexing"
+      prompt: "A team creates 18 indexes on `ledger_postings`. Read speed is fine, yet write TPS drops steeply. Why?"
+      options:
+        - "PostgreSQL has to update all 18 indexes and write extra WAL on every single INSERT"
+        - "Indexes compress CPU cores"
+        - "UUIDs stop working after 10 indexes"
+        - "BIGINT turns into FLOAT"
+      correct_index: 0
+      explanation: "Every index speeds selected reads at the cost of write amplification and storage."
+    - id: "T105-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Lock Timeout"
+      prompt: "Why include `SET LOCAL lock_timeout = '3s'` before `FOR UPDATE`?"
+      options:
+        - "To fail fast rather than let blocked transactions starve connection pools"
+        - "To allow dirty reads"
+        - "To bypass unique keys"
+        - "To double memory"
+      correct_index: 0
+      explanation: "Bounded lock waits contain incidents quickly."
+    - id: "T105-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Deadlock Fix"
+      prompt: "Logs show opposing transfers A->B and B->A failing with `40P01`. What eliminates the cycle?"
+      options:
+        - "Lock accounts using `WHERE account_id IN ($1, $2) ORDER BY account_id FOR UPDATE`"
+        - "Increase `deadlock_timeout` to 60 seconds"
+        - "Remove all locks"
+        - "Add a random index"
+      correct_index: 0
+      explanation: "Consistent global ordering removes circular waits completely."
+    - id: "T105-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "CONCURRENTLY Error"
+      prompt: "Running `BEGIN; CREATE INDEX CONCURRENTLY ...; COMMIT;` fails immediately. Why?"
+      options:
+        - "PostgreSQL forbids `CREATE INDEX CONCURRENTLY` inside an explicit transaction block"
+        - "The table is too small"
+        - "BIGINT is unsupported"
+        - "SSH broke the file"
+      correct_index: 0
+      explanation: "Run `CREATE INDEX CONCURRENTLY` as a standalone statement outside `BEGIN ... COMMIT`."
+    - id: "T105-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Hot Row"
+      prompt: "All 500 TPS of fee postings lock one single fee-revenue `accounts` row, creating long queues. What architectural pattern reduces contention?"
+      options:
+        - "Shard the fee account into N sub-accounts (buckets) and sum them during reporting"
+        - "Disable ACID transactions"
+        - "Store fees in a text log only"
+        - "Remove the primary key"
+      correct_index: 0
+      explanation: "Bucketed accumulator rows spread write locks across multiple rows safely."
+
+    - id: "T105-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Seq Scan"
+      prompt: "What does `Seq Scan` mean in a PostgreSQL `EXPLAIN` plan?"
+      options:
+        - "PostgreSQL reads every page of the table sequentially from start to end"
+        - "PostgreSQL used an encrypted index"
+        - "PostgreSQL skipped the query"
+        - "PostgreSQL ran on 2 servers"
+      correct_index: 0
+      explanation: "Sequential scans are fine for tiny tables or reading most rows, but slow for selective lookups on huge tables."
+    - id: "T105-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Default Deadlock Timeout"
+      prompt: "What is PostgreSQL's default wait before checking for a deadlock cycle (`deadlock_timeout`)?"
+      options:
+        - "1 millisecond"
+        - "1 second (1s)"
+        - "10 minutes"
+        - "1 hour"
+      correct_index: 1
+      explanation: "PostgreSQL waits 1s by default before running the expensive deadlock detector."
+    - id: "T105-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "B-tree"
+      prompt: "Which query operators work naturally with a standard PostgreSQL B-tree index?"
+      options:
+        - "Equality (`=`), ranges (`<`, `<=`, `>`, `>=`), and `ORDER BY`"
+        - "Only full-image search"
+        - "Only audio matching"
+        - "Only `DROP TABLE`"
+      correct_index: 0
+      explanation: "B-trees maintain sorted order, supporting fast equality, range, and sort operations."
+    - id: "T105-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Write Safety in EXPLAIN"
+      prompt: "You want to run `EXPLAIN ANALYZE DELETE ...` inside your lab VM without permanently removing test rows. What should you do?"
+      options:
+        - "Wrap it inside `BEGIN; EXPLAIN ANALYZE DELETE ...; ROLLBACK;`"
+        - "Run it on production"
+        - "Ignore `ANALYZE`"
+        - "Turn off WAL"
+      correct_index: 0
+      explanation: "Because `EXPLAIN ANALYZE` executes the statement, wrapping it in a rolled-back transaction keeps test data intact."
+    - id: "T105-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ANALYZE Stats"
+      prompt: "Right after loading 5 million rows, PostgreSQL picks a terrible query plan. Which lightweight command refreshes table statistics?"
+      options:
+        - "DROP TABLE"
+        - "ANALYZE <table>;"
+        - "REBOOT"
+        - "SET FLOAT = true"
+      correct_index: 1
+      explanation: "`ANALYZE` updates row-distribution statistics used by the query planner."
+    - id: "T105-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Unused Indexes"
+      prompt: "You discover an index that consumes 12 GB and has zero scans in `pg_stat_user_indexes` after a full billing cycle. What should you verify before dropping it?"
+      options:
+        - "Check it is not backing a `UNIQUE`/PK constraint or rare annual audit query, and check replicas too"
+        - "Drop it blindly at noon"
+        - "Delete the whole table"
+        - "Nothing — drop all indexes"
+      correct_index: 0
+      explanation: "Constraint indexes enforce data integrity and low-frequency audit queries may matter."
+    - id: "T105-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Leading Column"
+      prompt: "You have an index on `(account_id, created_at DESC)`. Will it efficiently speed up `WHERE created_at > now() - interval '1 hour'` with NO `account_id` filter?"
+      options:
+        - "No — because `account_id` is the leading column, queries filtering only on `created_at` usually cannot jump straight to that date range"
+        - "Yes, B-tree order never matters"
+        - "Yes, always 100x faster"
+        - "Only on Sundays"
+      correct_index: 0
+      explanation: "Leading columns govern which lookups can use a B-tree efficiently."
+    - id: "T105-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Invalid Index"
+      prompt: "A `CREATE INDEX CONCURRENTLY` command failed halfway through due to a unique duplicate. What state can the index be left in?"
+      options:
+        - "INVALID — inspect with `\\d <table>` and drop/rebuild after fixing the cause"
+        - "Hidden super-index"
+        - "Automatically replicated to DNS"
+        - "Deleted from history"
+      correct_index: 0
+      explanation: "Failed concurrent builds remain marked INVALID so you can see and clean them up."
+    - id: "T105-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Deadlock Retry"
+      prompt: "Even after best efforts, an unexpected `40P01` deadlock occurs on an endpoint. What should the client do?"
+      options:
+        - "Ignore it and display success"
+        - "Retry the full transaction from `BEGIN` with capped attempts, jittered backoff, and the same idempotency key"
+        - "Disable foreign keys"
+        - "Reboot PostgreSQL"
+      correct_index: 1
+      explanation: "Safe bounded retries handle rare transient lock aborts without corrupting money."
+    - id: "T105-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Lab Hygiene"
+      prompt: "Which command removes the temporary database from TOP-105 inside `ea-lab-pg01`?"
+      options:
+        - "dropdb --if-exists meridian_idx_lab"
+        - "rm -rf /var/lib/postgresql on the host"
+        - "sudo ip netns del meridian-core"
+        - "TRUNCATE pg_catalog.pg_class"
+      correct_index: 0
+      explanation: "Roll back only the disposable `meridian_idx_lab` database inside the guest VM."

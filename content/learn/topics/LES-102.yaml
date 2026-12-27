@@ -1,0 +1,470 @@
+schema_version: "1.0"
+id: "LES-102"
+version: "1.0.0"
+phase: "PH-1"
+belt: "BELT-WHITE"
+module: "Payment Reliability"
+title: "Payment Idempotency & Transactional Outbox Pattern"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design and test a PostgreSQL payment outbox with idempotency keys and SHA-256 payload hashes so network retries never double-charge a customer or drop an outgoing payment message."
+  prerequisites:
+    - "Completed LES-101 (Double-Entry Ledger Integrity in PostgreSQL)."
+    - "Comfortable running SQL files inside isolated KVM guest `ea-lab-pg01`."
+  why_bank_cares: "Networks drop packets and clients time out every day. Without idempotency and an outbox, a single retry can debit a customer twice or debit their account without ever sending the money to the clearing network. That causes direct financial loss, angry customers, and regulatory incidents under DORA (EU Digital Operational Resilience Act)."
+  concepts:
+    - heading: "1. The dual-write trap"
+      body: "A dual write happens when one service updates PostgreSQL and then calls a message broker in two separate steps. If the process crashes or the network blips between those two steps, your bank is split in half. Either the customer was debited with no outgoing message, or the message went out with no ledger posting."
+    - heading: "2. The transactional outbox pattern"
+      body: "Fix dual writes by putting an outbox table inside the same PostgreSQL database as the ledger. When a transfer runs, write both the ledger postings and the outgoing message row in ONE ACID transaction. Either both save together, or neither saves."
+    - heading: "3. Safe relay workers with SKIP LOCKED"
+      body: "A separate background worker reads `PENDING` rows from `payment_outbox` and sends them downstream (for example, an ISO 20022 `pacs.008` credit transfer message). If you run two relay workers at once, add `FOR UPDATE SKIP LOCKED` to the select query. PostgreSQL locks the rows Worker 1 grabs and lets Worker 2 skip straight to the next free rows, preventing duplicate work without waiting."
+    - heading: "4. Idempotency keys and payload hashes"
+      body: "A retry can still happen if the worker crashes after sending a message and before marking the row `SENT`. This is called at-least-once delivery. To make it safe, attach a unique `idempotency_key` to every payment and store a SHA-256 `payload_hash` (a short digital fingerprint of the canonical request). If the same key arrives again with the same hash, return the saved result. If the same key arrives with a different hash, reject it with HTTP 409 Conflict and raise an alert."
+    - heading: "5. The effectively-once formula"
+      body: "You cannot stop networks from repeating messages. You CAN make repeats harmless. Combine an at-least-once relay worker with an idempotent receiver backed by a `UNIQUE` key constraint. Together they give your bank effectively-once payment processing."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Timed-Out EUR 250.00 Retry"
+    scenario: "Mobile banking sends `POST /transfers` for EUR 250.00 (`25000` cents) with `idempotency_key = 'pay-9001'` and `payload_hash = 'a4f2...9c'`. The server commits, then the mobile app loses Wi-Fi before reading HTTP 200."
+    steps:
+      - "In one SQL transaction, PostgreSQL writes the `journal_entries` row, the two balanced `ledger_postings` rows, and one `payment_outbox` row with `status = 'PENDING'`, `msg_type = 'pacs.008'`, `idempotency_key = 'pay-9001'`, and `payload_hash = 'a4f2...9c'`."
+      - "The mobile app retries the exact same request with `pay-9001` and hash `'a4f2...9c'`."
+      - "The database hits the `UNIQUE` index on `idempotency_key` (SQLSTATE `23505`). The service checks the stored `payload_hash`, sees it matches, and replays the original `200 OK` receipt without debiting again."
+      - "Later, a buggy client mistakenly reuses `pay-9001` for EUR 1,000.00 (`payload_hash = 'f11b...02'`). Because the hash differs, the API rejects the call with `409 Conflict` and writes an audit alert."
+      - "Meanwhile, Relay Worker 1 locks the `PENDING` row using `FOR UPDATE SKIP LOCKED`, sends `pacs.008` to the clearing rail, receives the ACK, and marks `status = 'SENT'`."
+  diagram_path: "diagrams/les-102-outbox.svg"
+  diagram_caption: "Figure 1: Atomic write of ledger_postings and payment_outbox inside one PostgreSQL transaction, followed by safe SKIP LOCKED relay and hash-checked deduplication."
+  common_mistakes:
+    - "Publishing directly to a message broker inside the HTTP handler right after `COMMIT` (still a dual write)."
+    - "Using `ON CONFLICT (idempotency_key) DO NOTHING` without verifying `payload_hash`, which silently hides tampered or mismatched retries."
+    - "Running multiple relay workers with plain `SELECT ... WHERE status = 'PENDING'` instead of `FOR UPDATE SKIP LOCKED`, causing duplicate sends."
+    - "Leaving `payment_outbox` unindexed, forcing full table scans on every worker poll as `SENT` rows grow into millions."
+    - "Marking a row `SENT` before receiving an acknowledgment from the downstream rail."
+  key_terms:
+    - "TERM-ACID"
+    - "TERM-AT-LEAST-ONCE"
+    - "TERM-DORA"
+    - "TERM-DUAL-WRITE"
+    - "TERM-IDEMPOTENCY-KEY"
+    - "TERM-OUTBOX-PATTERN"
+    - "TERM-PACS-008"
+    - "TERM-PAYLOAD-HASH"
+    - "TERM-SKIP-LOCKED"
+    - "TERM-SQLSTATE-23505"
+  summary:
+    - "Never split a ledger write and an outgoing payment event across two separate network calls."
+    - "Insert business rows and `payment_outbox` rows together inside one ACID transaction."
+    - "Use a partial index plus `FOR UPDATE SKIP LOCKED` so parallel relay workers never fight over the same rows."
+    - "Always pair `UNIQUE (idempotency_key)` with a canonical SHA-256 `payload_hash` check on conflict."
+  sources:
+    - title: "PostgreSQL 17 Documentation — SELECT (FOR UPDATE SKIP LOCKED)"
+      url: "https://www.postgresql.org/docs/17/sql-select.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "PostgreSQL 17 Documentation — Appendix A (Error Code 23505 unique_violation)"
+      url: "https://www.postgresql.org/docs/17/errcodes-appendix.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Microservices.io — Transactional Outbox Pattern"
+      url: "https://microservices.io/patterns/data/transactional-outbox.html"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+    - title: "ISO 20022 Business Messaging Concepts (pacs.008 overview — exact PDF section refs unverified)"
+      url: "https://www.iso20022.org/"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Create `payment_outbox` with a payload hash guard inside KVM guest `ea-lab-pg01`, verify duplicate key rejection (`23505`), and prove `FOR UPDATE SKIP LOCKED` splits rows safely across two parallel workers."
+  time_needed: "90 minutes (table setup + conflict test + two-session lock test + fault fix + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (32 cores, 64 GB RAM, 1 TB SSD). Lab guest `ea-lab-pg01`: 2 vCPU, 4 GB RAM, 20 GB qcow2 disk."
+    software:
+      - "Ubuntu 24.04 LTS (host and guest)"
+      - "QEMU/KVM + libvirt (`virsh`) — check installed version locally `[UNVERIFIED]`"
+      - "PostgreSQL 17 (`postgresql-17`, `postgresql-client-17`) inside `ea-lab-pg01`"
+  isolation_warning: "Run all commands strictly inside KVM guest `ea-lab-pg01` against disposable database `meridian_outbox_lab`."
+  setup:
+    - "Confirm guest `ea-lab-pg01` is running and accepts connections on port 5432."
+    - "Create a fresh disposable database `meridian_outbox_lab` so LES-101 tables stay clean."
+  steps:
+    - step: 1
+      title: "Create disposable outbox lab database"
+      command: "ssh labuser@192.168.122.21 'createdb meridian_outbox_lab && psql -d meridian_outbox_lab -c \"SELECT version();\"'"
+      expected_output: "Database created cleanly and PostgreSQL 17 version string prints (not yet run on your host)."
+    - step: 2
+      title: "Create payment_outbox with payload_hash and partial pending index"
+      command: |
+        ssh labuser@192.168.122.21 "psql -v ON_ERROR_STOP=1 -d meridian_outbox_lab" <<'SQL'
+        CREATE TABLE payment_outbox (
+          outbox_id UUID PRIMARY KEY,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          payload_hash CHAR(64) NOT NULL,
+          msg_type TEXT NOT NULL CHECK (msg_type IN ('pacs.008','pacs.002','camt.053')),
+          payload JSONB NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','SENT','FAILED')),
+          attempts INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          sent_at TIMESTAMPTZ
+        );
+        CREATE INDEX idx_outbox_pending ON payment_outbox (created_at) WHERE status = 'PENDING';
+        SQL
+      expected_output: "CREATE TABLE, CREATE INDEX (not yet run on your host)."
+    - step: 3
+      title: "Insert two pending pacs.008 rows and test duplicate key rejection"
+      command: |
+        ssh labuser@192.168.122.21 "psql -d meridian_outbox_lab" <<'SQL'
+        INSERT INTO payment_outbox (outbox_id, idempotency_key, payload_hash, msg_type, payload) VALUES
+          ('00000000-0000-0000-0000-000000000101', 'pay-9001', repeat('a', 64), 'pacs.008', '{"amount_cents":25000,"ccy":"EUR"}'),
+          ('00000000-0000-0000-0000-000000000102', 'pay-9002', repeat('b', 64), 'pacs.008', '{"amount_cents":12000,"ccy":"EUR"}');
+        INSERT INTO payment_outbox (outbox_id, idempotency_key, payload_hash, msg_type, payload) VALUES
+          ('00000000-0000-0000-0000-000000000103', 'pay-9001', repeat('c', 64), 'pacs.008', '{"amount_cents":99900,"ccy":"EUR"}');
+        SQL
+      expected_output: "INSERT 0 2, then ERROR: duplicate key value violates unique constraint 'payment_outbox_idempotency_key_key' (SQLSTATE 23505) (not yet run on your host)."
+    - step: 4
+      title: "Prove SKIP LOCKED claims rows without blocking a second worker"
+      command: |
+        ssh labuser@192.168.122.21 "psql -d meridian_outbox_lab -c \"BEGIN; SELECT idempotency_key FROM payment_outbox WHERE status='PENDING' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED; SELECT pg_sleep(1); COMMIT;\""
+      expected_output: "Returns 'pay-9001' cleanly; run in two terminals inside 1 second and Worker 2 receives 'pay-9002' without waiting (not yet run on your host)."
+  verification:
+    command: "ssh labuser@192.168.122.21 \"psql -d meridian_outbox_lab -c '\\di idx_outbox_pending' -c 'SELECT idempotency_key, status FROM payment_outbox ORDER BY created_at;'\""
+    expected_output: "Partial index idx_outbox_pending exists and exactly 2 rows ('pay-9001' and 'pay-9002') appear (not yet run on your host)."
+  rollback:
+    command: "ssh labuser@192.168.122.21 'dropdb --if-exists meridian_outbox_lab'"
+    note: "Drops only the disposable outbox sandbox database inside the KVM guest."
+  injected_fault:
+    title: "Silent Payload Tampering via Blind ON CONFLICT DO NOTHING"
+    broken_snippet: |
+      INSERT INTO payment_outbox (outbox_id, idempotency_key, msg_type, payload)
+      VALUES ($1, $2, 'pacs.008', $3)
+      ON CONFLICT (idempotency_key) DO NOTHING;
+      -- App ignores row count 0 and returns HTTP 200 OK with the NEW request amount!
+    symptom: "A client accidentally reuses `pay-9001` first for EUR 10.00 and then for EUR 1,000.00. The API silently replies `200 OK` claiming EUR 1,000.00 succeeded, while only EUR 10.00 was ever posted."
+    diagnosis_prompt: "Why is returning HTTP 200 after blind ON CONFLICT DO NOTHING dangerous in a bank, and what column comparison fixes it?"
+    fix: "Store a 64-character SHA-256 `payload_hash` of the canonical request alongside `idempotency_key`. On conflict, fetch the existing `payload_hash` and stored response. Replay the stored response ONLY when the hashes match. When they differ, return HTTP 409 Conflict and log an audit warning."
+
+practical:
+  title: "Idempotent Relay Claim & Dead-Letter Design (Nordic Meridian Bank)"
+  brief: "Nordic Meridian Bank processes fictional EUR `pacs.008` credit transfers using two parallel relay workers. Design the SQL table changes, an atomic worker-claim query, a conflict-handling flow for mismatched retries, and a dead-letter rule for messages that fail after 5 retries. Do NOT use step-by-step hints."
+  constraints:
+    - "No dual writes: ledger and outbox write must share one database transaction."
+    - "Duplicate `idempotency_key` with a different `payload_hash` must fail explicitly (HTTP 409)."
+    - "Two relay workers running concurrently must never claim the same `PENDING` row."
+    - "Messages failing 5 delivery attempts must move to `FAILED` (dead-letter) with an error reason so they stop blocking healthy payments."
+    - "Keep table scanning fast even after 5 million `SENT` rows exist."
+  deliverables:
+    - "SQL DDL for `payment_outbox` (including `payload_hash`, retry counter, `next_attempt_at`, and partial index)."
+    - "Atomic SQL `UPDATE ... FROM (SELECT ... FOR UPDATE SKIP LOCKED)` claim statement returning claimed rows."
+    - "Short pseudocode or SQL logic showing exact hash comparison on `idempotency_key` conflict."
+    - "Operational rule describing retry backoff, dead-letter threshold, and safe replay after fix."
+  rubric:
+    - criterion: "Atomic schema includes `UNIQUE(idempotency_key)`, `payload_hash`, `attempts`, and `last_error`"
+      points: 20
+    - criterion: "Partial index covers only active rows (`WHERE status = 'PENDING'`) for fast polling"
+      points: 15
+    - criterion: "Worker claim query uses `FOR UPDATE SKIP LOCKED` and updates status atomically in one statement"
+      points: 25
+    - criterion: "Conflict handler checks canonical SHA-256 hash — replays on match, returns 409 on mismatch"
+      points: 25
+    - criterion: "Retry backoff and dead-letter transition after 5 failures prevents poison-pill head-of-line blocking"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Hardened Outbox Schema**
+    ```sql
+    CREATE TABLE payment_outbox (
+      outbox_id UUID PRIMARY KEY,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      payload_hash CHAR(64) NOT NULL,
+      msg_type TEXT NOT NULL CHECK (msg_type IN ('pacs.008','pacs.002','camt.053')),
+      payload JSONB NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','PROCESSING','SENT','FAILED')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_error TEXT,
+      stored_response JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      sent_at TIMESTAMPTZ
+    );
+    CREATE INDEX idx_outbox_pending_ready
+      ON payment_outbox (next_attempt_at, created_at)
+      WHERE status = 'PENDING';
+    ```
+
+    **2. Atomic Batch Claim Query**
+    ```sql
+    WITH batch AS (
+      SELECT outbox_id
+      FROM payment_outbox
+      WHERE status = 'PENDING' AND next_attempt_at <= now()
+      ORDER BY next_attempt_at, created_at
+      LIMIT 25
+      FOR UPDATE SKIP LOCKED
+    )
+    UPDATE payment_outbox po
+    SET status = 'PROCESSING',
+        attempts = po.attempts + 1
+    FROM batch
+    WHERE po.outbox_id = batch.outbox_id
+    RETURNING po.outbox_id, po.idempotency_key, po.msg_type, po.payload, po.attempts;
+    ```
+
+    **3. Conflict Check Logic (On SQLSTATE 23505)**
+    1. Query `SELECT payload_hash, stored_response FROM payment_outbox WHERE idempotency_key = $1`.
+    2. If `existing.payload_hash === incoming_hash`: return `existing.stored_response` (safe replay).
+    3. Otherwise: return `HTTP 409 Conflict` and emit an audit alert containing the key and both hashes (no raw customer data).
+
+    **4. Backoff & Dead-Letter Rule**
+    On transient send error when `attempts < 5`, set `status = 'PENDING'`, record `last_error`, and schedule `next_attempt_at = now() + (power(2, attempts) * interval '5 seconds')` plus random jitter. When `attempts >= 5`, set `status = 'FAILED'` so ops can inspect and manually re-queue only after fixing the root cause.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L102-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Dual Write"
+      prompt: "What defines a dual-write failure in a payment service?"
+      options:
+        - "Storing EUR amounts as BIGINT"
+        - "Writing to PostgreSQL and publishing to a broker in two separate non-atomic steps where one can succeed while the other fails"
+        - "Using two indexes on one table"
+        - "Encrypting traffic with TLS 1.3"
+      correct_index: 1
+      explanation: "Two separate writes cannot commit together; a crash between them splits database state from downstream events."
+    - id: "L102-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "SKIP LOCKED"
+      prompt: "Why do parallel outbox relay workers use `FOR UPDATE SKIP LOCKED`?"
+      options:
+        - "To delete old rows faster"
+        - "So each worker grabs free pending rows without waiting on or duplicating rows locked by another worker"
+        - "To disable unique constraints"
+        - "To skip SQL syntax checks"
+      correct_index: 1
+      explanation: "SKIP LOCKED skips rows locked by sibling workers, giving clean contention-free batch claiming."
+    - id: "L102-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "SQLSTATE 23505"
+      prompt: "Which PostgreSQL error code fires when inserting a duplicate `idempotency_key`?"
+      options:
+        - "40001 (serialization_failure)"
+        - "23505 (unique_violation)"
+        - "22003 (numeric_value_out_of_range)"
+        - "57P03 (cannot_connect_now)"
+      correct_index: 1
+      explanation: "PostgreSQL reports unique constraint violations as SQLSTATE 23505."
+    - id: "L102-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Payload Hash"
+      prompt: "A client retries `idempotency_key = 'pay-9001'` with EUR 1,000.00 instead of the original EUR 10.00. What must the API do?"
+      options:
+        - "Silently return HTTP 200 OK"
+        - "Overwrite the original EUR 10.00 row"
+        - "Detect the mismatched SHA-256 payload_hash, return HTTP 409 Conflict, and log an audit alert"
+        - "Post both EUR 10.00 and EUR 1,000.00"
+      correct_index: 2
+      explanation: "Hash verification stops reused keys from silently masking a different payment request."
+    - id: "L102-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Transactional Atomicity"
+      prompt: "If the ledger debit succeeds inside a transaction, then the `payment_outbox` insert fails a CHECK constraint, what happens?"
+      options:
+        - "The debit commits anyway and the outbox row is skipped"
+        - "PostgreSQL rolls back BOTH the debit and the outbox insert together"
+        - "The database shuts down permanently"
+        - "The worker sends an empty JSON message"
+      correct_index: 1
+      explanation: "Sharing one ACID transaction guarantees all-or-nothing consistency."
+    - id: "L102-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Crash After Send"
+      prompt: "A relay worker sends `pacs.008` to the clearing rail, gets ACK, and crashes right before updating `status = 'SENT'`. What happens on restart?"
+      options:
+        - "The customer permanently loses money"
+        - "The worker resends the row with the same idempotency_key and the idempotent receiver deduplicates it safely"
+        - "PostgreSQL erases the ledger automatically"
+        - "The bank must rebuild the VM"
+      correct_index: 1
+      explanation: "At-least-once delivery combined with an idempotent receiver turns crash retries into safe replays."
+    - id: "L102-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Partial Index"
+      prompt: "Your `payment_outbox` holds 8 million `SENT` rows and 40 `PENDING` rows. Which index keeps relay polling fast?"
+      options:
+        - "A full index on `payload` text"
+        - "A partial index `ON payment_outbox (created_at) WHERE status = 'PENDING'`"
+        - "No index at all"
+        - "An index on `outbox_id` only"
+      correct_index: 1
+      explanation: "A partial index only tracks active PENDING rows, keeping it tiny and fast."
+    - id: "L102-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Poison Message"
+      prompt: "One malformed `pacs.008` row fails repeatedly and stalls your worker loop. What design stops it from blocking healthy payments?"
+      options:
+        - "Keep retrying every 10 milliseconds forever"
+        - "Track `attempts`, apply exponential backoff, and move the row to `FAILED` (dead-letter) after a capped threshold such as 5 attempts"
+        - "Drop the entire outbox table"
+        - "Delete the customer account"
+      correct_index: 1
+      explanation: "Bounded retries plus a dead-letter state isolate poison messages without losing audit evidence."
+    - id: "L102-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Duplicate Debits"
+      prompt: "Users report rare double payments after Wi-Fi drops. Logs show the API writes to Postgres, commits, then calls Kafka directly. What is the root cause?"
+      options:
+        - "Clock skew under 1 millisecond"
+        - "A classic dual-write design without a transactional outbox and idempotency key"
+        - "Using BIGINT for cents"
+        - "Running PostgreSQL inside KVM"
+      correct_index: 1
+      explanation: "Moving the outgoing event into `payment_outbox` inside the ledger transaction closes the dual-write gap."
+    - id: "L102-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Worker Contention"
+      prompt: "Adding a second relay worker doubled duplicate `pacs.008` deliveries. What SQL clause is missing from the claim query?"
+      options:
+        - "ORDER BY random()"
+        - "FOR UPDATE SKIP LOCKED"
+        - "DISTINCT ON (status)"
+        - "TRUNCATE CASCADE"
+      correct_index: 1
+      explanation: "Without `FOR UPDATE SKIP LOCKED`, both workers read and publish the exact same PENDING rows."
+
+    - id: "L102-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Outbox Role"
+      prompt: "Where should the `payment_outbox` table live to avoid dual writes?"
+      options:
+        - "In a separate database cluster in another region"
+        - "In the exact same PostgreSQL database as `ledger_postings` so both commit in one transaction"
+        - "Inside browser localStorage"
+        - "In a plain CSV file on `/tmp`"
+      correct_index: 1
+      explanation: "Local co-location lets one ACID transaction cover both business state and event intent."
+    - id: "L102-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Effectively-Once"
+      prompt: "Which combination produces effectively-once payment processing across an unreliable network?"
+      options:
+        - "At-most-once delivery with no logs"
+        - "At-least-once relay delivery plus an idempotent consumer checking unique keys"
+        - "UDP broadcast packets"
+        - "Disabling database backups"
+      correct_index: 1
+      explanation: "Retries guarantee delivery while deduplication guarantees single execution."
+    - id: "L102-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "ISO 20022"
+      prompt: "Which ISO 20022 message type represents a customer-to-bank or interbank credit transfer instruction used in this lesson?"
+      options:
+        - "pacs.008"
+        - "HTTP 404"
+        - "SMTP HELO"
+        - "DNS TXT"
+      correct_index: 0
+      explanation: "`pacs.008` carries credit transfer payment instructions between financial institutions."
+    - id: "L102-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Same Key Replay"
+      prompt: "A retry sends the exact same `idempotency_key` AND the exact same SHA-256 `payload_hash`. What should the API return?"
+      options:
+        - "HTTP 500 Internal Server Error"
+        - "The saved original response without creating a second transfer"
+        - "A brand-new second debit"
+        - "HTTP 403 Forbidden"
+      correct_index: 1
+      explanation: "Matching key and matching hash indicate a safe retry of the same payment."
+    - id: "L102-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "CHECK Constraint"
+      prompt: "Why put `CHECK (msg_type IN ('pacs.008','pacs.002','camt.053'))` on `payment_outbox`?"
+      options:
+        - "To reject unexpected or misspelled message types before they enter the relay pipeline"
+        - "To speed up TLS handshakes"
+        - "To compress JSON payloads"
+        - "To replace primary keys"
+      correct_index: 0
+      explanation: "Allow-list checks catch bad message types at write time instead of breaking workers downstream."
+    - id: "L102-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ACK Ordering"
+      prompt: "When should the relay worker change an outbox row from `PROCESSING` to `SENT`?"
+      options:
+        - "Before opening the network socket"
+        - "Only after receiving a confirmed acknowledgment from the downstream rail/broker"
+        - "Every Friday at midnight"
+        - "Never"
+      correct_index: 1
+      explanation: "Marking SENT before ACK risks losing messages if the network send fails."
+    - id: "L102-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Canonical Hashing"
+      prompt: "Two identical JSON retries arrive, one with keys sorted `{\"amount\":100,\"ccy\":\"EUR\"}` and one with `{\"ccy\":\"EUR\",\"amount\":100}`. Why hash the canonical form?"
+      options:
+        - "So whitespace or key order differences do not trigger a false HTTP 409 conflict"
+        - "To make hashes shorter than 1 byte"
+        - "To skip database authentication"
+        - "Because PostgreSQL dislikes curly braces"
+      correct_index: 0
+      explanation: "Canonical formatting ensures equal business payloads always yield the exact same SHA-256 digest."
+    - id: "L102-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stuck PROCESSING"
+      prompt: "A relay worker container dies mid-batch, leaving 5 rows stuck in `PROCESSING`. How should recovery work?"
+      options:
+        - "Ignore those 5 customer payments forever"
+        - "Run a lease-timeout reaper that moves stale `PROCESSING` rows back to `PENDING` for safe idempotent retry"
+        - "Run `DELETE FROM payment_outbox`"
+        - "Disable `UNIQUE(idempotency_key)`"
+      correct_index: 1
+      explanation: "Stale-lease recovery rescues crashed worker batches while idempotency keys guard against duplicate posting."
+    - id: "L102-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "SQLite/PG Error"
+      prompt: "You inspect logs and see `CHECK` failure on `payload_hash` receiving 32 characters instead of 64. Why did that happen?"
+      options:
+        - "A raw SHA-256 digest in hex is 64 characters; someone stored a truncated string or wrong hash algorithm (like MD5)"
+        - "UTF-8 deletes half the digits"
+        - "JSONB only allows 10 bytes"
+        - "PostgreSQL limits CHAR to 32 globally"
+      correct_index: 0
+      explanation: "Full SHA-256 hex output is exactly 64 hex characters (256 bits / 4 bits per hex digit)."
+    - id: "L102-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Safe Lab Cleanup"
+      prompt: "You finished LES-102 inside `ea-lab-pg01`. Which command removes only this lesson's database?"
+      options:
+        - "dropdb --if-exists meridian_outbox_lab (inside the KVM guest)"
+        - "rm -rf /var/lib/postgresql on the host"
+        - "sudo nft flush ruleset on the host"
+        - "dropdb meridian_ledger_lab on production"
+      correct_index: 0
+      explanation: "Always roll back only the disposable lab database inside the guest VM."

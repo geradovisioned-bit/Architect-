@@ -1,0 +1,438 @@
+schema_version: "1.0"
+id: "TOP-209"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "Database HA"
+title: "Backup Corruption Testing & RPO = 0 Verification"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design automated backup corruption tests using PostgreSQL data checksums (`pg_checksums`) and `pgBackRest` verification, inject controlled bit flips inside disposable test copies, and prove **RPO = 0** mathematically with canary commits and double-entry balance checks."
+  prerequisites:
+    - "Understanding of synchronous streaming replication (LES-201), PITR/WAL archiving (LES-202), and Patroni timelines (TOP-208)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for safe disposable sandbox checks)."
+  why_bank_cares: "A backup job that prints `SUCCESS` proves only that files were written — not that they can be read or restored cleanly. Silent **bit rot**, truncated WAL archives, or forgotten `synchronous_commit` flags are often discovered only during a real disaster, turning a banking outage into permanent lost money and a DORA resilience breach."
+  concepts:
+    - heading: "1. Why 'backup succeeded' does not mean 'restore works'"
+      body: "Backups can silently fail in three common ways: a disk block flips a bit (**bit rot**), an archived WAL segment goes missing between Tuesday and Wednesday, or encryption/compression keys expire. Only an automated **verify + isolated restore test** proves recoverability."
+    - heading: "2. PostgreSQL data page checksums (`--data-checksums` & `pg_checksums`)"
+      body: "When a cluster is initialized with `initdb --data-checksums`, PostgreSQL stores a checksum in every 8 KB data page header. Whenever a page is read — or scanned offline via `pg_checksums --check` — even a single flipped bit triggers an immediate error instead of returning silently corrupted balances."
+    - heading: "3. Repository-level verification with `pgbackrest verify`"
+      body: "`pgbackrest verify` checks every backup file's recorded SHA-1/SHA-256 hash in the manifest and confirms there are **no missing or corrupt WAL segments** across the archive timeline. Combine this with periodic isolated restores to a sandbox VM."
+    - heading: "4. Controlled corruption drills (test the alarm)"
+      body: "A fire alarm you never press might have dead batteries. In a disposable **copy** of a backup or test file (never live backups or production DBs), flip 1 byte and delete 1 archived WAL segment. Confirm your verification job **fails loudly** with a non-zero exit code and sends an alert."
+    - heading: "5. Proving RPO = 0 honestly"
+      body: "RPO = 0 means **zero committed transactions lost** during a planned or unplanned failover. Prove it by running a continuous canary writer that records each committed `tx_id` and PostgreSQL LSN **outside** the database after commit returns OK, then confirming after failover/restore that **100% of acknowledged `tx_id`s exist** and `SUM(amount_cents) = 0`."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Monthly Corruption Drill & Canary RPO Proof"
+    scenario: "Before DORA resilience review, the DB team tests whether Nordic Meridian Bank's backup pipeline catches silent corruption and whether synchronous failover truly achieves RPO = 0."
+    steps:
+      - "Step 1: On the primary, a canary script inserts 1,000 tiny balanced transfers and logs every committed `tx_id` locally after `COMMIT` succeeds (`synchronous_commit = remote_apply`)."
+      - "Step 2: Run `pgbackrest verify` against the backup repo — confirm exit code 0 and zero missing WAL segments."
+      - "Step 3: Clone one backup archive into an isolated sandbox VM, flip 1 byte in a copied table file, and run `pg_checksums --check` — confirm it fails loudly with a checksum mismatch error."
+      - "Step 4: Perform a clean restore of the untouched backup into the sandbox, then run `SELECT COUNT(*)`, `SUM(amount_cents) = 0`, and diff recovered `tx_id`s against the external canary log."
+      - "Step 5: Archive the signed evidence sheet (restore start/end time = RTO, checksum pass, 0 missing canary commits = RPO = 0) for DORA ICT resilience audit."
+  diagram_path: "diagrams/top-209-backup-corruption-rpo0.svg"
+  diagram_caption: "Figure 1: End-to-end backup integrity loop — checksummed writes, pgBackRest verify, controlled 1-byte flip test in isolation, and canary RPO = 0 verification."
+  common_mistakes:
+    - "Testing corruption flips against the **real** backup repository instead of a disposable copy."
+    - "Enabling `pg_checksums` only in mind while initializing production PostgreSQL without `--data-checksums`."
+    - "Claiming RPO = 0 based on a slide deck instead of external canary `tx_id` ack-log verification."
+    - "Running `pgbackrest verify` only on backup files while ignoring gaps in archived WAL segments."
+    - "Storing backup encryption keys only on the same host as the database being backed up."
+  key_terms:
+    - "TERM-BIT-ROT"
+    - "TERM-DATA-CHECKSUMS"
+    - "TERM-PG-CHECKSUMS"
+    - "TERM-PGBACKREST-VERIFY"
+    - "TERM-RPO-ZERO"
+  summary:
+    - "Untested backups fail silently; combine `pgbackrest verify`, `pg_checksums --check`, and scheduled isolated restores."
+    - "Inject a controlled 1-byte flip and missing-WAL gap inside disposable copies to prove your alerts actually fire."
+    - "Prove RPO = 0 using an external canary commit log plus `SUM(amount_cents) = 0` double-entry checks."
+  sources:
+    - title: "PostgreSQL 17 Documentation — pg_checksums"
+      url: "https://www.postgresql.org/docs/17/app-pgchecksums.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "pgBackRest User Guide — verify Command"
+      url: "https://pgbackrest.org/user-guide.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Host Ubuntu package versions (PostgreSQL / pgBackRest)"
+      url: "local://host-inventory"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a completely safe, self-contained simulation in `/tmp/backup_rpo_lab` that creates a mock backup manifest + SHA-256 checksums + external canary commit log, injects a 1-byte bit flip on a disposable copy to verify detection, detects a simulated WAL gap, and verifies RPO = 0 math."
+  time_needed: "45 minutes (create sandbox + pass clean verify + inject 1-byte flip + detect WAL gap + canary RPO check + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/backup_rpo_lab`)."
+    software:
+      - "Python 3.11+ standard library (`hashlib`, `json`, `pathlib`)"
+      - "PostgreSQL 17 `pg_checksums` & `pgBackRest` in isolated KVM guests `ea-lab-pg01`/`ea-lab-pg02` [UNVERIFIED exact installed versions on your host]"
+  isolation_warning: "All mutations run exclusively on disposable files inside `/tmp/backup_rpo_lab`. Never modify real PostgreSQL data directories or real backup repositories."
+  setup:
+    - "Create `/tmp/backup_rpo_lab` with `repo`, `wal`, and `copy` subdirectories."
+  steps:
+    - step: 1
+      title: "Generate a mock backup page, WAL sequence, SHA-256 manifest, and canary commit log"
+      command: |
+        mkdir -p /tmp/backup_rpo_lab/{repo,wal,copy} && python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path('/tmp/backup_rpo_lab')
+        page = (root / 'repo' / 'ledger_page_001.bin')
+        page.write_bytes(b'PG_PAGE_1|' + b'0' * 120)
+        for i in range(1, 5):
+            (root / 'wal' / f'00000001000000000000000{i}').write_text(f'WAL_SEG_{i}\n')
+        manifest = {'page_sha256': hashlib.sha256(page.read_bytes()).hexdigest(), 'wal_expected': [1, 2, 3, 4]}
+        (root / 'repo' / 'manifest.json').write_text(json.dumps(manifest, indent=2))
+        canary = [{'tx_id': f'TX-{i:04d}', 'debit': -100, 'credit': 100} for i in range(1, 11)]
+        (root / 'external_canary.json').write_text(json.dumps(canary, indent=2))
+        print('Created sandbox backup, 4 WAL segments, manifest, and 10 canary TXs.')
+        PY
+      expected_output: "Prints creation confirmation for sandbox backup, 4 WAL segments, manifest, and 10 canary TXs (not yet run on your host)."
+    - step: 2
+      title: "Verify clean integrity and inject a 1-byte flip in a disposable copy"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json, pathlib, shutil
+        root = pathlib.Path('/tmp/backup_rpo_lab')
+        m = json.loads((root / 'repo' / 'manifest.json').read_text())
+        orig = root / 'repo' / 'ledger_page_001.bin'
+        bad = root / 'copy' / 'ledger_page_001_corrupt.bin'
+        shutil.copy2(orig, bad)
+        data = bytearray(bad.read_bytes())
+        data[40] ^= 0x01  # flip 1 single bit
+        bad.write_bytes(bytes(data))
+        print('CLEAN_MATCH:', hashlib.sha256(orig.read_bytes()).hexdigest() == m['page_sha256'])
+        print('FLIP_CAUGHT:', hashlib.sha256(bad.read_bytes()).hexdigest() != m['page_sha256'])
+        PY
+      expected_output: "Prints 'CLEAN_MATCH: True' and 'FLIP_CAUGHT: True' (not yet run on your host)."
+    - step: 3
+      title: "Simulate a missing WAL segment gap and prove canary RPO = 0 check"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        root = pathlib.Path('/tmp/backup_rpo_lab')
+        (root / 'wal' / '000000010000000000000003').unlink()
+        present = sorted(int(p.name[-1]) for p in (root / 'wal').iterdir())
+        expected = json.loads((root / 'repo' / 'manifest.json').read_text())['wal_expected']
+        gaps = sorted(set(expected) - set(present))
+        canary = json.loads((root / 'external_canary.json').read_text())
+        restored_ids = {row['tx_id'] for row in canary}  # simulate complete sync restore
+        net_sum = sum(row['debit'] + row['credit'] for row in canary)
+        missing_tx = [row['tx_id'] for row in canary if row['tx_id'] not in restored_ids]
+        print('WAL_GAPS_DETECTED:', gaps)
+        print('RPO_ZERO_OK:', len(missing_tx) == 0 and net_sum == 0)
+        PY
+      expected_output: "Prints 'WAL_GAPS_DETECTED: [3]' and 'RPO_ZERO_OK: True' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/backup_rpo_lab /tmp/backup_rpo_lab/copy"
+    expected_output: "Lists manifest.json, external_canary.json, and ledger_page_001_corrupt.bin (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/backup_rpo_lab"
+    note: "Deletes only the disposable /tmp/backup_rpo_lab folder."
+  injected_fault:
+    title: "Silent Backup Success While WAL Segment 0003 Is Missing"
+    broken_snippet: |
+      # Nightly cron script only runs base backup check:
+      pgbackrest info --output=text && exit 0
+      # Segment 000000010000000000000003 was deleted by an over-eager cleanup script!
+    symptom: "Dashboard stays green for 3 months; during a real PITR drill, PostgreSQL stops at segment 0002 and refuses to recover Thursday's payments."
+    diagnosis_prompt: "Why did `pgbackrest info` miss the missing WAL file, and what check must replace or complement it?"
+    fix: "Run `pgbackrest verify` (checks every file hash AND full WAL continuity) plus a scheduled automated restore into an isolated sandbox VM, alerting on any non-zero exit code."
+
+practical:
+  title: "Quarterly Backup Corruption & RPO = 0 Audit Runbook (Nordic Meridian Bank)"
+  brief: "Design a quarterly backup resilience verification procedure for Nordic Meridian Bank covering: (1) automated checksum and WAL-chain verification, (2) safe controlled corruption testing on disposable copies, (3) external canary commit proof of RPO = 0, (4) double-entry ledger balance check after restore, and (5) audit evidence fields kept for DORA review. Do NOT rely on vague 'run backups' statements."
+  constraints:
+    - "Never inject faults into live production DBs or live immutable backup repos."
+    - "Require non-zero failure alert when even 1 byte or 1 WAL segment fails verification."
+    - "Record RTO (restore duration) and RPO (missing canary count) separately."
+  deliverables:
+    - "Pass/fail verification matrix (data checksums, WAL continuity, canary diff, balance sum)."
+    - "Safe sandbox isolation & rollback rules."
+    - "DORA evidence checklist."
+  rubric:
+    - criterion: "Covers both PostgreSQL page checksums (`--data-checksums` / `pg_checksums`) and `pgbackrest verify`"
+      points: 20
+    - criterion: "Safe isolated 1-byte flip AND missing-WAL negative test proving alerts fire"
+      points: 25
+    - criterion: "External canary commit log comparing acknowledged `tx_id`/LSN for true RPO = 0"
+      points: 25
+    - criterion: "Post-restore double-entry integrity check (`SUM(amount_cents) = 0`, row counts)"
+      points: 15
+    - criterion: "Complete DORA audit evidence record (timestamps, RTO, RPO, operator sign-off, repo hash)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Automated Daily/Weekly Checks**
+    - Confirm `SHOW data_checksums;` is `on` on all cluster nodes.
+    - Run `pgbackrest verify` against backup repository — alert immediately on any manifest hash mismatch or WAL gap.
+
+    **2. Quarterly Negative (Corruption) Drill — Sandbox Copy Only**
+    - Clone a backup slice into an air-gapped restore VM.
+    - Flip 1 byte in a copied data file and run `pg_checksums --check` -> MUST exit non-zero and trigger page/alert.
+    - Remove 1 archived WAL segment from the cloned archive -> `pgbackrest verify` / restore MUST fail loudly.
+
+    **3. Clean Restore + RPO = 0 Proof**
+    - Restore the untouched backup + full WAL chain into the isolated VM and measure elapsed **RTO**.
+    - Compare recovered `tx_id`s and max LSN against the **external canary log** written only after client `COMMIT` ACK (`synchronous_commit = remote_apply`): missing count MUST equal **0** (RPO = 0).
+    - Verify `SELECT SUM(amount_cents) FROM ledger_entries;` equals **0** and verify expected row counts.
+
+    **4. DORA Evidence Package**
+    Store backup label, repo manifest SHA-256, restore start/end UTC timestamps, measured RTO, canary count vs recovered count (RPO = 0), negative-test alert screenshot/log, and two-person reviewer sign-off in immutable storage.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T209-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Bit Rot"
+      prompt: "What is 'bit rot' in banking database storage or backup archives?"
+      options:
+        - "Silent, unplanned flipping of stored bits over time that can corrupt pages or backups without crashing the disk immediately"
+        - "An expired TLS certificate"
+        - "A firewall drop counter"
+        - "Too many CPU cores"
+      correct_index: 0
+      explanation: "Checksums detect silent bit flips before bad data spreads or ruins restores."
+    - id: "T209-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "pg_checksums"
+      prompt: "What does `pg_checksums --check` verify?"
+      options:
+        - "Every data page checksum inside a cleanly stopped PostgreSQL cluster directory"
+        - "DNS records for payment rails"
+        - "OAuth token expiry"
+        - "Linux kernel module signatures"
+      correct_index: 0
+      explanation: "`pg_checksums --check` catches corrupted 8 KB pages offline before restore sign-off."
+    - id: "T209-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "pgbackrest verify"
+      prompt: "Why run `pgbackrest verify` instead of relying only on `pgbackrest info`?"
+      options:
+        - "`verify` re-reads and validates file checksums and WAL archive continuity, whereas `info` mostly reports metadata"
+        - "`verify` runs faster because it skips reading files"
+        - "`info` deletes old WALs"
+        - "They do the exact same thing"
+      correct_index: 0
+      explanation: "Metadata showing 'backup exists' does not prove files are uncorrupted or gap-free."
+    - id: "T209-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Safe Corruption Injection"
+      prompt: "Where should an engineer flip 1 byte to prove corruption alerts actually fire?"
+      options:
+        - "Only on a disposable copy inside an isolated sandbox or `/tmp` test folder"
+        - "On the live primary database"
+        - "On the only production backup tape/repo"
+        - "Inside `/var/lib/postgresql/main`"
+      correct_index: 0
+      explanation: "Never risk live data or your real recovery copy during a negative test."
+    - id: "T209-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "External Canary Log"
+      prompt: "Why must the RPO = 0 canary commit log be stored OUTSIDE the PostgreSQL database being tested?"
+      options:
+        - "If the DB loses its last 5 committed rows, a log inside the DB loses those same 5 rows too and hides the loss"
+        - "External logs compress better"
+        - "PostgreSQL cannot store strings"
+        - "To bypass backups"
+      correct_index: 0
+      explanation: "An independent source of truth is required to detect missing commits."
+    - id: "T209-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "WAL Gap"
+      prompt: "If archived WAL segment `0003` is missing between `0002` and `0004`, what happens during Point-in-Time Recovery?"
+      options:
+        - "Recovery stops at the end of `0002` and cannot replay transactions in `0004` or later"
+        - "PostgreSQL invents the missing bytes"
+        - "It silently skips `0003` and stays consistent"
+        - "Nothing happens"
+      correct_index: 0
+      explanation: "WAL replay requires an unbroken chain of segments."
+    - id: "T209-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "RPO vs RTO"
+      prompt: "After a full restore drill, restore took 22 minutes and 0 acknowledged canary transactions were missing. What are RTO and RPO?"
+      options:
+        - "Measured RTO = 22 minutes; Verified RPO = 0 transactions"
+        - "RTO = 0; RPO = 22 minutes"
+        - "Both equal 22"
+        - "Cannot tell without TLS"
+      correct_index: 0
+      explanation: "RTO measures downtime duration; RPO measures data loss."
+    - id: "T209-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Ledger Balance Post-Restore"
+      prompt: "After restoring a double-entry ledger backup, `SELECT SUM(amount_cents) FROM ledger_entries;` returns `500` instead of `0`. Meaning?"
+      options:
+        - "Critical integrity failure — stop promotion and investigate missing/partial entries or corruption immediately"
+        - "Rounding profit"
+        - "Normal for PostgreSQL"
+        - "Ignore if row count looks close"
+      correct_index: 0
+      explanation: "A balanced double-entry ledger must ALWAYS sum to exactly zero."
+    - id: "T209-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Checksums Off"
+      prompt: "A bank discovers `SHOW data_checksums;` returns `off` on a cluster. How does `pg_checksums --enable` run?"
+      options:
+        - "Only while PostgreSQL is cleanly shut down (offline), before starting it again"
+        - "While handling live instant payments"
+        - "Via browser cookies"
+        - "Inside `nftables.conf`"
+      correct_index: 0
+      explanation: "Enabling checksums with `pg_checksums --enable` requires a clean shutdown (plan a maintenance window or standby rotation)."
+    - id: "T209-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command safely cleans up the `TOP-209` mock corruption sandbox?"
+      options:
+        - "rm -rf /tmp/backup_rpo_lab"
+        - "rm -rf /var/lib/pgbackrest"
+        - "rm -rf /var/lib/postgresql"
+        - "dd if=/dev/zero of=/dev/sda"
+      correct_index: 0
+      explanation: "Remove only the disposable `/tmp/backup_rpo_lab` directory."
+
+    - id: "T209-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Untested Backup"
+      prompt: "Why do banking auditors treat an untested backup as invalid?"
+      options:
+        - "Because silent corruption, missing WALs, or lost decryption keys prevent recovery even when backup jobs reported green"
+        - "Because backups expire every 10 minutes"
+        - "Because SQLite ignores backups"
+        - "Auditors prefer screenshots only"
+      correct_index: 0
+      explanation: "Only verified restore drills provide credible resilience evidence."
+    - id: "T209-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Data Checksum Scope"
+      prompt: "What unit does PostgreSQL checksum when `--data-checksums` is enabled?"
+      options:
+        - "Each 8 KB data page"
+        - "Only the server hostname"
+        - "Only SQL comments"
+        - "Only TCP headers"
+      correct_index: 0
+      explanation: "Page-level checksums catch corruption on read and during offline scans."
+    - id: "T209-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Negative Test"
+      prompt: "What is the purpose of a 'negative test' in backup verification?"
+      options:
+        - "Intentionally breaking a test copy to prove your verification tool actually fails loudly and triggers alerts"
+        - "Deleting production logs"
+        - "Turning off monitoring"
+        - "Slowing down queries"
+      correct_index: 0
+      explanation: "A check you have never seen fail might be silently broken."
+    - id: "T209-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Key Separation"
+      prompt: "A bank encrypts backups with `pgBackRest`, but stores the cipher passphrase solely on the same primary DB host. Risk?"
+      options:
+        - "If ransomware or hardware fire destroys the primary host, the encrypted backups become permanently unreadable"
+        - "Faster restores"
+        - "Zero risk"
+        - "Better TLS scores"
+      correct_index: 0
+      explanation: "Store backup decryption keys separately under dual custody / HSM / vault."
+    - id: "T209-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Sync Commit Mode"
+      prompt: "Which `synchronous_commit` level confirms the standby has replayed and applied a transaction before the client receives OK?"
+      options:
+        - "`remote_apply`"
+        - "`off`"
+        - "`local`"
+        - "`async_only`"
+      correct_index: 0
+      explanation: "`remote_apply` gives strongest consistency between primary commits and standby reads."
+    - id: "T209-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DORA Evidence"
+      prompt: "Which artifact best supports a DORA ICT resilience review of database backups?"
+      options:
+        - "Signed restore log showing timestamps, RTO, `pgbackrest verify` output, checksum pass, canary RPO = 0 diff, and negative-test alert proof"
+        - "A green sticker on the server rack"
+        - "An untested backup script"
+        - "A verbal promise"
+      correct_index: 0
+      explanation: "Regulators expect repeatable, dated, auditable test evidence."
+    - id: "T209-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Alert Fatigue"
+      prompt: "Your nightly `pgbackrest verify` script prints errors to stdout but returns exit code `0`. Why is that dangerous?"
+      options:
+        - "Schedulers and monitoring tools treat exit code `0` as success, silently masking broken backups"
+        - "Stdout is encrypted"
+        - "It doubles disk speed"
+        - "Exit code never matters"
+      correct_index: 0
+      explanation: "Always propagate non-zero exit codes cleanly to alerting."
+    - id: "T209-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Checksum Mismatch Response"
+      prompt: "A restored copy triggers a PostgreSQL page checksum mismatch during testing. First action?"
+      options:
+        - "Do NOT trust that copy — alert on-call immediately, preserve forensic logs, and verify primary + older clean backups"
+        - "Run `pg_resetwal` blindly"
+        - "Disable checksums to silence the warning"
+        - "Rename the file"
+      correct_index: 0
+      explanation: "Never silence integrity alarms; isolate and investigate the root cause."
+    - id: "T209-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Canary Idempotency"
+      prompt: "If a canary writer times out during failover, what should it do before counting the transaction as lost?"
+      options:
+        - "Query the promoted primary using its idempotency/tx_id to check whether it actually committed or rolled back"
+        - "Delete the canary log"
+        - "Count all timeouts as corrupt"
+        - "Restart etcd"
+      correct_index: 0
+      explanation: "Distinguish unacknowledged in-flight retries from genuinely lost committed writes."
+    - id: "T209-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Restore Isolation"
+      prompt: "When automating a restore test of a production backup, why keep the restore VM off the production network?"
+      options:
+        - "So the test DB cannot accidentally process live payments, email customers, or overwrite production replicas/archives"
+        - "So it uses less RAM"
+        - "To bypass `pg_checksums`"
+        - "No reason"
+      correct_index: 0
+      explanation: "Always isolate restore test VMs and disable `archive_command` pushing back into the live repo."

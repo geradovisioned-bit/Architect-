@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t209-title t209-desc">
+  <title id="t209-title">Backup Corruption Testing and RPO = 0 Verification Loop</title>
+  <desc id="t209-desc">Flow diagram showing PostgreSQL primary writing checksummed pages and WAL, pgBackRest archiving to immutable backup repo, automated verify and isolated restore drill injecting a flipped byte to prove corruption detection, and ledger row-hash plus LSN check confirming RPO equals zero.</desc>
+  <defs>
+    <marker id="arr209" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr209-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr209-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Backup Corruption Testing &amp; RPO = 0 Verification</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">An untested backup is only a hope — verify checksums, inject controlled corruption in isolation, and prove zero lost commits.</text>
+
+  <!-- Primary + Sync -->
+  <rect x="24" y="80" width="166" height="106" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.6"/>
+  <text x="107" y="102" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0b3b66">Primary DB (pg01)</text>
+  <text x="107" y="120" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#0f172a">data_checksums = on</text>
+  <text x="107" y="135" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="#0f172a">sync_commit = remote_apply</text>
+  <rect x="38" y="148" width="138" height="26" rx="3" fill="#ffffff" stroke="#0b3b66"/>
+  <text x="107" y="165" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#0b3b66">Commit LSN: 0/4F00A180</text>
+
+  <!-- Arrow 1 -->
+  <line x1="190" y1="133" x2="226" y2="133" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr209)"/>
+  <text x="208" y="123" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#475569">WAL +</text>
+  <text x="208" y="148" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#475569">SHA-256</text>
+
+  <!-- Repo -->
+  <rect x="232" y="80" width="166" height="106" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+  <text x="315" y="102" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#92400e">Immutable Backup Repo</text>
+  <text x="315" y="120" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" fill="#78350f">pgBackRest Repo + Manifest</text>
+  <text x="315" y="135" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.1" fill="#78350f">pgbackrest verify</text>
+  <rect x="246" y="148" width="138" height="26" rx="3" fill="#ffffff" stroke="#b45309"/>
+  <text x="315" y="165" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#92400e">Checks every file hash &amp; WAL</text>
+
+  <!-- Arrow 2 -->
+  <line x1="398" y1="133" x2="434" y2="133" stroke="#b91c1c" stroke-width="2" marker-end="url(#arr209-red)"/>
+  <text x="416" y="123" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#991b1b">Test</text>
+  <text x="416" y="148" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#991b1b">copy</text>
+
+  <!-- Isolated Restore & Fault -->
+  <rect x="440" y="80" width="174" height="106" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+  <text x="527" y="102" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#991b1b">Isolated Restore Sandbox</text>
+  <text x="527" y="120" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" fill="#7f1d1d">1. Flip 1 byte in COPY only</text>
+  <text x="527" y="135" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#7f1d1d">2. pg_checksums --check</text>
+  <rect x="454" y="148" width="146" height="26" rx="3" fill="#991b1b" stroke="#991b1b"/>
+  <text x="527" y="165" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" font-weight="bold" fill="#ffffff">ALERT: Bad Checksum Caught</text>
+
+  <!-- Arrow 3 -->
+  <line x1="614" y1="133" x2="646" y2="133" stroke="#047857" stroke-width="2" marker-end="url(#arr209-grn)"/>
+
+  <!-- RPO = 0 Proof -->
+  <rect x="652" y="80" width="144" height="106" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.6"/>
+  <text x="724" y="102" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#047857">RPO = 0 Proof</text>
+  <text x="724" y="120" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#064e3b">Clean restore check:</text>
+  <text x="724" y="136" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.9" fill="#064e3b">last_tx_id == sent</text>
+  <text x="724" y="151" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.9" fill="#064e3b">SUM(amount) == 0</text>
+  <text x="724" y="169" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" font-weight="bold" fill="#047857">0 Lost Commits</text>
+
+  <!-- Bottom 3-step evidence strip -->
+  <rect x="24" y="210" width="244" height="68" rx="5" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="38" y="230" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0f172a">Detect Bit Rot Early</text>
+  <text x="38" y="246" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Flipping 1 bit in a data page changes its</text>
+  <text x="38" y="260" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">checksum and triggers immediate alerts.</text>
+
+  <rect x="288" y="210" width="244" height="68" rx="5" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="302" y="230" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0f172a">Gap-Free WAL Chain</text>
+  <text x="302" y="246" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Delete 1 archived WAL file in sandbox:</text>
+  <text x="302" y="260" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">pgbackrest verify must fail loudly.</text>
+
+  <rect x="552" y="210" width="244" height="68" rx="5" fill="#f7f8fa" stroke="#dce2ea"/>
+  <text x="566" y="230" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0f172a">DORA Resilience Evidence</text>
+  <text x="566" y="246" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">Save signed restore timestamp, RTO,</text>
+  <text x="566" y="260" font-family="DejaVu Sans, sans-serif" font-size="8.5" fill="#475569">row count, and canary TX proof.</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Never mutate live backups or host DBs — inject corruption only inside disposable /tmp or isolated KVM test copies.</text>
+</svg>
