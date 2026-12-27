@@ -9,13 +9,13 @@ import { loadAndValidateCurriculum } from '../yamlLoader.ts';
 
 const CONTENT_DIR = path.resolve(process.cwd(), 'content');
 
-test('manifest covers 54 topics totaling exactly 1,200 hours', () => {
+test('manifest covers 54 topics totaling exactly 1,200 hours with all 54 authored', () => {
   const learn = loadAndValidateLearnContent(CONTENT_DIR);
   assert.equal(learn.manifest.topics.length, 54);
   const topicHours = learn.manifest.topics.reduce((s, t) => s + t.estimated_hours, 0);
   assert.equal(topicHours + learn.manifest.integrated_practice_hours, 1200);
-  assert.equal(learn.manifest.topics.filter((t) => t.status === 'draft').length, 25);
-  assert.equal(learn.manifest.topics.filter((t) => t.status === 'missing').length, 29);
+  assert.equal(learn.manifest.topics.filter((t) => t.status === 'draft').length, 54);
+  assert.equal(learn.manifest.topics.filter((t) => t.status === 'missing').length, 0);
 });
 
 test('BELT-GREEN is aligned to PH-3 across belts.yaml, blueprint.yaml, and lessons.yaml', () => {
@@ -28,12 +28,13 @@ test('BELT-GREEN is aligned to PH-3 across belts.yaml, blueprint.yaml, and lesso
   }
 });
 
-test('all authored topics (LES-101..TOP-211) have all 4 sections, 100-pt rubric, 10+10 Qs, glossary terms, and local SVG diagrams', () => {
+test('all 54 authored topics (LES-101..TOP-513) have all 4 sections, 100-pt rubric, 10+10 Qs, glossary terms, and local SVG diagrams', () => {
   const learn = loadAndValidateLearnContent(CONTENT_DIR);
   const glossaryIds = new Set(learn.glossary.terms.map((g) => g.id));
-  const expectedIds = ['LES-101', 'LES-102', 'LES-103', 'TOP-104', 'TOP-105', 'TOP-106', 'TOP-107', 'TOP-108', 'TOP-109', 'TOP-110', 'TOP-111', 'TOP-112', 'TOP-113', 'TOP-114', 'LES-201', 'LES-202', 'LES-203', 'TOP-204', 'TOP-205', 'TOP-206', 'TOP-207', 'TOP-208', 'TOP-209', 'TOP-210', 'TOP-211'];
+  assert.equal(learn.topics.size, 54, 'All 54 manifest topics must be loaded');
 
-  for (const id of expectedIds) {
+  for (const entry of learn.manifest.topics) {
+    const id = entry.id;
     const topic = learn.topics.get(id);
     assert.ok(topic, `${id} must be loaded`);
 

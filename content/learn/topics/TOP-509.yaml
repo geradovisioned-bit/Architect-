@@ -1,0 +1,429 @@
+schema_version: "1.0"
+id: "TOP-509"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "FinOps"
+title: "Peak TPS, Queueing Latency & Multi-Year WAL Storage Models"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Size banking payment ledgers mathematically using **burst-factor peak TPS**, **Little's Law ($L = \\lambda W$)** and **M/M/1 queueing latency curves**, and **multi-year PostgreSQL WAL + archive storage growth models** so systems stay well below the saturation knee during payroll and SEPA Instant spikes."
+  prerequisites:
+    - "Understanding of PostgreSQL double-entry ledger writes (LES-101), WAL archiving (LES-202), and indexing/hot-row contention (TOP-105)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline queueing latency and 5-year WAL storage projection lab)."
+  why_bank_cares: "Banking traffic is violently bursty: average daily TPS might be 40, while Nordic salary-day 08:00 AM or Black Friday checkout hits **800–1,200 TPS (20x–30x burst)**. Sizing for average TPS drives utilization $\\rho$ past 85%, triggering an M/M/1 **latency hockey-stick** that breaches SEPA Instant (SCT Inst) timeouts and fills WAL disks mid-crisis."
+  concepts:
+    - heading: "1. Average TPS vs Peak Burst Factor"
+      body: "Never size a banking ledger on `annual_tx / 31,536,000`. Compute **Daily Average TPS**, multiply by a **Peak-Hour Factor (3x–5x)**, and then by a **Payroll/Instant-Payment Micro-Burst Factor (3x–6x)** plus a **3-year compound growth factor** and **N-1 failover headroom** (keeping peak utilization <= 60–70% even if one node fails)."
+    - heading: "2. Little's Law & M/M/1 Queueing Hockey-Stick"
+      body: "**Little's Law ($L = \\lambda W$)** relates in-flight concurrency ($L$), arrival rate ($\\lambda$, TPS), and average latency ($W$, seconds). In an **M/M/1 queue** with service capacity $\\mu$ and utilization $\\rho = \\lambda / \\mu$, mean response time is $W = \\frac{1}{\\mu - \\lambda} = \\frac{S}{1 - \\rho}$ (where $S = 1/\\mu$). At $\\rho = 50\\%$, latency is $2S$; at $\\rho = 90\\%$, latency explodes to **$10S$**; at $\\rho = 98\\%$, **$50S$**."
+    - heading: "3. Synchronous Replication & Commit Latency Budget"
+      body: "Every synchronous PostgreSQL commit pays local NVMe fsync + metro WAN round-trip time (RTT) + standby WAL flush. If each serialized commit on a hot row takes 4 ms, that single lock caps throughput at $\\mu = 250\\text{ TPS}$ regardless of how many CPU cores you buy (Amdahl's Law / hot-row bottleneck)."
+    - heading: "4. WAL Amplification (Full-Page Writes & Indexes)"
+      body: "One logical banking transfer (1 journal entry + 2 postings + 1 outbox row = ~800 bytes of user data) often generates **4 KB to 16 KB of PostgreSQL WAL** because of `full_page_writes = on` after checkpoints, B-tree index page splits, and `wal_log_hints = on`. Modeling raw row size without **WAL amplification (5x–15x)** underestimates NVMe wear and archive bandwidth catastrophically."
+    - heading: "5. Multi-Year Data, Index & WAL Archive Storage Projections"
+      body: "Project 5-year storage across four buckets: **(a) Active hot table + B-tree indexes + MVCC bloat factor (1.3x–1.5x)**, **(b) Primary + DR live copies (2x)**, **(c) PITR base backups + compressed WAL archive (typically 30–90 days hot)**, and **(d) Statutory 7–10 year WORM cold archives**."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Payroll Spike & 5-Year WAL Sizing"
+    scenario: "Nordic Meridian Bank processes 1.2M payments/day (average 13.9 TPS) with 25% annual growth and a 25th-of-month payroll burst factor of 30x."
+    steps:
+      - "Step 1: Compute Year-1 peak burst TPS: `13.9 * 30 = 417 TPS`. Project Year-5 at 25% CAGR (`1.25^4 = 2.44x`): **1,018 peak TPS**."
+      - "Step 2: Apply M/M/1 target utilization cap ($\\rho \\le 0.65$) so latency stays under $2.86\\times S$: required cluster service capacity $\\mu \\ge 1,018 / 0.65 = 1,566\\text{ TPS}$."
+      - "Step 3: Model WAL volume — at 8 KB amplified WAL per payment, Year-5 daily volume (`2.93M tx/day`) generates **~23.4 GB/day of raw WAL** (~8.5 TB/year uncompressed; ~3.0 TB/year with zstd level 3)."
+      - "Step 4: Size primary + DR NVMe tiers (hot 18-month partitions + 30% bloat headroom) and WORM object storage for 7-year BCBS 239 / statutory retention, then validate with a `pgbench` burst replay before ARB sign-off."
+  diagram_path: "diagrams/top-509-tps-queueing-wal.svg"
+  diagram_caption: "Figure 1: M/M/1 queueing latency hockey-stick (exploding past 70% utilization) paired with the 5-year PostgreSQL WAL amplification and multi-tier storage sizing model."
+  common_mistakes:
+    - "Sizing database nodes for daily average TPS instead of payroll/instant-payment burst TPS plus N-1 failover headroom."
+    - "Operating synchronous banking databases at 85–95% utilization where minor traffic jitter triggers exponential M/M/1 queueing timeouts."
+    - "Estimating WAL archive storage from logical payload size (~500 bytes) while ignoring `full_page_writes`, indexes, and checkpoints (5x–15x amplification)."
+    - "Forgetting MVCC dead-tuple bloat (30–50%) and index size (often 1.0x–1.5x table size) when sizing hot NVMe disks."
+    - "Ignoring single-row lock service time (e.g., a central fee account hot row) that caps effective $\\mu$ far below CPU limits."
+  key_terms:
+    - "TERM-LITTLES-LAW"
+    - "TERM-MM1-QUEUE"
+    - "TERM-WAL-AMPLIFICATION"
+    - "TERM-BURST-FACTOR"
+    - "TERM-WAL"
+  summary:
+    - "Size core banking capacity for multi-year compound peak burst TPS while keeping utilization $\\rho \\le 60\\text{--}70\\%$ to stay off the M/M/1 latency cliff."
+    - "Use Little's Law ($L = \\lambda W$) to size connection pools and detect lock-bound saturation before timeouts cascade."
+    - "Always include 5x–15x WAL amplification, index/MVCC bloat, DR duplication, and 7–10 year WORM archival in multi-year storage models."
+  sources:
+    - title: "PostgreSQL 17 Documentation — Write-Ahead Logging (WAL) Configuration & full_page_writes"
+      url: "https://www.postgresql.org/docs/17/wal-configuration.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Neil J. Gunther — Guerrilla Capacity Planning & Queueing Theory Foundations"
+      url: "https://www.perfdynamics.com/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python M/M/1 queueing latency curve simulator, Little's Law concurrency estimator, and 5-year PostgreSQL WAL + WORM storage calculator inside `/tmp/tps_wal_lab`."
+  time_needed: "45 minutes (M/M/1 hockey-stick table + Little's Law pool sizing + 5-year WAL storage projection + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/tps_wal_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs completely offline with pure Python math in `/tmp/tps_wal_lab` — never stresses live disks or databases."
+  setup:
+    - "Create `/tmp/tps_wal_lab`."
+  steps:
+    - step: 1
+      title: "Generate M/M/1 latency hockey-stick table across utilization levels (10% to 95%)"
+      command: |
+        mkdir -p /tmp/tps_wal_lab && python3 - <<'PY'
+        service_ms = 5.0  # 5ms mean service time -> mu = 200 TPS per queue
+        print("UTIL_PCT | LAMBDA_TPS | MEAN_WAIT_MS | IN_FLIGHT_L")
+        for rho in [0.10, 0.30, 0.50, 0.70, 0.85, 0.90, 0.95]:
+            lam = (1000.0 / service_ms) * rho
+            w_ms = service_ms / (1.0 - rho)
+            l_in_flight = lam * (w_ms / 1000.0)
+            print(f"{int(rho*100):7d}% | {lam:10.1f} | {w_ms:12.1f} | {l_in_flight:11.2f}")
+        PY
+      expected_output: "Prints M/M/1 table showing latency climbing from 5.6ms at 10% util to 100.0ms at 95% util with Little's Law L values (not yet run on your host)."
+    - step: 2
+      title: "Project 5-year peak burst TPS and required headroom capacity"
+      command: |
+        python3 - <<'PY'
+        daily_tx_y1 = 1_200_000
+        cagr = 0.25
+        burst_factor = 30.0
+        target_rho = 0.65
+        for yr in range(1, 6):
+            daily = daily_tx_y1 * ((1 + cagr) ** (yr - 1))
+            avg_tps = daily / 86400.0
+            peak_tps = avg_tps * burst_factor
+            req_mu = peak_tps / target_rho
+            print(f"Year {yr}: daily={daily:,.0f} avg_tps={avg_tps:.1f} peak_tps={peak_tps:.1f} req_capacity_mu={req_mu:.1f}")
+        PY
+      expected_output: "Prints Year 1 to Year 5 daily tx, avg TPS, peak burst TPS (~1,018 in Year 5), and required capacity (~1,566 TPS) (not yet run on your host)."
+    - step: 3
+      title: "Compute 5-year amplified WAL archive and active NVMe storage footprint"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        daily_tx_y1 = 1_200_000
+        cagr = 0.25
+        wal_bytes_per_tx = 8192  # 8 KB amplified WAL (full_page_writes + indexes)
+        zstd_ratio = 0.35
+        total_raw_tb = 0.0
+        yearly = []
+        for yr in range(1, 6):
+            tx_yr = daily_tx_y1 * ((1 + cagr) ** (yr - 1)) * 365
+            raw_tb = (tx_yr * wal_bytes_per_tx) / (1024 ** 4)
+            comp_tb = raw_tb * zstd_ratio
+            total_raw_tb += raw_tb
+            yearly.append({"year": yr, "raw_wal_tb": round(raw_tb, 2), "compressed_wal_tb": round(comp_tb, 2)})
+        out = pathlib.Path("/tmp/tps_wal_lab/wal_5yr_model.json")
+        out.write_text(json.dumps({"yearly": yearly, "five_yr_raw_tb": round(total_raw_tb, 2), "five_yr_compressed_tb": round(total_raw_tb * zstd_ratio, 2)}, indent=2))
+        print(out.read_text())
+        PY
+      expected_output: "Prints 5-year raw and zstd-compressed WAL TB projections and saves to /tmp/tps_wal_lab/wal_5yr_model.json (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/tps_wal_lab/wal_5yr_model.json"
+    expected_output: "Confirms /tmp/tps_wal_lab/wal_5yr_model.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/tps_wal_lab"
+    note: "Deletes only the disposable /tmp/tps_wal_lab directory."
+  injected_fault:
+    title: "Average-TPS Sizing & Zero WAL-Amplification Assumption"
+    broken_snippet: |
+      # Capacity sheet for Nordic SEPA Instant Ledger:
+      sized_tps = daily_tx / 86400        # 14 TPS average (ignores 30x payroll burst)
+      target_utilization = 0.92           # Runs right on M/M/1 cliff
+      wal_bytes_per_tx = 600              # Raw JSON size (ignores full_page_writes)
+    symptom: "On the 25th of the month at 08:00 AM, p99 latency leaps from 18ms to 6.4 seconds, SEPA Instant payments time out, and `/pg_wal` fills to 100% crashing PostgreSQL."
+    diagnosis_prompt: "Why do these three assumptions jointly cause both a latency collapse and a WAL disk outage?"
+    fix: "Size for Year-N peak burst TPS (`avg * burst_factor * growth`) at $\\rho \\le 0.65$, measure real amplified WAL bytes/tx via `pg_current_wal_lsn()` under load, and set `max_slot_wal_keep_size` plus automated archive alerts."
+
+practical:
+  title: "5-Year Capacity, Latency & WAL Storage Model (Nordic Meridian Bank SEPA Instant)"
+  brief: "Build a capacity architecture memo for Nordic Meridian Bank's SEPA Instant PostgreSQL 17 ledger starting at **1.5M tx/day**, **20% CAGR**, **25x payroll micro-burst**, **5ms mean sync commit time**, and **8 KB amplified WAL/tx**. Specify Year-5 peak TPS, M/M/1 target utilization ceiling, connection pool concurrency via Little's Law, and 5-year hot NVMe + DR + WORM storage sizing."
+  constraints:
+    - "Peak utilization must stay <= 65% during Year-5 payroll bursts (including N-1 failure mode)."
+    - "Must explicitly account for WAL amplification (`full_page_writes`, indexes) and zstd compression ratio."
+    - "Must specify concrete alerting thresholds for WAL lag, utilization knee, and hot-row lock waits."
+  deliverables:
+    - "Year 1–5 TPS and required service-capacity ($\\mu$) table."
+    - "M/M/1 latency & Little's Law concurrency budget."
+    - "Multi-tier storage sizing table (Hot NVMe Primary + DR, PITR WAL Archive, 7-Yr WORM)."
+  rubric:
+    - criterion: "Correct compound growth + burst factor TPS calculation for Years 1–5"
+      points: 25
+    - criterion: "Accurate M/M/1 queueing latency math and <= 65% utilization headroom rationale"
+      points: 25
+    - criterion: "Correct Little's Law ($L = \\lambda W$) concurrency & connection-pool sizing"
+      points: 15
+    - criterion: "Realistic WAL amplification (5x–15x), index/MVCC bloat, DR 2x, and compression math"
+      points: 20
+    - criterion: "Actionable production guardrails (`max_slot_wal_keep_size`, saturation alerts, `pgbench` proof)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Year-5 Peak Burst TPS & Capacity Target**
+    - Year-1 avg: `1,500,000 / 86,400 = 17.36 TPS`; Year-1 peak (25x): `434 TPS`.
+    - Year-5 growth (`1.20^4 = 2.074x`): `3.11M tx/day`, avg `36.0 TPS`, **Year-5 peak = 900 TPS**.
+    - Keeping $\rho \le 0.65$ requires service capacity $\mu \ge 900 / 0.65 \approx 1,385\text{ TPS}$ (even under N-1 failover).
+
+    **2. M/M/1 Latency & Little's Law**
+    - At $S = 5\text{ ms}$ and $\rho = 0.65$, expected response time $W = 5 / (1 - 0.65) = 14.3\text{ ms}$ (well inside SEPA Instant budgets).
+    - At 900 TPS and 14.3 ms latency, Little's Law gives average in-flight concurrency $L = 900 \times 0.0143 \approx 12.9$ active DB sessions — size PgBouncer transaction pool to ~40–60 connections (not 1,000) to avoid thrashing.
+
+    **3. 5-Year Storage & WAL Footprint**
+    - 5-year cumulative tx $\approx 4.07\text{B tx}$. At 8 KB amplified WAL/tx = **~29.6 TB raw WAL** (~10.4 TB zstd-compressed).
+    - Active hot NVMe (18-month partitions + 1.2x indexes + 1.35x MVCC bloat) duplicated 2x (Primary + DR) plus 7-year immutable WORM cold archive.
+    - Guardrails: set `max_slot_wal_keep_size`, alert at 65% CPU/IOPS utilization and > 50% `/pg_wal` fill, and verify with `pgbench` replay before ARB sign-off.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T509-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Little's Law"
+      prompt: "What is the formula for Little's Law in queueing theory?"
+      options:
+        - "L = lambda * W (concurrency = arrival rate * mean response time)"
+        - "L = lambda / W"
+        - "L = W - lambda"
+        - "L = PUE * 8760"
+      correct_index: 0
+      explanation: "Little's Law states that average items in system (L) equals arrival rate (lambda) times average time in system (W)."
+    - id: "T509-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "M/M/1 Latency Formula"
+      prompt: "In an M/M/1 queue with mean service time S and utilization rho, what happens to mean response time W = S / (1 - rho) as rho rises from 0.50 to 0.90?"
+      options:
+        - "It stays flat at 2S"
+        - "It jumps 5x — from 2S to 10S (the queueing hockey-stick)"
+        - "It drops by half"
+        - "It becomes zero"
+      correct_index: 1
+      explanation: "At rho = 0.50, W = 2S; at rho = 0.90, W = 10S — latency grows hyperbolically near saturation."
+    - id: "T509-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Burst Factor Sizing"
+      prompt: "A bank averages 20 TPS over 24 hours, experiences a 25x payroll spike, and targets <= 50% utilization. What minimum service capacity (mu) is needed?"
+      options:
+        - "20 TPS"
+        - "500 TPS"
+        - "1,000 TPS"
+        - "100 TPS"
+      correct_index: 2
+      explanation: "Peak TPS = 20 * 25 = 500 TPS; at rho <= 0.50, required capacity mu = 500 / 0.50 = 1,000 TPS."
+    - id: "T509-P04"
+      pool: "primary"
+      kind: "recall"
+      topic: "WAL Amplification"
+      prompt: "Why does a 600-byte logical payment insert in PostgreSQL frequently produce 4 KB–16 KB of WAL?"
+      options:
+        - "PostgreSQL writes every row in Base64 XML"
+        - "Linux adds 10 KB headers to every TCP packet"
+        - "UUIDs are 8 KB each"
+        - "Because of full_page_writes (8 KB page images after checkpoints), secondary index updates, and wal_log_hints"
+      correct_index: 3
+      explanation: "Full-page writes and B-tree index changes multiply raw WAL volume far beyond logical row size."
+    - id: "T509-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Little's Law Concurrency"
+      prompt: "A payment API serves 500 TPS with an average end-to-end latency of 20 ms (0.02 s). Using Little's Law, what is the average number of concurrent in-flight requests?"
+      options:
+        - "10 concurrent requests"
+        - "25,000 concurrent requests"
+        - "500 concurrent requests"
+        - "0.04 concurrent requests"
+      correct_index: 0
+      explanation: "L = 500 * 0.02 = 10 concurrent in-flight requests."
+    - id: "T509-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Hot-Row Throughput Ceiling"
+      prompt: "Every transfer updates one shared `bank_fee_account` row under a synchronous commit taking 5 ms. Even on a 128-core server, what is the maximum theoretical TPS through that single row?"
+      options:
+        - "128,000 TPS"
+        - "200 TPS (1,000 ms / 5 ms)"
+        - "10,000 TPS"
+        - "Unlimited"
+      correct_index: 1
+      explanation: "Serialized access to one locked row caps throughput at 1 / service_time = 200 TPS regardless of CPU count."
+    - id: "T509-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "N-1 Failover Headroom"
+      prompt: "Why should a 2-node active-active or primary/DR capacity plan cap peak utilization at <= 60–70% in normal operation?"
+      options:
+        - "CPUs overheat above 70%"
+        - "PostgreSQL refuses connections above 70%"
+        - "To absorb sudden micro-bursts and N-1 node failover without crossing into the M/M/1 saturation cliff"
+        - "To increase electricity bills"
+      correct_index: 2
+      explanation: "Headroom keeps latency predictable during spikes and hardware failovers."
+    - id: "T509-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Checkpoint WAL Spike"
+      prompt: "WAL generation triples right after `checkpoint_timeout` was shortened from 15 minutes to 1 minute. Why?"
+      options:
+        - "Customers suddenly sent 3x more payments"
+        - "NVMe drives slowed down"
+        - "DNS TTL expired"
+        - "More frequent checkpoints trigger far more full_page_writes (8 KB full-page images) into WAL"
+      correct_index: 3
+      explanation: "Shorter checkpoint intervals cause PostgreSQL to log full 8 KB page images much more frequently."
+    - id: "T509-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Unbounded WAL Growth"
+      prompt: "A standby replica goes offline for 18 hours during a high-TPS day, and the primary's `/pg_wal` volume reaches 99%. Which PostgreSQL setting bounds this risk?"
+      options:
+        - "max_slot_wal_keep_size paired with proactive WAL archive & slot-lag alerts"
+        - "Increasing work_mem to 16 GB"
+        - "Disabling fsync"
+        - "Turning off data_checksums"
+      correct_index: 0
+      explanation: "`max_slot_wal_keep_size` prevents a dead replication slot from filling the primary's disk."
+    - id: "T509-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-509` offline queueing and WAL modeling workspace?"
+      options:
+        - "rm -rf /var/lib/postgresql"
+        - "rm -rf /tmp/tps_wal_lab"
+        - "rm -rf /etc/sysctl.conf"
+        - "pkill -9 postgres"
+      correct_index: 1
+      explanation: "Remove only `/tmp/tps_wal_lab`."
+
+    - id: "T509-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Utilization Definition"
+      prompt: "In queueing theory, how is server utilization (rho) defined?"
+      options:
+        - "Service capacity divided by arrival rate"
+        - "Latency multiplied by disk size"
+        - "Arrival rate (lambda) divided by service capacity (mu)"
+        - "WAL size divided by RAM"
+      correct_index: 2
+      explanation: "rho = lambda / mu; stability requires rho < 1.0."
+    - id: "T509-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "MVCC Bloat Headroom"
+      prompt: "Why do PostgreSQL capacity models multiply raw table + index size by 1.3x–1.5x?"
+      options:
+        - "To store MP3 files"
+        - "Because BIGINT takes 64 KB"
+        - "Because zstd expands files"
+        - "To accommodate MVCC dead tuples, index fillfactor, and autovacuum headroom"
+      correct_index: 3
+      explanation: "MVCC keeps old row versions until vacuumed, and B-trees operate below 100% page density."
+    - id: "T509-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Connection Pool Overload"
+      prompt: "A service runs at 200 TPS with 10ms DB time (L = 2 active queries), yet engineers configure 800 direct PostgreSQL connections. What happens during a brief lock stall?"
+      options:
+        - "All 800 connections pile up, causing severe context-switching and memory exhaustion (thundering herd)"
+        - "Throughput increases 400x"
+        - "WAL size drops to zero"
+        - "Latency becomes 0 ms"
+      correct_index: 0
+      explanation: "Oversized DB connection pools turn short stalls into catastrophic lock and CPU thrashing; use PgBouncer with bounded pools."
+    - id: "T509-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "WAL Compression"
+      prompt: "Enabling `wal_compression = zstd` in PostgreSQL 17 primarily helps which part of a multi-year storage model?"
+      options:
+        - "Eliminates the need for primary keys"
+        - "Shrinks full-page-write WAL volume by ~50–65% for both streaming replication and archive storage"
+        - "Removes the need for base backups"
+        - "Turns off synchronous commits"
+      correct_index: 1
+      explanation: "zstd compresses repetitive 8 KB full-page images efficiently with minimal CPU cost."
+    - id: "T509-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "Compound Growth"
+      prompt: "If payment volume grows at 25% per year (CAGR), roughly how much larger is Year-5 volume compared to Year-1?"
+      options:
+        - "1.25x"
+        - "1.50x"
+        - "2.44x (1.25^4)"
+        - "10.0x"
+      correct_index: 2
+      explanation: "Four compounding intervals from Year 1 to Year 5 yield 1.25^4 ≈ 2.44x."
+    - id: "T509-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Measuring Real WAL/tx"
+      prompt: "What is the most accurate way to determine true WAL bytes per payment transaction before buying 5-year storage?"
+      options:
+        - "Guess 200 bytes per row"
+        - "Read the marketing brochure"
+        - "Count the number of SQL columns"
+        - "Run a realistic workload in staging and measure `pg_wal_lsn_diff(after, before) / tx_count`"
+      correct_index: 3
+      explanation: "Measuring actual LSN delta under realistic schema, indexes, and checkpoints captures true WAL amplification."
+    - id: "T509-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Metro RTT Budget"
+      prompt: "Moving a synchronous DR standby from 1 ms metro fiber to a 25 ms distant region changes synchronous commit time from 4 ms to 29 ms. What happens to single-row lock capacity?"
+      options:
+        - "Single-row lock capacity plunges by > 7x (from 250 TPS down to ~34 TPS)"
+        - "Capacity doubles"
+        - "Latency improves"
+        - "No change at all"
+      correct_index: 0
+      explanation: "Synchronous commit latency directly extends lock hold duration, slashing hot-row throughput."
+    - id: "T509-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Tail Latency Explosion"
+      prompt: "CPU averages 78% over 5 minutes, yet p99 payment latency spikes 8x every morning at 08:00. Most likely cause?"
+      options:
+        - "Not enough CSS caching"
+        - "Sub-second micro-bursts pushing instantaneous utilization past 95% on the M/M/1 curve"
+        - "Too much free disk space"
+        - "Over-provisioned RAM"
+      correct_index: 1
+      explanation: "5-minute averages hide short bursts that saturate queues and drive extreme tail latency."
+    - id: "T509-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Archive Bandwidth Bottleneck"
+      prompt: "During a 1,000 TPS payroll spike generating 12 MB/s of WAL, `archive_command` can only upload 4 MB/s to object storage. What happens over 2 hours?"
+      options:
+        - "WAL automatically deletes itself safely"
+        - "PostgreSQL switches to SQLite"
+        - "Unarchived WAL segments pile up in `/pg_wal`, risking primary disk exhaustion unless parallel archiving (`pgBackRest process-max`) is configured"
+        - "Nothing happens"
+      correct_index: 2
+      explanation: "Archive throughput must exceed sustained peak WAL generation rate."
+    - id: "T509-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Partitioning & Hot Tier"
+      prompt: "How does monthly range partitioning on `ledger_postings(created_at)` reduce 5-year NVMe storage cost?"
+      options:
+        - "It deletes old rows without backups"
+        - "It disables ACID transactions"
+        - "It removes indexes on recent data"
+        - "It keeps only active months (e.g., 12–18m) on expensive NVMe while detaching older partitions to cheaper statutory WORM storage"
+      correct_index: 3
+      explanation: "Time-partitioning aligns storage tiers with access frequency while preserving statutory retention."

@@ -1,0 +1,446 @@
+schema_version: "1.0"
+id: "TOP-304"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Platform Hardening"
+title: "Ubuntu 24.04 Host & CIS Baseline Hardening [UNVERIFIED rev]"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Harden **Ubuntu 24.04 LTS** banking hosts against a **CIS Ubuntu Linux 24.04 LTS Benchmark (`v1.0.0` [UNVERIFIED])** Level 1/Level 2 baseline—locking down **SSH**, **kernel `sysctl`**, **AppArmor**, **nftables host firewall**, **`auditd` immutable rules**, and filesystem mount options without breaking production banking workloads."
+  prerequisites:
+    - "Understanding of Linux nftables (LES-103, TOP-109) and WORM audit retention (TOP-214)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS for offline host-hardening compliance checks (never mutate your live host blindly)."
+  why_bank_cares: "Every PostgreSQL node, k3s worker, and Keycloak host runs on a Linux OS. A default cloud or ISO install often permits SSH password retries, leaves kernel pointer/ICMP redirect protections loose, omits `auditd` privilege-escalation logging, and lacks strict mount flags. **PCI DSS v4.0.1 Req 2** and **EU DORA (2022/2554)** explicitly require documented, repeatable system hardening standards."
+  concepts:
+    - heading: "1. CIS Benchmark Level 1 vs Level 2 (`v1.0.0` [UNVERIFIED])"
+      body: "The **CIS Ubuntu Linux 24.04 LTS Benchmark (`v1.0.0` [UNVERIFIED] — always verify the latest official revision online)** splits controls into **Level 1** (practical baseline hardening safe for almost all servers) and **Level 2** (defense-in-depth controls for high-security zones such as CDE/Core Ledger hosts, which may require targeted exceptions for containers or databases)."
+    - heading: "2. SSH & Privileged Access Hardening (`/etc/ssh/sshd_config.d/`)"
+      body: "Disable `PermitRootLogin no`, `PasswordAuthentication no`, `PermitEmptyPasswords no`, and `X11Forwarding no`; restrict `AllowGroups` to a dedicated admin group; set `MaxAuthTries 3`, `ClientAliveInterval 300`, and modern key exchange/ciphers; and **always run `sshd -t` and keep an active second SSH session open** before reloading `sshd`."
+    - heading: "3. Kernel `sysctl` & Filesystem Mount Hardening"
+      body: "Drop-in files in `/etc/sysctl.d/99-meridian-hardening.conf` enforce `kernel.randomize_va_space=2` (ASLR), `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1`, `fs.suid_dumpable=0`, `net.ipv4.conf.all.accept_redirects=0`, and `net.ipv4.tcp_syncookies=1`. Separate `/tmp`, `/var/tmp`, and `/var/log` with `nodev,nosuid` (and `noexec` on `/tmp` where compatible) to block dropped-binary execution."
+    - heading: "4. AppArmor Mandatory Access Control & Host `nftables`"
+      body: "**AppArmor** confines processes (such as `sshd`, `chronyd`, `nginx`, and `postgres`) to explicit file/capability profiles in **`enforce`** mode (not merely `complain`). Pair AppArmor with a default-deny host **nftables** input policy allowing only management SSH (from jump-host CIDR) and explicit service ports."
+    - heading: "5. `auditd` Immutable Rules & Drift Prevention"
+      body: "Configure **`auditd`** to log identity changes (`/etc/passwd`, `/etc/shadow`, `/etc/sudoers`), privilege escalation (`sudo`/`execve`), time changes, and firewall edits—ending `/etc/audit/rules.d/99-finalize.rules` with `-e 2` (immutable mode requiring a reboot to alter rules) and shipping logs off-host to WORM storage. Automate baseline enforcement via **Ansible / Ubuntu Security Guide (USG)** and scan weekly for drift."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Hardening a Core Ledger Ubuntu 24.04 Node"
+    scenario: "Nordic Meridian Bank prepares a fresh Ubuntu 24.04 LTS VM (`pg-ledger-01`) to host PostgreSQL 17 inside the Core Ledger zone."
+    steps:
+      - "Step 1: Apply the bank's Ansible CIS Level 1 + targeted Level 2 role (`v1.0.0` [UNVERIFIED] baseline) configuring hardened `/etc/ssh/sshd_config.d/99-meridian.conf`, `sysctl`, AppArmor `enforce`, and default-deny `nftables` allowing only jump-host SSH `22` and app-subnet PostgreSQL `5432`."
+      - "Step 2: Record one documented, risk-accepted exception for k3s worker nodes (`net.ipv4.ip_forward=1` required by pod routing), while keeping `ip_forward=0` strictly enforced on `pg-ledger-01`."
+      - "Step 3: Deploy `auditd` rules watching `/etc/sudoers`, `/etc/ssh/sshd_config*`, and `/var/lib/postgresql` metadata with `-e 2` finalization and remote rsyslog/TLS forwarding to the WORM SIEM."
+      - "Step 4: Run an automated CIS/OpenSCAP compliance audit, verify >= 95% pass with 100% of exceptions documented and approved, and snapshot the golden image."
+  diagram_path: "diagrams/top-304-ubuntu-cis-hardening.svg"
+  diagram_caption: "Figure 1: Layered Ubuntu 24.04 LTS CIS baseline hardening across SSH, kernel sysctl, AppArmor, nftables, mount flags, and immutable auditd."
+  common_mistakes:
+    - "Reloading a broken `sshd_config` without running `sshd -t` and keeping a backup root/console session open, locking out every admin."
+    - "Applying CIS `net.ipv4.ip_forward=0` blindly onto a Kubernetes/k3s node or Linux router namespace, breaking all pod/transit networking."
+    - "Leaving AppArmor profiles in `complain` mode instead of `enforce` mode, which logs violations without blocking them."
+    - "Setting `noexec` on `/tmp` without verifying whether legacy installers or JVM JNI extractors need a dedicated executable scratch directory."
+    - "Running a one-time manual hardening script at build time with zero continuous Ansible/OpenSCAP drift scanning."
+  key_terms:
+    - "TERM-CIS-BENCHMARK"
+    - "TERM-APPARMOR"
+    - "TERM-AUDITD"
+    - "TERM-SYSCTL-HARDENING"
+    - "TERM-NFTABLES"
+  summary:
+    - "Harden Ubuntu 24.04 LTS hosts using a repeatable, version-controlled **CIS Benchmark (`v1.0.0` [UNVERIFIED])** baseline covering SSH, kernel `sysctl`, AppArmor `enforce`, mount flags, and host `nftables`."
+    - "Enable **`auditd`** with `-e 2` immutable rules and ship audit streams off-host to WORM storage."
+    - "Document and formally approve every workload-specific exception (such as `ip_forward=1` on k3s nodes) and detect drift continuously."
+  sources:
+    - title: "CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0 [UNVERIFIED]"
+      url: "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      status: "[UNVERIFIED]"
+      cost: "Free (registration)"
+    - title: "Ubuntu Security Guide (USG) & Hardening Documentation"
+      url: "https://ubuntu.com/security/certifications/docs/usg"
+      status: "Verified"
+      cost: "Free"
+    - title: "Linux Audit (`auditd`) & AppArmor Ubuntu Server Documentation"
+      url: "https://ubuntu.com/server/docs/security-apparmor"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Ubuntu 24.04 CIS baseline config generator and compliance auditor inside `/tmp/ubuntu_cis_lab` that checks `sshd_config`, `sysctl`, and `auditd` rules without touching real `/etc` files."
+  time_needed: "45 minutes (generate hardened drop-ins + run Python CIS linter + test fault detection + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/ubuntu_cis_lab`)."
+    software:
+      - "Python 3.11+ standard library (`pathlib`, `re`)"
+  isolation_warning: "Runs completely offline inside `/tmp/ubuntu_cis_lab` — NEVER writes to `/etc/ssh`, `/etc/sysctl.d`, or `/etc/audit` on your live host."
+  setup:
+    - "Create `/tmp/ubuntu_cis_lab`."
+  steps:
+    - step: 1
+      title: "Generate hardened SSH, sysctl, and auditd drop-in templates inside `/tmp/ubuntu_cis_lab`"
+      command: |
+        mkdir -p /tmp/ubuntu_cis_lab
+        cat <<'CFG' > /tmp/ubuntu_cis_lab/99-meridian-sshd.conf
+        PermitRootLogin no
+        PasswordAuthentication no
+        PermitEmptyPasswords no
+        X11Forwarding no
+        MaxAuthTries 3
+        ClientAliveInterval 300
+        ClientAliveCountMax 0
+        AllowGroups meridian-ops
+        CFG
+        cat <<'CFG' > /tmp/ubuntu_cis_lab/99-meridian-sysctl.conf
+        kernel.randomize_va_space = 2
+        kernel.kptr_restrict = 2
+        kernel.dmesg_restrict = 1
+        fs.suid_dumpable = 0
+        net.ipv4.ip_forward = 0
+        net.ipv4.conf.all.accept_redirects = 0
+        net.ipv4.tcp_syncookies = 1
+        CFG
+        cat <<'CFG' > /tmp/ubuntu_cis_lab/99-meridian-audit.rules
+        -w /etc/passwd -p wa -k identity
+        -w /etc/sudoers -p wa -k scope
+        -w /etc/ssh/sshd_config -p wa -k sshd
+        -e 2
+        CFG
+        ls -1 /tmp/ubuntu_cis_lab
+      expected_output: "Lists 99-meridian-audit.rules, 99-meridian-sshd.conf, and 99-meridian-sysctl.conf inside /tmp/ubuntu_cis_lab (not yet run on your host)."
+    - step: 2
+      title: "Run an offline CIS compliance linter against the generated drop-in files"
+      command: |
+        python3 - <<'PY'
+        from pathlib import Path
+        ssh = dict(line.split(None, 1) for line in Path('/tmp/ubuntu_cis_lab/99-meridian-sshd.conf').read_text().splitlines() if line.strip())
+        sysctls = dict(line.split('=', 1) for line in Path('/tmp/ubuntu_cis_lab/99-meridian-sysctl.conf').read_text().splitlines() if '=' in line)
+        sysctls = {k.strip(): v.strip() for k, v in sysctls.items()}
+        audit = Path('/tmp/ubuntu_cis_lab/99-meridian-audit.rules').read_text().splitlines()
+        checks = {
+            'SSH_NO_ROOT': ssh.get('PermitRootLogin') == 'no',
+            'SSH_NO_PASS': ssh.get('PasswordAuthentication') == 'no',
+            'SYSCTL_ASLR': sysctls.get('kernel.randomize_va_space') == '2',
+            'SYSCTL_NO_REDIRECTS': sysctls.get('net.ipv4.conf.all.accept_redirects') == '0',
+            'AUDIT_IMMUTABLE': '-e 2' in [l.strip() for l in audit],
+        }
+        for k, v in checks.items():
+            print(f"{k}: {'PASS' if v else 'FAIL'}")
+        PY
+      expected_output: "Prints PASS for SSH_NO_ROOT, SSH_NO_PASS, SYSCTL_ASLR, SYSCTL_NO_REDIRECTS, and AUDIT_IMMUTABLE (not yet run on your host)."
+    - step: 3
+      title: "Verify workload-exception gate (`ip_forward=1` allowed ONLY for `k3s-worker`, rejected on `pg-ledger`)"
+      command: |
+        python3 - <<'PY'
+        def validate_ip_forward(role, value, approved_ticket):
+            if value == 0:
+                return 'PASS_DEFAULT_HARDENED'
+            if role == 'k3s-worker' and approved_ticket:
+                return f'PASS_DOCUMENTED_EXCEPTION:{approved_ticket}'
+            return 'FAIL_UNAPPROVED_IP_FORWARD'
+        print('PG_LEDGER_0:', validate_ip_forward('pg-ledger', 0, None))
+        print('PG_LEDGER_1:', validate_ip_forward('pg-ledger', 1, None))
+        print('K3S_APPROVED:', validate_ip_forward('k3s-worker', 1, 'EXC-2026-014'))
+        PY
+      expected_output: "Prints PASS_DEFAULT_HARDENED for pg-ledger=0, FAIL_UNAPPROVED_IP_FORWARD for pg-ledger=1, and PASS_DOCUMENTED_EXCEPTION:EXC-2026-014 for k3s-worker (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/ubuntu_cis_lab"
+    expected_output: "Shows all three generated hardening drop-in files inside /tmp/ubuntu_cis_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/ubuntu_cis_lab"
+    note: "Deletes only the disposable /tmp/ubuntu_cis_lab directory."
+  injected_fault:
+    title: "Blind CIS `ip_forward=0` Rollout Breaks Production k3s Cluster Networking"
+    broken_snippet: |
+      # Global Ansible CIS playbook pushed to ALL Ubuntu 24.04 hosts (including k3s nodes):
+      net.ipv4.ip_forward = 0
+      # Followed by: sysctl --system
+    symptom: "Immediately after the hardening playbook runs, every pod-to-service and cross-node connection on the k3s cluster drops, causing an outage on the Payments API."
+    diagnosis_prompt: "Why did a valid CIS Level 1 `sysctl` setting break k3s, and how should the bank manage role-specific CIS exceptions safely?"
+    fix: "Kubernetes/k3s nodes require `net.ipv4.ip_forward = 1` to route pod and Service CIDR packets. Scope Ansible host groups by role (`pg-ledger` enforces `ip_forward = 0`; `k3s-worker` carries a formally approved, documented exception `ip_forward = 1`) and always test hardening playbooks in staging first."
+
+practical:
+  title: "Ubuntu 24.04 CIS Hardening Baseline & Exception Policy (Nordic Meridian Bank)"
+  brief: "Author Nordic Meridian Bank's Ubuntu 24.04 LTS host hardening baseline specification (referencing CIS Ubuntu 24.04 LTS Benchmark `v1.0.0` [UNVERIFIED]) for two host classes: (1) `pg-ledger` PostgreSQL servers and (2) `k3s-worker` container nodes. Include SSH, kernel `sysctl`, AppArmor, `nftables`, `auditd`, safe rollout guardrails, and a formal exception register."
+  constraints:
+    - "Must prevent SSH admin lockout during configuration changes."
+    - "Must distinguish controls that apply universally vs role-specific exceptions (`ip_forward`, `/tmp` mounts)."
+    - "Must include continuous drift detection and off-host WORM audit shipping."
+  deliverables:
+    - "Baseline control matrix across SSH, `sysctl`, AppArmor, `nftables`, mount flags, and `auditd`."
+    - "Role-specific exception table (`pg-ledger` vs `k3s-worker`) with compensating controls."
+    - "Safe rollout & continuous compliance verification workflow (staging -> canary -> fleet)."
+  rubric:
+    - criterion: "Complete universal hardening baseline (SSH, kernel `sysctl`, AppArmor `enforce`, default-deny `nftables`, mount options)"
+      points: 30
+    - criterion: "Immutable `auditd` (`-e 2`) rules covering identity/sudo/SSH/time with off-host WORM forwarding"
+      points: 20
+    - criterion: "Accurate role-specific exception handling (`ip_forward=1` on `k3s-worker` vs `0` on `pg-ledger`) with compensating controls"
+      points: 20
+    - criterion: "Safe rollout guardrails (`sshd -t`, backup session/console, staging canary before production)"
+      points: 15
+    - criterion: "Automated continuous drift detection (Ansible/OpenSCAP/USG) and `[UNVERIFIED]` CIS revision tracking"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Universal Ubuntu 24.04 Baseline (CIS `v1.0.0` [UNVERIFIED])**
+    - **SSH (`/etc/ssh/sshd_config.d/99-meridian.conf`):** `PermitRootLogin no`, `PasswordAuthentication no`, `X11Forwarding no`, `MaxAuthTries 3`, `AllowGroups meridian-ops`, key-only + jump-host CIDR restriction.
+    - **Kernel `sysctl`:** `kernel.randomize_va_space=2`, `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1`, `fs.suid_dumpable=0`, `net.ipv4.conf.all.accept_redirects=0`, `net.ipv4.tcp_syncookies=1`.
+    - **MAC & Firewall:** AppArmor enabled with profiles in **`enforce`** mode; host `nftables` default-deny input allowing only jump-host SSH and explicit service ports.
+    - **Audit (`auditd`):** Watch `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, `/etc/ssh/sshd_config*`, and privilege escalations; finalize with `-e 2` (immutable until reboot) and forward via TLS to WORM SIEM.
+
+    **2. Role-Specific Exception Register**
+    - **`pg-ledger`:** `net.ipv4.ip_forward = 0`, `/tmp` mounted `nodev,nosuid,noexec`, only TCP `5432` + jump-host SSH `22` allowed.
+    - **`k3s-worker`:** Documented exception `EXC-K3S-01` for `net.ipv4.ip_forward = 1` (required by CNI pod routing), compensated by default-deny `NetworkPolicy` (LES-301) and zone-router `nftables`.
+
+    **3. Safe Rollout & Drift Detection**
+    - Always validate with `sshd -t`, keep an active console/second SSH session during reload, and roll out via Packer golden images + Ansible (`staging -> 1 canary -> fleet`). Run weekly OpenSCAP/USG compliance scans alerting on any drift.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T304-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "CIS Levels"
+      prompt: "In CIS Benchmarks, what is the difference between a Level 1 and a Level 2 profile?"
+      options:
+        - "Level 1 is a practical baseline safe for most servers; Level 2 adds stricter defense-in-depth controls for high-security zones that may impact workload compatibility"
+        - "Level 1 is for Windows and Level 2 is for Linux"
+        - "Level 2 disables firewalls"
+        - "Level 1 requires an HSM"
+      correct_index: 0
+      explanation: "Banks typically apply CIS Level 1 universally and add Level 2 controls in sensitive zones with documented exceptions."
+    - id: "T304-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "auditd Immutable Flag"
+      prompt: "What does placing `-e 2` at the end of `/etc/audit/rules.d/99-finalize.rules` enforce?"
+      options:
+        - "Disables `auditd` after 2 hours"
+        - "Locks `auditd` rules in immutable mode so even root cannot modify or disable audit rules without rebooting the host"
+        - "Compresses logs twice"
+        - "Allows only 2 SSH users"
+      correct_index: 1
+      explanation: "`-e 2` prevents an attacker with temporary root access from silently disabling `auditd` rules."
+    - id: "T304-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "AppArmor Modes"
+      prompt: "Which AppArmor profile mode actively blocks unauthorized file and capability access rather than merely logging it?"
+      options:
+        - "`complain`"
+        - "`disabled`"
+        - "`enforce`"
+        - "`audit-only`"
+      correct_index: 2
+      explanation: "`complain` only logs violations; `enforce` actively blocks them."
+    - id: "T304-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Preventing SSH Lockout"
+      prompt: "Before reloading `sshd` after applying hardened `/etc/ssh/sshd_config.d/99-meridian.conf` on a remote Ubuntu 24.04 server, what two precautions prevent admin lockout?"
+      options:
+        - "Reboot immediately without testing"
+        - "Delete `~/.ssh/authorized_keys` first"
+        - "Turn off `nftables` permanently"
+        - "Run `sshd -t` to validate syntax and keep an active second SSH session (plus out-of-band console) open while testing a fresh login"
+      correct_index: 3
+      explanation: "`sshd -t` catches syntax errors and a live backup session lets you revert before closing access."
+    - id: "T304-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "k3s sysctl Exception"
+      prompt: "Your CIS Ansible playbook enforces `net.ipv4.ip_forward = 0` on all Ubuntu hosts. Which host group requires a documented exception (`ip_forward = 1`)?"
+      options:
+        - "`k3s-worker` / Kubernetes nodes (which route pod/Service traffic across interfaces)"
+        - "`pg-ledger` standalone database servers"
+        - "Offline backup tape servers"
+        - "Static documentation hosts"
+      correct_index: 0
+      explanation: "Kubernetes/k3s CNI networking depends on `ip_forward = 1`, whereas standalone database hosts should keep it `0`."
+    - id: "T304-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "ASLR & Kernel Pointers"
+      prompt: "What do `kernel.randomize_va_space = 2` and `kernel.kptr_restrict = 2` harden on Ubuntu 24.04?"
+      options:
+        - "DNS resolution speed"
+        - "Memory layout randomization (full ASLR) and hiding kernel symbol addresses from unprivileged users to hinder local exploits"
+        - "PostgreSQL index scans"
+        - "TLS certificate expiry"
+      correct_index: 1
+      explanation: "Full ASLR and restricted kernel pointers make memory-corruption and privilege-escalation exploits much harder."
+    - id: "T304-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Mount Hardening"
+      prompt: "Why do CIS baselines recommend mounting `/tmp` on a separate partition with `nodev,nosuid,noexec`?"
+      options:
+        - "To make `/tmp` readable by the internet"
+        - "To disable swap"
+        - "To prevent attackers from dropping and executing binaries, setuid programs, or device nodes inside world-writable `/tmp`"
+        - "To speed up SSH logins"
+      correct_index: 2
+      explanation: "`nodev,nosuid,noexec` removes common local privilege-escalation and payload-staging paths in `/tmp`."
+    - id: "T304-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Hardening Drift"
+      prompt: "Six months after hardening `pg-ledger-01`, an auditor finds `PasswordAuthentication yes` was re-enabled during an emergency incident and never reverted. How do you prevent this?"
+      options:
+        - "Run automated periodic configuration-management enforcement (Ansible/USG) and weekly OpenSCAP drift scans alerting on deviations"
+        - "Never patch servers again"
+        - "Disable `auditd`"
+        - "Share the root password"
+      correct_index: 0
+      explanation: "Continuous IaC convergence and scheduled compliance scans catch and remediate configuration drift."
+    - id: "T304-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "AppArmor Blocking Service"
+      prompt: "After enabling AppArmor `enforce` on a custom-path PostgreSQL data directory (`/srv/pgdata`), PostgreSQL fails to start with `Permission denied` despite correct Unix permissions. Root cause?"
+      options:
+        - "SSH disabled root login"
+        - "The AppArmor profile only permits the default `/var/lib/postgresql` path — update the profile's local override (`tunables` / `/etc/apparmor.d/local/`) instead of disabling AppArmor"
+        - "`ip_forward` is `0`"
+        - "NTP drifted"
+      correct_index: 1
+      explanation: "Check `dmesg`/`audit.log` for `apparmor=\"DENIED\"` and add a minimal local path override rather than turning AppArmor off."
+    - id: "T304-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-304` offline hardening lab directory?"
+      options:
+        - "`rm -rf /etc/ssh`"
+        - "`rm -rf /etc/sysctl.d`"
+        - "`rm -rf /tmp/ubuntu_cis_lab`"
+        - "`apt purge openssh-server`"
+      correct_index: 2
+      explanation: "Remove only the disposable `/tmp/ubuntu_cis_lab` workspace."
+
+    - id: "T304-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "UNVERIFIED Revision Tag"
+      prompt: "Why does `TOP-304` mark the CIS Ubuntu 24.04 LTS Benchmark revision number (`v1.0.0`) as `[UNVERIFIED]`?"
+      options:
+        - "Because CIS updates benchmark revisions periodically and architects must verify the exact latest official CIS version online before an audit"
+        - "Because Ubuntu 24.04 cannot be hardened"
+        - "Because CIS benchmarks are illegal in the EU"
+        - "Because Linux has no `sysctl`"
+      correct_index: 0
+      explanation: "Offline training material flags time-sensitive revision numbers so teams verify the current published benchmark."
+    - id: "T304-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "SYN Flood Protection"
+      prompt: "Which Linux `sysctl` parameter protects a host against TCP SYN flood exhaustion?"
+      options:
+        - "`fs.suid_dumpable = 0`"
+        - "`net.ipv4.tcp_syncookies = 1`"
+        - "`kernel.dmesg_restrict = 1`"
+        - "`net.ipv4.ip_forward = 1`"
+      correct_index: 1
+      explanation: "`net.ipv4.tcp_syncookies = 1` prevents half-open SYN queue exhaustion during SYN floods."
+    - id: "T304-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "ICMP Redirects"
+      prompt: "Why does CIS hardening set `net.ipv4.conf.all.accept_redirects = 0`?"
+      options:
+        - "To speed up PostgreSQL"
+        - "To disable HTTPS"
+        - "To prevent a rogue host on the LAN from injecting fake ICMP redirect routes and performing Man-in-the-Middle attacks"
+        - "To allow SSH root login"
+      correct_index: 2
+      explanation: "Rejecting ICMP redirects stops unauthorized host routing-table manipulation."
+    - id: "T304-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "SSH Drop-In Precedence"
+      prompt: "Why place hardened SSH overrides in `/etc/ssh/sshd_config.d/99-meridian.conf` (or verify first-match order) instead of manually editing vendor defaults?"
+      options:
+        - "Drop-ins separate bank policy cleanly from OS package updates, though you must remember `sshd` uses **first-match-wins** so check `00-` vs `99-` precedence with `sshd -T`"
+        - "Because `sshd` ignores `/etc/ssh/sshd_config`"
+        - "Because drop-ins disable encryption"
+        - "Because Ubuntu 24.04 forbids files in `/etc/ssh`"
+      correct_index: 0
+      explanation: "Always verify effective SSH settings with `sshd -T` because OpenSSH applies the first matching directive."
+    - id: "T304-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Core Dumps of Setuid Binaries"
+      prompt: "What security risk does `fs.suid_dumpable = 0` mitigate?"
+      options:
+        - "Slow disk I/O"
+        - "Preventing privileged/setuid processes from writing core dumps containing sensitive memory (keys, passwords) to disk"
+        - "Breaking NTP sync"
+        - "Blocking DNS queries"
+      correct_index: 1
+      explanation: "Disabling setuid core dumps prevents accidental exposure of privileged process memory."
+    - id: "T304-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Off-Host Audit Shipping"
+      prompt: "Why is local `auditd` logging alone insufficient for a regulated banking host?"
+      options:
+        - "Because `auditd` cannot log `sudo`"
+        - "Because local disks cannot store text files"
+        - "If an attacker gains root, they can fill or wipe local `/var/log/audit`; logs must be streamed in real time over TLS to an isolated WORM SIEM"
+        - "Because `auditd` disables AppArmor"
+      correct_index: 2
+      explanation: "Real-time off-host shipping into WORM storage preserves forensic evidence even if the host is compromised."
+    - id: "T304-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "SSH Access Scope"
+      prompt: "How should SSH access to a Core Ledger Ubuntu host be restricted at both the network and `sshd` layers?"
+      options:
+        - "Host `nftables` allows TCP `22` only from the hardened jump-host/bastion CIDR, and `sshd` enforces key-only auth + `AllowGroups` + `PermitRootLogin no`"
+        - "Open TCP `22` to `0.0.0.0/0` with password auth"
+        - "Allow root login with an empty password"
+        - "Move SSH to port `2222` and disable all other controls"
+      correct_index: 0
+      explanation: "Combining network-layer bastion restriction with hardened `sshd` configuration provides strong defense-in-depth."
+    - id: "T304-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "OpenSSH First-Match Surprise"
+      prompt: "You added `PasswordAuthentication no` in `99-meridian.conf`, yet `sshd -T | grep passwordauthentication` still shows `yes`. Why?"
+      options:
+        - "An earlier drop-in (such as `50-cloud-init.conf`) already set `PasswordAuthentication yes`, and OpenSSH uses first-match-wins — use a lower prefix like `01-meridian.conf` or clean up the conflicting file"
+        - "AppArmor changed the value"
+        - "The kernel rebooted"
+        - "`auditd` blocked `sshd`"
+      correct_index: 1
+      explanation: "In OpenSSH, the first occurrence of a keyword wins; always verify effective config with `sshd -T`."
+    - id: "T304-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Auditd Cannot Reload"
+      prompt: "After adding a new `auditd` rule on a hardened production host, `augenrules --load` returns `Error: audit system is immutable`. Expected behavior?"
+      options:
+        - "Yes — `-e 2` locked the kernel audit rules as designed; schedule a controlled maintenance reboot (after verifying syntax) to load the updated rules"
+        - "No — `auditd` is corrupted and must be uninstalled"
+        - "Delete `/var/log/audit` to unlock it"
+        - "Disable SELinux"
+      correct_index: 0
+      explanation: "Immutable mode (`-e 2`) intentionally requires a reboot to change audit rules, preventing live tampering."
+    - id: "T304-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Golden Image Strategy"
+      prompt: "What is the cleanest way to deploy CIS-hardened Ubuntu 24.04 VMs consistently across 50 banking servers?"
+      options:
+        - "SSH into each of the 50 servers and edit files by hand"
+        - "Disable hardening on 49 servers"
+        - "Bake hardened golden images via Packer + Ansible/USG, verify with OpenSCAP in CI, and continuously monitor for drift"
+        - "Copy `/etc` over HTTP"
+      correct_index: 2
+      explanation: "Immutable golden images plus automated compliance scanning ensure repeatable, auditable hardening at scale."

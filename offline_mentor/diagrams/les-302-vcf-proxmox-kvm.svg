@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="l302-title l302-desc">
+  <title id="l302-title">Broadcom VCF vs Proxmox VE vs KVM/QEMU Trade-Offs and Phased DORA Exit Waves</title>
+  <desc id="l302-desc">Three-column comparison of Broadcom VCF, Proxmox VE, and raw KVM/QEMU + libvirt across cost, operations, and lock-in, paired with a three-wave DORA Article 28 phased exit strategy.</desc>
+  <defs>
+    <marker id="arr302-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Virtualization Trade-Offs: VCF vs Proxmox VE vs KVM/QEMU</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Compare total cost (subscriptions + platform FTEs) and execute DORA Article 28 exits in risk-tiered waves.</text>
+
+  <!-- 3 Hypervisor columns -->
+  <rect x="24" y="72" width="244" height="114" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.4"/>
+  <text x="146" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#991b1b">Broadcom VCF (ESXi)</text>
+  <text x="38" y="110" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#0f172a">+ Mature HA, NSX, VADP ecosystem</text>
+  <text x="38" y="125" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#0f172a">+ Certified for legacy appliances</text>
+  <text x="38" y="142" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#991b1b">- High bundled per-core cost</text>
+  <text x="38" y="157" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#991b1b">- High single-vendor lock-in</text>
+  <text x="38" y="175" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#7f1d1d">Role: Minimal Wave-3 island</text>
+
+  <rect x="288" y="72" width="244" height="114" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.6"/>
+  <text x="410" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#047857">Proxmox VE (KVM + PBS)</text>
+  <text x="302" y="110" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#064e3b">+ Per-socket support, open-source</text>
+  <text x="302" y="125" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#064e3b">+ Built-in Corosync HA, Ceph, PBS</text>
+  <text x="302" y="142" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#334155">- Smaller 3rd-party banking ecosystem</text>
+  <text x="302" y="157" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#334155">- Needs staff training &amp; SDN parity</text>
+  <text x="302" y="175" font-family="JetBrains Mono, monospace" font-size="7.6" font-weight="bold" fill="#047857">Role: Primary Wave 1-2 target</text>
+
+  <rect x="552" y="72" width="244" height="114" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.4"/>
+  <text x="674" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0b3b66">Raw KVM/QEMU + libvirt</text>
+  <text x="566" y="110" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#0f172a">+ Zero hypervisor license fees</text>
+  <text x="566" y="125" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#0f172a">+ Full IaC sovereignty &amp; control</text>
+  <text x="566" y="142" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#991b1b">- Highest internal FTE ops burden</text>
+  <text x="566" y="157" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#991b1b">- Must engineer HA, UI &amp; backups</text>
+  <text x="566" y="175" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#0b3b66">Role: Specialized platform teams</text>
+
+  <!-- Phased DORA Exit Waves -->
+  <rect x="24" y="202" width="772" height="78" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="40" y="220" font-family="DejaVu Sans, sans-serif" font-size="9.6" font-weight="bold" fill="#0f172a">DORA Article 28 Risk-Tiered Migration Waves (Avoid Weekend Big-Bang Lift-and-Shift)</text>
+
+  <rect x="40" y="230" width="224" height="40" rx="4" fill="#ecfdf5" stroke="#047857"/>
+  <text x="152" y="246" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="#047857">Wave 1: Stateless &amp; k3s</text>
+  <text x="152" y="261" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#064e3b">Rebuild via IaC; cordon &amp; drain (0s)</text>
+
+  <line x1="264" y1="250" x2="290" y2="250" stroke="#0b3b66" stroke-width="1.6" marker-end="url(#arr302-navy)"/>
+
+  <rect x="296" y="230" width="232" height="40" rx="4" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="412" y="246" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="#0b3b66">Wave 2: PostgreSQL &amp; Apps</text>
+  <text x="412" y="261" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#334155">WAL replica switchover / virt-v2v</text>
+
+  <line x1="528" y1="250" x2="554" y2="250" stroke="#0b3b66" stroke-width="1.6" marker-end="url(#arr302-navy)"/>
+
+  <rect x="560" y="230" width="220" height="40" rx="4" fill="#fef2f2" stroke="#b91c1c"/>
+  <text x="670" y="246" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="#991b1b">Wave 3: ESXi Appliances</text>
+  <text x="670" y="261" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#7f1d1d">Retain small island until certified</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Prefer IaC rebuild + DB streaming switchover over cold VMDK conversion — and test your DORA exit plan with timed drills.</text>
+</svg>

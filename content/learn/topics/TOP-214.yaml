@@ -1,0 +1,443 @@
+schema_version: "1.0"
+id: "TOP-214"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "IAM & Audit"
+title: "Secrets Lifecycle, Rotation & WORM Audit Retention"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design an end-to-end **secrets lifecycle** using short-lived **dynamic secrets** and zero-downtime **dual-secret rotation**, paired with tamper-evident **hash-chained WORM audit retention** (S3 Object Lock Compliance Mode) satisfying **EU DORA (2022/2554)**, **BCBS 239**, and **PCI DSS v4.0.1**."
+  prerequisites:
+    - "Understanding of Hash-Chained Audit Logs & WORM basics (LES-203) and PKI/HSM custody (TOP-110, TOP-112)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS for offline rotation and WORM seal verification."
+  why_bank_cares: "Static database passwords pasted into `.env` files or CI variables never expire, spread across backups, and turn a single leaked container into permanent ledger access. Equally critical, if an insider or attacker compromises a server and edits local `/var/log` files, forensic reconstruction fails—violating **PCI DSS v4.0.1 Req 10** and **EU DORA** incident reporting obligations."
+  concepts:
+    - heading: "1. Static Secrets vs Dynamic Short-Lived Secrets"
+      body: "A **static secret** (e.g., one shared PostgreSQL password valid for 2 years) is high-blast-radius and hard to rotate. A **dynamic secret** (issued on demand by OpenBao / HashiCorp Vault) creates a unique database role per workload with a short **lease TTL** (e.g., 1–8 hours) and revokes it automatically when the pod terminates."
+    - heading: "2. Zero-Downtime Dual-Secret (Overlapping) Rotation"
+      body: "Rotating a static credential in place (overwrite password -> restart app) causes an immediate outage. **Dual-secret rotation** uses two active slots (`slot_A` and `slot_B` or `current` + `previous` API keys): (1) provision the new credential in the standby slot, (2) switch workloads to the new slot, (3) verify zero connections remain on the old slot, and (4) revoke the old slot."
+    - heading: "3. Secrets Zero-Trust Delivery & Leak Prevention"
+      body: "Never bake secrets into container images, Git repositories, or Kubernetes `ConfigMap` objects. Deliver secrets into tmpfs RAM (`/run/secrets`), enable pre-commit + CI secret scanning (e.g., `gitleaks`), and scrub `Authorization`, `password`, and `api_key` fields from structured application logs."
+    - heading: "4. WORM Audit Retention (S3 Object Lock Compliance Mode)"
+      body: "**WORM (Write Once, Read Many)** storage guarantees that once an audit log batch is written, **not even the root/storage administrator** can overwrite or delete it before the retention date expires. In S3-compatible archives (MinIO / Ceph RGW / AWS S3), **Compliance Mode** locks objects legally and technically, whereas *Governance Mode* still allows privileged overrides."
+    - heading: "5. Cryptographic Hash-Chaining & Daily Anchor Seals"
+      body: "Before shipping audit batches to WORM storage, compute a SHA-256 hash chain over every log record (`H_n = SHA256(H_{n-1} || payload_n)`), sign the daily closing tip (`seal_hash`) with an HSM/signing key, and archive both the batch and its signed manifest to an independent WORM bucket in a separate administrative account."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Rotating Ledger DB Credentials & Sealing Audit Batches"
+    scenario: "Nordic Meridian Bank rotates credentials for `payments-svc` connecting to PostgreSQL 17 with zero dropped transfers, while archiving every secret-access event into a 7-year WORM vault."
+    steps:
+      - "Step 1: OpenBao / Vault authenticates `payments-svc` via its Kubernetes ServiceAccount JWT (or mTLS cert) and mints a dynamic PostgreSQL role `v-pay-a91f` valid for 4 hours."
+      - "Step 2: At 2 hours (half-TTL), the sidecar agent requests a fresh role `v-pay-b42c`, updates the connection pool for new transactions, drains old idle connections, and lets `v-pay-a91f` expire cleanly."
+      - "Step 3: For a legacy partner SFTP key that cannot use dynamic leases, the bank runs automated **dual-secret rotation** (`key_v1` + `key_v2` overlap for 24h) before revoking `key_v1`."
+      - "Step 4: Every Vault audit event is hash-chained, flushed every 5 minutes to an isolated WORM bucket (`ObjectLockMode=COMPLIANCE`, retention 7 years), and verified nightly by an independent integrity checker."
+  diagram_path: "diagrams/top-214-secrets-rotation-worm.svg"
+  diagram_caption: "Figure 1: Dynamic secret leases and dual-secret overlap rotation feeding hash-chained audit batches into Compliance-Mode WORM storage."
+  common_mistakes:
+    - "Overwriting a single shared database password in place without an overlapping dual-secret window, triggering a production outage."
+    - "Choosing S3 Object Lock **Governance Mode** instead of **Compliance Mode** when regulators require protection against compromised root admins."
+    - "Storing the WORM audit bucket inside the exact same root account or cluster that the attacker just compromised."
+    - "Leaking secrets into application error stack traces, HTTP access logs, or CI build artifacts."
+    - "Shipping raw unchained log files to WORM without a signed manifest, leaving gaps between deleted-in-transit files undetectable."
+  key_terms:
+    - "TERM-DYNAMIC-SECRETS"
+    - "TERM-DUAL-SECRET-ROTATION"
+    - "TERM-OBJECT-LOCK"
+    - "TERM-WORM"
+    - "TERM-HASH-CHAIN"
+  summary:
+    - "Prefer short-lived **dynamic secrets** with automatic lease revocation; use **dual-secret overlapping rotation** for legacy credentials to guarantee zero downtime."
+    - "Keep secrets out of Git, images, and logs—deliver them into RAM (`tmpfs`) and enforce CI secret scanning."
+    - "Archive hash-chained, signed audit batches to an isolated **WORM (Compliance Mode)** store where even root admins cannot alter records before retention expires."
+  sources:
+    - title: "NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management"
+      url: "https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final"
+      status: "Verified"
+      cost: "Free"
+    - title: "PCI Security Standards Council — PCI DSS v4.0.1 (Requirements 3, 8, and 10)"
+      url: "https://www.pcisecuritystandards.org/document_library/"
+      status: "Verified"
+      cost: "Free"
+    - title: "OpenBao (Open-Source Vault Fork) — Dynamic Secrets & Audit Devices Documentation"
+      url: "https://openbao.org/docs/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python simulator in `/tmp/secrets_worm_lab` that executes a zero-downtime dual-secret rotation, verifies hash-chained audit batches, and enforces immutable WORM retention locks."
+  time_needed: "45 minutes (dual-secret rotation test + hash-chain sealing + WORM tamper/delete rejection + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/secrets_worm_lab`)."
+    software:
+      - "Python 3.11+ standard library (`hashlib`, `json`, `os`, `stat`, `time`)"
+  isolation_warning: "Runs completely offline inside `/tmp/secrets_worm_lab` using local JSON files and synthetic secrets — never touches real Vault/S3 or `/var/log`."
+  setup:
+    - "Create `/tmp/secrets_worm_lab`."
+  steps:
+    - step: 1
+      title: "Simulate zero-downtime dual-secret overlapping rotation"
+      command: |
+        mkdir -p /tmp/secrets_worm_lab && python3 - <<'PY'
+        active_slots = {'slot_A': 'sec-v1-alpha', 'slot_B': None}
+        def auth_db(pw):
+            return pw in active_slots.values() and pw is not None
+        # Phase 1: provision new secret in slot_B while slot_A still serves live traffic
+        active_slots['slot_B'] = 'sec-v2-bravo'
+        print('OVERLAP_OLD_OK:', auth_db('sec-v1-alpha'), 'OVERLAP_NEW_OK:', auth_db('sec-v2-bravo'))
+        # Phase 2: after all pools cut over to slot_B, revoke slot_A
+        active_slots['slot_A'] = None
+        print('POST_REVOKE_OLD:', auth_db('sec-v1-alpha'), 'POST_REVOKE_NEW:', auth_db('sec-v2-bravo'))
+        PY
+      expected_output: "Prints 'OVERLAP_OLD_OK: True OVERLAP_NEW_OK: True' then 'POST_REVOKE_OLD: False POST_REVOKE_NEW: True' (not yet run on your host)."
+    - step: 2
+      title: "Create a hash-chained audit batch and seal it to a simulated WORM archive"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json, os, stat
+        events = [
+            {'seq': 1, 'actor': 'payments-svc', 'action': 'lease_issue', 'role': 'v-pay-a91f'},
+            {'seq': 2, 'actor': 'payments-svc', 'action': 'lease_renew', 'role': 'v-pay-a91f'},
+            {'seq': 3, 'actor': 'rotator-bot', 'action': 'slot_revoke', 'role': 'slot_A'},
+        ]
+        prev = '0' * 64
+        chain = []
+        for ev in events:
+            raw = f"{prev}|{json.dumps(ev, sort_keys=True)}"
+            h = hashlib.sha256(raw.encode()).hexdigest()
+            chain.append({**ev, 'prev_hash': prev, 'hash': h})
+            prev = h
+        batch_path = '/tmp/secrets_worm_lab/audit-2026-12-27.json'
+        with open(batch_path, 'w') as f:
+            json.dump({'lock_mode': 'COMPLIANCE', 'retain_until': '2033-12-27', 'tip_hash': prev, 'records': chain}, f, indent=2)
+        os.chmod(batch_path, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+        print('SEALED_TIP:', prev[:16], 'RECORDS:', len(chain))
+        PY
+      expected_output: "Prints 'SEALED_TIP: <16-hex-chars> RECORDS: 3' and marks the batch file read-only (not yet run on your host)."
+    - step: 3
+      title: "Verify hash-chain integrity and confirm single-character tampering breaks verification"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json
+        def verify_chain(records):
+            prev = '0' * 64
+            for r in records:
+                ev = {k: r[k] for k in ('seq', 'actor', 'action', 'role')}
+                expected = hashlib.sha256(f"{prev}|{json.dumps(ev, sort_keys=True)}".encode()).hexdigest()
+                if r['prev_hash'] != prev or r['hash'] != expected:
+                    return f"TAMPER_AT_SEQ_{r['seq']}"
+                prev = r['hash']
+            return 'CHAIN_VALID'
+        data = json.load(open('/tmp/secrets_worm_lab/audit-2026-12-27.json'))
+        print('ORIGINAL:', verify_chain(data['records']))
+        data['records'][1]['action'] = 'lease_deleted_by_attacker'
+        print('TAMPERED:', verify_chain(data['records']))
+        PY
+      expected_output: "Prints 'ORIGINAL: CHAIN_VALID' and 'TAMPERED: TAMPER_AT_SEQ_2' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/secrets_worm_lab/audit-2026-12-27.json"
+    expected_output: "Shows the read-only (0444) sealed audit batch inside /tmp/secrets_worm_lab (not yet run on your host)."
+  rollback:
+    command: "chmod -R u+w /tmp/secrets_worm_lab && rm -rf /tmp/secrets_worm_lab"
+    note: "Restores write permission on the mock read-only file before deleting /tmp/secrets_worm_lab."
+  injected_fault:
+    title: "Governance-Mode WORM Bucket Deleted by Compromised Admin Key"
+    broken_snippet: |
+      # S3 Object Lock bucket policy created during rush deployment:
+      ObjectLockEnabled: true
+      DefaultRetention:
+        Mode: GOVERNANCE
+        Years: 7
+      # IAM policy attached to prod-ops-admin:
+      Action: ["s3:BypassGovernanceRetention", "s3:DeleteObjectVersion"]
+    symptom: "During a ransomware/insider incident, the attacker uses stolen `prod-ops-admin` credentials to pass `x-amz-bypass-governance-retention: true` and erase 30 days of audit logs."
+    diagnosis_prompt: "Why did S3 Object Lock fail to protect the audit logs, and what two architectural changes prevent this?"
+    fix: "Switch Object Lock from `GOVERNANCE` to `COMPLIANCE` mode (which cannot be bypassed by any account or root user before retention expires) and isolate the WORM archive in a dedicated audit-only account with no shared `prod-ops-admin` credentials."
+
+practical:
+  title: "Secrets Lifecycle & 7-Year WORM Audit Architecture (Nordic Meridian Bank)"
+  brief: "Design Nordic Meridian Bank's enterprise secrets management and WORM audit retention architecture covering (1) dynamic PostgreSQL credentials for Kubernetes services, (2) zero-downtime rotation for a legacy partner API key, and (3) tamper-evident 7-year audit log retention compliant with EU DORA and PCI DSS v4.0.1."
+  constraints:
+    - "Zero application downtime during any credential rotation."
+    - "No secrets stored in Git, container images, or plaintext `.env` files."
+    - "Compromised production cluster administrators must be unable to delete or alter archived audit logs."
+  deliverables:
+    - "Secrets classification & rotation policy table (dynamic vs dual-secret, TTLs, revocation trigger)."
+    - "WORM audit pipeline diagram/flow (hash-chaining, HSM seal, Compliance Mode bucket isolation)."
+    - "Incident revocation runbook (steps to revoke a leaked credential in < 5 minutes)."
+  rubric:
+    - criterion: "Dynamic short-lived PostgreSQL credentials via OpenBao/Vault with automatic lease TTL and revocation"
+      points: 25
+    - criterion: "Zero-downtime dual-secret overlapping rotation workflow for legacy static keys"
+      points: 20
+    - criterion: "Zero-trust delivery (RAM/tmpfs injection, CI secret scanning, log scrubbing)"
+      points: 15
+    - criterion: "Hash-chained, signed audit batches archived in an isolated Compliance-Mode WORM store"
+      points: 25
+    - criterion: "Actionable < 5-minute emergency revocation runbook with verification check"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Secrets Classification & Rotation**
+    - **Tier 1 (PostgreSQL / Internal DBs):** Dynamic secrets from OpenBao/Vault authenticated via workload identity (mTLS/K8s JWT). Lease TTL = 4h, max TTL = 8h; sidecar renews at 50% TTL and revokes on pod shutdown.
+    - **Tier 2 (Legacy Partner API/SFTP Keys):** Automated **dual-secret rotation** every 30 days: provision `slot_B`, roll out new secret to pods, confirm 0 hits on `slot_A` for 15 minutes, then revoke `slot_A`.
+    - **Delivery & Hygiene:** Inject secrets into memory-backed `tmpfs` (`/run/secrets`), enforce pre-commit/CI `gitleaks` scanning, and redact secret headers/fields in structured loggers.
+
+    **2. Tamper-Evident WORM Audit Pipeline**
+    - Every Vault, API, and DB audit event is chained via SHA-256 (`prev_hash || canonical_json`).
+    - Every 5 minutes, sealed batches + HSM-signed tip manifests ship to a dedicated **Audit-Only Account** S3/MinIO bucket configured with **Object Lock Compliance Mode (7 years)**. Production cluster admins hold zero write/delete permissions in the Audit account.
+    - A nightly independent verifier validates chain continuity and flags missing batch sequence numbers.
+
+    **3. Emergency Revocation Runbook (< 5 min)**
+    - Run `bao lease revoke -prefix database/creds/payments-svc` (or disable compromised `slot_A` after confirming `slot_B` active), rotate affected workload tokens, verify `401`/auth-failure on the leaked credential, and preserve the WORM audit window for DORA reporting.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T214-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Dynamic Secrets"
+      prompt: "What is the primary security advantage of dynamic database secrets over a static shared password?"
+      options:
+        - "Each workload receives a unique, short-lived credential that is automatically revoked on lease expiry or termination"
+        - "Dynamic secrets do not require TLS"
+        - "They allow every microservice to share the `postgres` superuser role"
+        - "They are stored permanently in Git"
+      correct_index: 0
+      explanation: "Short-lived per-workload leases shrink blast radius and provide clear audit attribution."
+    - id: "T214-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Object Lock Modes"
+      prompt: "Which S3 Object Lock mode prevents even the root or storage administrator from deleting an audit object before its retention date expires?"
+      options:
+        - "Standard Mode"
+        - "Compliance Mode"
+        - "Governance Mode"
+        - "Ephemeral Mode"
+      correct_index: 1
+      explanation: "Compliance Mode enforces strict non-overridable WORM retention; Governance Mode allows privileged bypass."
+    - id: "T214-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Dual-Secret Rotation"
+      prompt: "Why does zero-downtime rotation of a static credential require two overlapping slots (`slot_A` and `slot_B`)?"
+      options:
+        - "To double the password length"
+        - "To bypass database authentication"
+        - "So workloads can cut over to the new credential while the old credential remains valid until all active connections drain"
+        - "Because PostgreSQL cannot alter passwords"
+      correct_index: 2
+      explanation: "Overlapping slots prevent the race condition where live connections fail before picking up the new secret."
+    - id: "T214-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Secret Storage Anti-Pattern"
+      prompt: "A developer proposes baking the payments API key into the Docker image via `ENV API_KEY=...` so containers start faster. Correct architectural response?"
+      options:
+        - "Approve if the registry is private"
+        - "Approve if Base64-encoded"
+        - "Approve only for staging"
+        - "Reject — image layers persist in registries and host caches; inject short-lived secrets at runtime into RAM (`tmpfs`)"
+      correct_index: 3
+      explanation: "Secrets in Docker layers or `ENV` are easily extracted via `docker history` or `docker inspect`."
+    - id: "T214-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Audit Account Isolation"
+      prompt: "Where should Nordic Meridian Bank host its Compliance-Mode WORM audit bucket?"
+      options:
+        - "In a separate, dedicated Audit-Only administrative account/zone isolated from production cluster admins"
+        - "On the same local disk as the web application"
+        - "Inside the Kubernetes `default` namespace as a ConfigMap"
+        - "On a developer laptop"
+      correct_index: 0
+      explanation: "Separating administrative domains prevents a compromised production admin from tampering with audit infrastructure."
+    - id: "T214-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Hash-Chain Purpose"
+      prompt: "Why combine SHA-256 hash-chaining with WORM storage instead of shipping plain unchained log files?"
+      options:
+        - "Hash-chaining compresses logs by 90%"
+        - "Hash-chaining detects any missing, reordered, or altered record before or between WORM batch uploads"
+        - "WORM requires SHA-256 to boot"
+        - "Hash-chaining replaces encryption"
+      correct_index: 1
+      explanation: "WORM stops post-write edits; hash-chaining proves sequence integrity and detects dropped records."
+    - id: "T214-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Emergency Revocation"
+      prompt: "A CI runner accidentally prints a dynamic PostgreSQL lease credential in a build log. What is the immediate first action?"
+      options:
+        - "Wait 30 days for the next maintenance window"
+        - "Delete the build log and hope nobody saw it"
+        - "Immediately revoke the compromised lease/role in OpenBao/Vault and verify active connections using it are terminated"
+        - "Restart the DNS server"
+      correct_index: 2
+      explanation: "Revoke the leaked credential immediately, then scrub logs and audit for unauthorized usage."
+    - id: "T214-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Rotation Outage"
+      prompt: "Every month at 02:00 UTC, `payments-svc` throws `28P01 password authentication failed` for 90 seconds during scheduled rotation. Most likely cause?"
+      options:
+        - "The rotation job overwrote a single static password in place instead of using dual-secret overlapping slots"
+        - "WORM Object Lock blocked PostgreSQL"
+        - "TLS 1.3 expired"
+        - "Disk space was full"
+      correct_index: 0
+      explanation: "In-place single-slot rotation causes an outage window between DB update and app reload."
+    - id: "T214-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Broken Hash Chain"
+      prompt: "Your nightly audit verifier reports `TAMPER_AT_SEQ_402` on yesterday's batch. What does this indicate?"
+      options:
+        - "Normal midnight rollover"
+        - "Record 402 (or its preceding link) was modified, corrupted, or dropped — escalate as a high-severity integrity incident"
+        - "The retention period expired early"
+        - "NTP drifted by 2 milliseconds"
+      correct_index: 1
+      explanation: "Any hash-chain mismatch signals tampering or data corruption and requires immediate security investigation."
+    - id: "T214-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Why does the `TOP-214` rollback command run `chmod -R u+w /tmp/secrets_worm_lab` before `rm -rf`?"
+      options:
+        - "To install Python"
+        - "To format `/tmp`"
+        - "Because Step 2 marked the mock WORM file read-only (`0444`), and restoring write permission ensures clean removal"
+        - "To disable AppArmor"
+      correct_index: 2
+      explanation: "Restoring owner write permission avoids interactive prompts or permission errors when cleaning up read-only lab files."
+
+    - id: "T214-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "WORM Acronym"
+      prompt: "What does WORM stand for in banking compliance storage?"
+      options:
+        - "Write Once, Read Many"
+        - "Write Often, Rotate Monthly"
+        - "Wrapped Object Replication Mode"
+        - "Workload Outbox Relay Manager"
+      correct_index: 0
+      explanation: "WORM prevents modification or deletion of archived records during their mandatory retention period."
+    - id: "T214-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Governance vs Compliance"
+      prompt: "Why can an attacker with `s3:BypassGovernanceRetention` delete logs in a Governance-Mode bucket?"
+      options:
+        - "Because Governance Mode is unencrypted"
+        - "Because Governance Mode explicitly permits privileged users with that IAM permission to shorten or bypass retention locks"
+        - "Because Governance Mode has a 1-hour max TTL"
+        - "Because Governance Mode disables HTTPS"
+      correct_index: 1
+      explanation: "Regulatory audit archives require Compliance Mode, which has no bypass permission."
+    - id: "T214-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Secret Scanning"
+      prompt: "What is the role of tools like `gitleaks` in a bank's CI/CD pipeline?"
+      options:
+        - "Encrypting PostgreSQL WAL segments"
+        - "Load-balancing OIDC traffic"
+        - "Detecting and blocking hardcoded API keys, private keys, and passwords before they enter Git history"
+        - "Managing Kubernetes NetworkPolicies"
+      correct_index: 2
+      explanation: "Pre-commit and CI secret scanning stop accidental credential commits at the source."
+    - id: "T214-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Lease TTL Sizing"
+      prompt: "Which dynamic database secret TTL best balances operational resilience and blast-radius reduction for a stateless payments pod?"
+      options:
+        - "Short lease (e.g., 1–4 hours) with automated renewal at 50% TTL and clean revocation on pod exit"
+        - "10 years so renewal never runs"
+        - "1 second so every SQL query reconnects"
+        - "No expiry at all"
+      correct_index: 0
+      explanation: "A few hours with automated mid-TTL renewal limits exposure while tolerating brief secrets-engine blips."
+    - id: "T214-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Log Scrubbing"
+      prompt: "A payment service logs full HTTP request headers on `500` errors for debugging. What is the security risk?"
+      options:
+        - "Slightly larger JSON lines"
+        - "Leaking `Authorization` tokens, API keys, or session cookies into log aggregators accessible to broader teams"
+        - "Slower DNS resolution"
+        - "Breaking HTTP/2"
+      correct_index: 1
+      explanation: "Structured loggers must strip or redact `Authorization`, `Cookie`, and credential fields before emission."
+    - id: "T214-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Signed Tip Manifest"
+      prompt: "Why should the daily closing `tip_hash` of an audit hash chain be signed with an HSM-backed key?"
+      options:
+        - "To speed up JSON parsing"
+        - "To compress old logs"
+        - "To prevent an attacker from recomputing an entire forged hash chain from scratch and passing it off as authentic"
+        - "To disable NTP"
+      correct_index: 2
+      explanation: "Signing the chain tip with an HSM key prevents wholesale chain replacement."
+    - id: "T214-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "tmpfs Secret Mount"
+      prompt: "Why do hardened container platforms mount secrets into a `tmpfs` (RAM-backed) volume rather than a persistent disk?"
+      options:
+        - "So plaintext secret material is never written to persistent block storage or disk snapshots"
+        - "Because `tmpfs` is automatically backed up to S3"
+        - "Because Linux cannot read files from SSDs"
+        - "To share secrets across unrelated VMs"
+      correct_index: 0
+      explanation: "RAM-backed mounts ensure secrets vanish on reboot and avoid leaking into VM/disk backups."
+    - id: "T214-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stale Slot After Rotation"
+      prompt: "After a dual-secret rotation, monitoring shows 1 batch job is still authenticating with `slot_A` 12 hours later. What should you do before revoking `slot_A`?"
+      options:
+        - "Revoke `slot_A` immediately without checking"
+        - "Identify and update/restart that straggler batch job to use `slot_B`, confirm zero `slot_A` usage, then revoke `slot_A`"
+        - "Delete `slot_B`"
+        - "Disable audit logging"
+      correct_index: 1
+      explanation: "Observing zero hits on the retiring slot before revocation prevents unexpected batch failures."
+    - id: "T214-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Vault Sealed Incident"
+      prompt: "If OpenBao/Vault unexpectedly seals during a node reboot, what happens to already-running pods holding valid 4-hour dynamic DB leases?"
+      options:
+        - "They continue operating cleanly until their existing DB leases approach expiry, giving ops time to unseal"
+        - "PostgreSQL immediately drops all tables"
+        - "Every active TCP socket closes in 1 millisecond"
+        - "WORM buckets unlock automatically"
+      correct_index: 0
+      explanation: "Well-sized lease TTLs buffer workloads against brief secrets-engine restarts."
+    - id: "T214-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Audit Sequence"
+      prompt: "Two WORM batches exist: Batch 100 ends at `seq=1000`, and Batch 102 starts at `seq=2001`. Batch 101 is missing. How does the verifier catch this?"
+      options:
+        - "It cannot be detected"
+        - "Only if disk space is 0%"
+        - "Batch 102's first `prev_hash` will not match Batch 100's closing `tip_hash`, flagging a continuity gap immediately"
+        - "By restarting PostgreSQL"
+      correct_index: 2
+      explanation: "Chaining across batch boundaries makes missing or dropped batches immediately provable."

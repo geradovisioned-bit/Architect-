@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t505-title t505-desc">
+  <title id="t505-title">PCI DSS v4.0.1 CDE Segmentation Testing and HSM-Backed PAN Tokenization</title>
+  <desc id="t505-desc">Network segmentation architecture separating the minimal Cardholder Data Environment (CDE) containing the Card Gateway and HSM Token Vault from Out-of-Scope Ledger, Analytics, and Support zones, with active segmentation probe tests verifying 100 percent DROP across the firewall boundary.</desc>
+  <defs>
+    <marker id="arr505-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arr505-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr505-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">PCI DSS v4.0.1: CDE Segmentation Testing &amp; PAN Tokenization</text>
+  <text x="24" y="48" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Keep raw PANs inside a tiny HSM-backed CDE Token Vault; verify 100% DROP from out-of-scope zones every 6 months.</text>
+
+  <!-- Left Zone: Minimal CDE (Red border) -->
+  <rect x="24" y="70" width="346" height="208" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.8" stroke-dasharray="6,3"/>
+  <text x="197" y="90" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.4" font-weight="bold" fill="#991b1b">Minimal CDE (IN PCI SCOPE)</text>
+
+  <rect x="40" y="104" width="144" height="72" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="112" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#0f172a">Card Gateway</text>
+  <text x="112" y="137" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">TLS 1.3 ingress PAN</text>
+  <text x="112" y="151" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" font-weight="bold" fill="#b91c1c">DROP CVV2 (SAD)!</text>
+  <text x="112" y="165" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.4" fill="#475569">Zero raw-body logs</text>
+
+  <line x1="184" y1="140" x2="210" y2="140" stroke="#0b3b66" stroke-width="1.6" marker-end="url(#arr505-navy)"/>
+
+  <rect x="214" y="104" width="140" height="72" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="284" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#991b1b">Token Vault + HSM</text>
+  <text x="284" y="137" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#0f172a">PAN -&gt; tok_9f3a...</text>
+  <text x="284" y="151" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#475569">CSPRNG surrogate</text>
+  <text x="284" y="165" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.2" fill="#047857">/detokenize: mTLS only</text>
+
+  <rect x="40" y="190" width="314" height="74" rx="4" fill="#ffffff" stroke="#fca5a5"/>
+  <text x="197" y="208" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#991b1b">Hardened Perimeter Rules</text>
+  <text x="54" y="224" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#7f1d1d">• Never store SAD (CVV2/PIN/track) post-auth (Req. 3.3)</text>
+  <text x="54" y="238" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#7f1d1d">• Never use unsalted SHA-256(PAN) (brute-forceable)</text>
+  <text x="54" y="252" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#7f1d1d">• Connected-to IAM/SIEM forwarders remain IN SCOPE</text>
+
+  <!-- Center Firewall Boundary -->
+  <rect x="388" y="70" width="54" height="208" rx="4" fill="#0b3b66"/>
+  <text x="415" y="174" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#ffffff" transform="rotate(-90 415 174)">nftables DEFAULT DROP</text>
+
+  <!-- Arrows crossing boundary -->
+  <line x1="370" y1="132" x2="462" y2="132" stroke="#047857" stroke-width="2" marker-end="url(#arr505-grn)"/>
+  <text x="415" y="122" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.2" font-weight="bold" fill="#047857">tok_ only</text>
+
+  <line x1="466" y1="224" x2="374" y2="224" stroke="#b91c1c" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arr505-red)"/>
+  <text x="415" y="240" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.2" font-weight="bold" fill="#991b1b">100% DROP</text>
+
+  <!-- Right Zone: Out-of-Scope (Green border) -->
+  <rect x="466" y="70" width="330" height="208" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="631" y="90" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.4" font-weight="bold" fill="#047857">Out-of-Scope Zones (Reduced PCI Audit)</text>
+
+  <rect x="482" y="104" width="298" height="72" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="631" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#065f46">Core Ledger, Risk Lake &amp; Support</text>
+  <text x="631" y="138" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#0f172a">Receives: {token: "tok_9f3a...", last4: "1111"}</text>
+  <text x="631" y="153" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#064e3b">Zero raw PANs • Zero Vault /detokenize access</text>
+  <text x="631" y="167" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.4" fill="#475569">Continuous Luhn PAN log scrubber active</text>
+
+  <rect x="482" y="190" width="298" height="74" rx="4" fill="#ffffff" stroke="#0b3b66"/>
+  <text x="631" y="208" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.0" font-weight="bold" fill="#0b3b66">Active Segmentation Test (Req. 11.4.5)</text>
+  <text x="631" y="224" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#334155">Probes from analytics, DMZ &amp; corp -&gt; CDE CIDRs</text>
+  <text x="631" y="238" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.5" font-weight="bold" fill="#047857">Cadence: Every 6 months + post-change</text>
+  <text x="631" y="253" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">Signed WORM report for QSA evidence</text>
+
+  <!-- Footer -->
+  <rect x="24" y="292" width="772" height="32" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="312" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" fill="#0b3b66">Scope Reduction Formula = Minimal HSM Token Vault + Zero SAD Persistence + Proven Active Segmentation Testing.</text>
+</svg>

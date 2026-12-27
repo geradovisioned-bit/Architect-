@@ -1,0 +1,431 @@
+schema_version: "1.0"
+id: "TOP-510"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Modernization"
+title: "Anti-Corruption Layer (ACL) & Single-Writer Cohort Routing"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Modernize a legacy core banking platform incrementally without big-bang outages or dual-write ledger corruption by combining the **Strangler Fig pattern**, a strict **Anti-Corruption Layer (ACL)**, and **deterministic Single-Writer Cohort Routing**."
+  prerequisites:
+    - "Understanding of double-entry accounting (LES-101), transactional outbox & idempotency (LES-102), and Saga compensation (TOP-204)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline ACL translation and single-writer cohort router lab)."
+  why_bank_cares: "Big-bang core banking cutovers have caused some of the worst retail banking outages in European history. Conversely, naive 'active-active dual-write' migrations where both legacy and modern cores accept writes for the same customer account cause **irreversible split-ledger corruption**. **ACL + Single-Writer Cohort Routing** eliminates both failure modes."
+  concepts:
+    - heading: "1. Strangler Fig Modernization Without Big-Bang Risk"
+      body: "Instead of replacing a 30-year-old mainframe core in one weekend, place an API routing facade in front of it and migrate slices incrementally — starting with low-risk customer cohorts (e.g., internal staff accounts, then simple retail savings, then high-value corporate accounts)."
+    - heading: "2. Anti-Corruption Layer (ACL) — Protecting Target Domain Purity"
+      body: "Legacy cores often use EBCDIC fixed-width records, packed decimal amounts, overloaded status codes (`'X'`, `'9'`), and mutable balance fields. The **ACL** sits between the modern PostgreSQL 17 domain and legacy core, translating canonical **ISO 20022 / minor-unit `BIGINT` / UUID** contracts into legacy wire formats (and vice versa) so legacy quirks never leak into the new codebase."
+    - heading: "3. The Single-Writer Invariant (Why Dual-Write Fails)"
+      body: "At any exact millisecond, **every account (`account_id`) MUST have exactly one authoritative writer** — either `LEGACY` or `MODERN`, never both. Attempting bi-directional dual writes between two cores with different locking and settlement models creates race conditions, phantom overdrafts, and impossible reconciliations."
+    - heading: "4. Deterministic Cohort Routing & Atomic Ownership Transfer"
+      body: "A central, strongly consistent **Cohort Routing Table** (cached with short TTL + version epoch check) maps each `account_id` or `cohort_id` to its authoritative core. Migrating a cohort follows a strict state machine: `LEGACY_ACTIVE -> DRAIN_FREEZE -> SNAPSHOT_MIGRATE -> MODERN_ACTIVE` with a fencing token so stale writes arriving at the old core are rejected (`HTTP 409 / 412`)."
+    - heading: "5. Cross-Cohort Transfers (Legacy Account to Modern Account)"
+      body: "When Customer A (still on `LEGACY`) pays Customer B (already on `MODERN`), neither core directly mutates the other's tables. The **Internal Bridge / Settlement Clearing Account** executes an orchestrated Saga (or internal Nostro/Vostro bridge posting) across the ACL with idempotency keys so both ledgers balance to zero independently."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Cohort 1 Retail Migration"
+    scenario: "Nordic Meridian Bank migrates 25,000 retail current accounts (Cohort `R-01`) from its legacy COBOL core (`CORE-LEG`) to the new PostgreSQL 17 ledger (`CORE-MOD`)."
+    steps:
+      - "Step 1: Deploy the **ACL Adapter** translating legacy fixed-width `ACCT-BAL-REC` (implicit 2 decimals, 8-char legacy ID) to canonical Meridian JSON (`account_uuid`, `amount_minor_units: BIGINT`, `currency: EUR`)."
+      - "Step 2: Register Cohort `R-01` in the **Cohort Routing Registry** with `owner = LEGACY`, `epoch = 1`; confirm all writes for `R-01` route exclusively to `CORE-LEG`."
+      - "Step 3: During a 90-second quiet window, transition `R-01` to `DRAIN_FREEZE` (`epoch = 2`), wait for in-flight transactions to settle, export final balances + SHA-256 hash into `CORE-MOD`, verify zero-sum parity, and flip `owner = MODERN` (`epoch = 3`)."
+      - "Step 4: Any delayed retry carrying `epoch = 1` hitting `CORE-LEG` is fenced and rejected (`409 STALE_OWNER`), guaranteeing strict single-writer integrity."
+  diagram_path: "diagrams/top-510-acl-cohort-routing.svg"
+  diagram_caption: "Figure 1: Strangler Fig facade with deterministic Single-Writer Cohort Routing, epoch fencing, and an Anti-Corruption Layer isolating the modern PostgreSQL ledger from legacy formats."
+  common_mistakes:
+    - "Allowing bi-directional active-active dual writes to the same account in both legacy and modern cores simultaneously."
+    - "Leaking legacy status codes, packed decimals, or fixed-width schemas directly into the new PostgreSQL domain tables instead of isolating them in the ACL."
+    - "Switching cohort ownership without a drain-freeze window or epoch fencing token, causing late in-flight writes to land on the old core."
+    - "Forgetting cross-cohort transfers (Legacy <-> Modern) and breaking double-entry balance invariants across the boundary."
+    - "Migrating the highest-risk VIP corporate cohort first instead of starting with internal staff and low-complexity retail cohorts."
+  key_terms:
+    - "TERM-ACL"
+    - "TERM-SINGLE-WRITER"
+    - "TERM-COHORT-ROUTING"
+    - "TERM-STRANGLER-FIG"
+    - "TERM-DOUBLE-ENTRY"
+  summary:
+    - "Use the **Strangler Fig + Anti-Corruption Layer (ACL)** to keep legacy data quirks out of your modern banking core."
+    - "Enforce the **Single-Writer Invariant**: every account has exactly one authoritative writer at any moment, protected by cohort routing epochs and fencing."
+    - "Handle Legacy-to-Modern cross-cohort transfers via internal clearing/bridge postings and idempotent Sagas so both ledgers remain zero-sum."
+  sources:
+    - title: "Martin Fowler — Strangler Fig Application & Legacy Displacement Patterns"
+      url: "https://martinfowler.com/bliki/StranglerFigApplication.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Eric Evans — Domain-Driven Design: Anti-Corruption Layer (Context Mapping)"
+      url: "https://www.domainlanguage.com/ddd/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python Anti-Corruption Layer translator and Single-Writer Cohort Router with epoch fencing inside `/tmp/acl_cohort_lab`."
+  time_needed: "45 minutes (ACL fixed-width translation + cohort ownership state machine + stale-epoch fence test + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/acl_cohort_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic account records in `/tmp/acl_cohort_lab` — never touches live banking cores or host config."
+  setup:
+    - "Create `/tmp/acl_cohort_lab`."
+  steps:
+    - step: 1
+      title: "Translate legacy fixed-width record into canonical minor-unit domain object via ACL"
+      command: |
+        mkdir -p /tmp/acl_cohort_lab && python3 - <<'PY'
+        import json
+        # Legacy format: [0:8] legacy_id, [8:11] currency, [11:21] zero-padded cents, [21:22] status ('A'=ACTIVE,'X'=FROZEN)
+        legacy_raw = "LEG00421EUR0000125050A"
+        STATUS_MAP = {"A": "ACTIVE", "X": "FROZEN", "C": "CLOSED"}
+        def acl_from_legacy(rec: str) -> dict:
+            return {
+                "external_ref": rec[0:8].strip(),
+                "currency": rec[8:11],
+                "balance_minor_units": int(rec[11:21]),
+                "status": STATUS_MAP[rec[21:22]],
+            }
+        print("CANONICAL_DOMAIN:", json.dumps(acl_from_legacy(legacy_raw)))
+        PY
+      expected_output: "Prints CANONICAL_DOMAIN JSON with balance_minor_units: 125050 and status: ACTIVE (not yet run on your host)."
+    - step: 2
+      title: "Enforce Single-Writer Cohort Routing and reject stale-epoch writes"
+      command: |
+        python3 - <<'PY'
+        registry = {
+            "COHORT-R01": {"owner": "MODERN", "epoch": 3, "state": "MODERN_ACTIVE"},
+            "COHORT-R02": {"owner": "LEGACY", "epoch": 1, "state": "LEGACY_ACTIVE"},
+            "COHORT-R03": {"owner": "NONE",   "epoch": 2, "state": "DRAIN_FREEZE"},
+        }
+        def route_write(cohort: str, target_core: str, caller_epoch: int):
+            entry = registry[cohort]
+            if entry["state"] == "DRAIN_FREEZE":
+                return (503, "COHORT_DRAINING_RETRY_LATER")
+            if caller_epoch != entry["epoch"] or target_core != entry["owner"]:
+                return (409, f"FENCED_STALE_WRITER: expected {entry['owner']}@epoch={entry['epoch']}")
+            return (200, f"ACCEPTED_BY_{target_core}")
+        print("R01_MODERN_OK:", route_write("COHORT-R01", "MODERN", 3))
+        print("R01_STALE_LEGACY:", route_write("COHORT-R01", "LEGACY", 1))
+        print("R03_FREEZE:", route_write("COHORT-R03", "MODERN", 2))
+        PY
+      expected_output: "Prints 200 for R01_MODERN_OK, 409 FENCED_STALE_WRITER for R01_STALE_LEGACY, and 503 for R03_FREEZE (not yet run on your host)."
+    - step: 3
+      title: "Verify cross-cohort transfer balances to zero on both Legacy and Modern cores"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        amount = 50000  # EUR 500.00 in cents
+        legacy_postings = [("CUST_A_LEGACY", -amount), ("BRIDGE_CLEARING_LEG", +amount)]
+        modern_postings = [("BRIDGE_CLEARING_MOD", -amount), ("CUST_B_MODERN", +amount)]
+        res = {
+            "legacy_zero_sum": sum(v for _, v in legacy_postings) == 0,
+            "modern_zero_sum": sum(v for _, v in modern_postings) == 0,
+            "bridge_net_zero": (legacy_postings[1][1] + modern_postings[0][1]) == 0,
+        }
+        out = pathlib.Path("/tmp/acl_cohort_lab/cross_cohort_check.json")
+        out.write_text(json.dumps(res, indent=2))
+        print(out.read_text())
+        PY
+      expected_output: "Prints JSON with legacy_zero_sum, modern_zero_sum, and bridge_net_zero all True (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/acl_cohort_lab/cross_cohort_check.json"
+    expected_output: "Confirms /tmp/acl_cohort_lab/cross_cohort_check.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/acl_cohort_lab"
+    note: "Deletes only the disposable /tmp/acl_cohort_lab directory."
+  injected_fault:
+    title: "Cached Stale Route Causes Silent Split-Brain Dual-Write"
+    broken_snippet: |
+      # Edge API gateway caches cohort ownership for 10 minutes with no epoch check:
+      owner = local_cache.get(cohort_id, ttl=600)
+      forward_write(owner, payment_payload)  # No epoch header sent to core!
+    symptom: "After Cohort R-01 flips from LEGACY to MODERN at 02:00:00 UTC, an edge node with a stale cache continues writing debits to LEGACY for 7 minutes while other nodes write to MODERN, creating two diverged balances."
+    diagnosis_prompt: "Why does TTL-based caching alone fail to preserve the Single-Writer invariant, and what core-side check eliminates it?"
+    fix: "Pass a monotonic `routing_epoch` on every write and enforce **server-side ownership fencing** on both cores (rejecting any write whose cohort is no longer owned by that core or whose epoch is stale with HTTP 409)."
+
+practical:
+  title: "ACL & Single-Writer Cohort Migration Blueprint (Nordic Meridian Bank)"
+  brief: "Design the incremental core-modernization architecture for Nordic Meridian Bank migrating 400,000 retail and SME accounts from `CORE-LEG` (COBOL) to `CORE-MOD` (PostgreSQL 17). Define the **ACL contract boundary**, **cohort rollout waves**, **single-writer epoch fencing**, and **cross-cohort bridge settlement**."
+  constraints:
+    - "Zero bi-directional dual writes to the same account at any time."
+    - "Must handle delayed retries and stale gateway caches without split-ledger corruption."
+    - "Must preserve zero-sum double-entry accounting independently on both cores during coexistence."
+  deliverables:
+    - "ACL translation specification (Legacy fields -> Canonical ISO 20022 / BIGINT domain)."
+    - "Cohort migration state machine (`LEGACY_ACTIVE` -> `DRAIN_FREEZE` -> `MODERN_ACTIVE`) with fencing rules."
+    - "Cross-cohort transfer sequence diagram/steps using internal bridge clearing accounts."
+  rubric:
+    - criterion: "Clean ACL boundary isolating legacy schemas, codes, and decimal formats from modern PostgreSQL domain"
+      points: 25
+    - criterion: "Strict Single-Writer invariant with server-side epoch fencing rejecting stale writes (HTTP 409)"
+      points: 25
+    - criterion: "Safe cohort rollout sequencing (staff -> simple retail -> complex SME) with drain-freeze window"
+      points: 20
+    - criterion: "Zero-sum cross-cohort bridge clearing design with idempotent Saga orchestration"
+      points: 20
+    - criterion: "Clear operational monitoring for fenced rejections and bridge reconciliation"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Anti-Corruption Layer (ACL)**
+    - Isolates all EBCDIC/fixed-width parsing, packed-decimal conversion to `BIGINT` minor units, and legacy status mapping (`A/X/C` -> `ACTIVE/FROZEN/CLOSED`) inside a dedicated stateless adapter service. `CORE-MOD` never imports legacy types.
+
+    **2. Cohort Rollout & Single-Writer Epoch Fencing**
+    - Waves: Wave 0 (500 internal staff accounts) -> Wave 1 (10k low-activity retail) -> Wave 2 (100k retail) -> Wave 3 (SME/overdrafts).
+    - State machine per cohort: `LEGACY_ACTIVE (epoch N)` -> `DRAIN_FREEZE (epoch N+1, returns 503 Retry-After)` -> balance snapshot & SHA-256 parity check -> `MODERN_ACTIVE (epoch N+2)`.
+    - Both `CORE-LEG` and `CORE-MOD` maintain a local ownership fence table; any write arriving with an outdated epoch or wrong owner fails closed with `HTTP 409 STALE_OWNER`.
+
+    **3. Cross-Cohort Transfers**
+    - Legacy Customer A -> Modern Customer B posts `Debit Cust A / Credit Bridge_Leg` on `CORE-LEG` and `Debit Bridge_Mod / Credit Cust B` on `CORE-MOD` via an idempotent Saga orchestrator. Daily reconciliation verifies `Bridge_Leg + Bridge_Mod = 0`.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T510-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Anti-Corruption Layer"
+      prompt: "What is the primary architectural purpose of an Anti-Corruption Layer (ACL) during core banking modernization?"
+      options:
+        - "Translating between legacy formats/semantics and the clean target domain model so legacy quirks never pollute the new core"
+        - "Bypassing mTLS between microservices"
+        - "Replacing PostgreSQL ACID transactions with CSV files"
+        - "Encrypting CSS stylesheets"
+      correct_index: 0
+      explanation: "An ACL isolates the modern domain model from legacy schemas, status codes, and protocols."
+    - id: "T510-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Single-Writer Invariant"
+      prompt: "What does the 'Single-Writer Invariant' guarantee during a phased cohort migration?"
+      options:
+        - "Only one user can log into the mobile app at a time"
+        - "At any moment, each account has exactly one authoritative system of record accepting writes (either Legacy OR Modern, never both)"
+        - "PostgreSQL uses only one CPU core"
+        - "Only one developer can merge Git PRs"
+      correct_index: 1
+      explanation: "Single-writer ownership prevents split-ledger dual-write corruption."
+    - id: "T510-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Stale Cache Fencing"
+      prompt: "An API gateway pod holds a 60-second cached route pointing Cohort R-01 to LEGACY, but R-01 just flipped to MODERN. What stops a late write from corrupting LEGACY?"
+      options:
+        - "Hoping no customer makes a payment during that minute"
+        - "Manual email alerts"
+        - "Server-side ownership/epoch fencing inside LEGACY that rejects writes for migrated cohorts with HTTP 409"
+        - "Disabling cache entirely on static images"
+      correct_index: 2
+      explanation: "Server-side fencing guarantees safety even when edge caches lag."
+    - id: "T510-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Cross-Cohort Accounting"
+      prompt: "Customer A (on Legacy) transfers EUR 200 to Customer B (on Modern). How should double-entry integrity be preserved?"
+      options:
+        - "Debit Customer A on Legacy without any offsetting credit"
+        - "Disable foreign keys temporarily"
+        - "Copy all Legacy tables into Modern on every request"
+        - "Post offsetting entries through internal Bridge/Clearing accounts on each core via an idempotent Saga so each core sums to zero"
+      correct_index: 3
+      explanation: "Bridge clearing accounts keep both ledgers independently balanced and easily reconcilable."
+    - id: "T510-P05"
+      pool: "primary"
+      kind: "recall"
+      topic: "Strangler Fig Pattern"
+      prompt: "How does the Strangler Fig pattern reduce core banking migration risk?"
+      options:
+        - "It replaces legacy capabilities incrementally behind a routing facade rather than via a single big-bang cutover"
+        - "It deletes the legacy database before testing the new one"
+        - "It forces all customers to open new IBANs manually"
+        - "It removes all API gateways"
+      correct_index: 0
+      explanation: "Incremental cohort displacement limits blast radius and builds production confidence step by step."
+    - id: "T510-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Cohort Wave Ordering"
+      prompt: "Which customer cohort should be migrated FIRST in a core banking rollout?"
+      options:
+        - "Top 100 institutional treasury clients"
+        - "Internal staff test accounts and simple, low-risk retail cohorts"
+        - "All 400,000 accounts simultaneously on Friday at 17:00"
+        - "Accounts with active legal disputes"
+      correct_index: 1
+      explanation: "Start with internal staff and simple retail cohorts to validate operations with minimal blast radius."
+    - id: "T510-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Drain-Freeze Window"
+      prompt: "Why does the cohort migration state machine include a brief `DRAIN_FREEZE` state between `LEGACY_ACTIVE` and `MODERN_ACTIVE`?"
+      options:
+        - "To cool down server CPUs"
+        - "To recompile the kernel"
+        - "To let in-flight legacy transactions finish and capture an exact, quiescent balance snapshot before enabling Modern writes"
+        - "To clear browser cookies"
+      correct_index: 2
+      explanation: "Draining in-flight writes prevents missing tail transactions during balance snapshot handoff."
+    - id: "T510-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "ACL Domain Leakage"
+      prompt: "Developers copy a legacy COBOL 1-character status code (`'X'`) directly into the new PostgreSQL `accounts` table to 'save time'. What long-term problem does this create?"
+      options:
+        - "Faster queries"
+        - "Better DORA compliance"
+        - "Smaller WAL files"
+        - "Legacy semantic debt leaks into the new core, making future legacy decommissioning and onboarding painful"
+      correct_index: 3
+      explanation: "The ACL exists specifically to keep legacy encodings out of the clean target domain."
+    - id: "T510-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Dual-Write Race Condition"
+      prompt: "A team attempts active-active dual writes to both Legacy and Modern for the same account. Two simultaneous withdrawals pass balance checks on opposite cores. What occurred?"
+      options:
+        - "Split-ledger overdraft caused by violating the Single-Writer invariant"
+        - "Normal MVCC behavior"
+        - "Expected ACID serializability"
+        - "Healthy load balancing"
+      correct_index: 0
+      explanation: "Without a single authoritative writer per account, concurrent debits across two cores bypass balance checks."
+    - id: "T510-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command cleans up the `TOP-510` offline ACL and cohort routing lab?"
+      options:
+        - "rm -rf /opt/antigravity"
+        - "rm -rf /tmp/acl_cohort_lab"
+        - "rm -rf /etc/hosts"
+        - "shutdown -h now"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/acl_cohort_lab`."
+
+    - id: "T510-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Routing Epoch"
+      prompt: "What is the role of a monotonic `epoch` number in cohort routing?"
+      options:
+        - "Measuring CPU temperature"
+        - "Setting JWT expiry to 1970"
+        - "Acting as a fencing token so cores reject stale writes issued under an older ownership state"
+        - "Formatting currency symbols"
+      correct_index: 2
+      explanation: "Monotonic epochs prevent out-of-order retries from mutating a core that no longer owns the cohort."
+    - id: "T510-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Packed Decimal Translation"
+      prompt: "How should an ACL convert a legacy packed-decimal currency amount (e.g., `1250.50 EUR`) for a modern PostgreSQL ledger?"
+      options:
+        - "IEEE-754 FLOAT"
+        - "Free-text VARCHAR with spaces"
+        - "Rounded to nearest EUR 10"
+        - "Exact BIGINT minor units (125050 cents) paired with explicit ISO 4217 currency code"
+      correct_index: 3
+      explanation: "Exact minor-unit integers eliminate floating-point rounding drift across the ACL."
+    - id: "T510-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "HTTP Status During Drain"
+      prompt: "What HTTP status code should the cohort router return for writes arriving during a brief 30-second `DRAIN_FREEZE` cutover window?"
+      options:
+        - "HTTP 503 Service Unavailable with `Retry-After` header so idempotent clients retry cleanly after flip"
+        - "HTTP 200 OK while silently dropping the payment"
+        - "HTTP 404 Not Found"
+        - "HTTP 301 Moved Permanently"
+      correct_index: 0
+      explanation: "503 with Retry-After signals transient unavailability without losing or duplicating payments."
+    - id: "T510-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Deterministic Cohort Assignment"
+      prompt: "Why must cohort assignment be stored explicitly in a durable routing registry rather than computed purely from a random number per request?"
+      options:
+        - "Random numbers are slow in Python"
+        - "Every request for an account must deterministically resolve to its single authoritative core across all gateway nodes"
+        - "PostgreSQL cannot store strings"
+        - "TLS requires static routes"
+      correct_index: 1
+      explanation: "Deterministic durable ownership ensures consistent routing across all stateless edge nodes."
+    - id: "T510-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "Bridge Reconciliation"
+      prompt: "At end of day during coexistence, what should the net sum of `BRIDGE_CLEARING_LEG + BRIDGE_CLEARING_MOD` equal (excluding documented in-flight timing items)?"
+      options:
+        - "EUR 1,000,000"
+        - "Total customer deposits"
+        - "Exactly zero"
+        - "Total daily TPS"
+      correct_index: 2
+      explanation: "Every cross-cohort transfer credits one bridge account and debits its mirror by the exact same minor units."
+    - id: "T510-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ACL Placement"
+      prompt: "Where should the Anti-Corruption Layer live architecturally?"
+      options:
+        - "Inside the retail mobile app JavaScript bundle"
+        - "Directly inside PostgreSQL C extensions"
+        - "In the end-user's browser cookies"
+        - "As a dedicated backend boundary/adapter service between the modern domain and the legacy core"
+      correct_index: 3
+      explanation: "Centralizing the ACL on the backend keeps translation testable, versioned, and removable once legacy retires."
+    - id: "T510-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Joint Account Cohorting"
+      prompt: "Customer A has a current account and a linked overdraft facility that share real-time credit-limit checks. How should they be cohorted?"
+      options:
+        - "Place tightly coupled accounts/facilities in the same migration cohort so atomic credit checks stay local to one core"
+        - "Migrate the overdraft 6 months before the current account"
+        - "Split them randomly"
+        - "Delete the overdraft"
+      correct_index: 0
+      explanation: "Cohort boundaries should follow transactional consistency boundaries (aggregate roots)."
+    - id: "T510-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Fenced Rejection Spike"
+      prompt: "Ten minutes after migrating Cohort R-02 to Modern, `409 FENCED_STALE_WRITER` spikes on Legacy from one batch-payment worker. Root cause?"
+      options:
+        - "The modern core crashed"
+        - "That batch worker bypassed the cohort router or kept a stale routing table snapshot"
+        - "Disk checksums failed"
+        - "HSM key expired"
+      correct_index: 1
+      explanation: "Fencing did its job — it caught a rogue/stale caller trying to write to the retired owner."
+    - id: "T510-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Bridge Out-of-Balance"
+      prompt: "End-of-day reconciliation shows `BRIDGE_CLEARING_LEG` is EUR 500 higher than `BRIDGE_CLEARING_MOD`. First check?"
+      options:
+        - "Restart both databases"
+        - "Manually delete EUR 500 from Legacy"
+        - "Inspect the Saga orchestrator's pending/failed cross-cohort transfers and outbox queue for a half-completed leg"
+        - "Change the currency to USD"
+      correct_index: 2
+      explanation: "A bridge mismatch immediately pinpoints an incomplete or stuck cross-cohort Saga step."
+    - id: "T510-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "ACL Retirement"
+      prompt: "Once 100% of cohorts have migrated to `CORE-MOD` and `CORE-LEG` is decommissioned, what happens to the ACL?"
+      options:
+        - "It must run forever"
+        - "It becomes the primary ledger"
+        - "It replaces the firewall"
+        - "It is cleanly retired and deleted without touching `CORE-MOD` business logic"
+      correct_index: 3
+      explanation: "Because legacy concepts were isolated inside the ACL, retiring it leaves the modern core spotless."

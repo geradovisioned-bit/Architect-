@@ -1,0 +1,436 @@
+schema_version: "1.0"
+id: "TOP-405"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-BROWN"
+module: "Resilience"
+title: "Timeouts, Exponential Backoff w/ Jitter, Circuit Breakers & Bulkheads"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Prevent cascading failures and retry storms in banking microservice meshes by combining **bounded timeouts**, **exponential backoff with full jitter**, **idempotent retry budgets**, **circuit breakers**, and **bulkhead isolation**."
+  prerequisites:
+    - "Understanding of idempotency keys & transactional outbox (LES-102) and tail-latency observability (TOP-306)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline backoff/jitter, circuit-breaker, and bulkhead simulator)."
+  why_bank_cares: "One slow third-party sanctions or FX service can bring down an entire bank in seconds if callers wait forever (no timeout), share one thread pool (no bulkhead), and hammer the struggling dependency in lockstep every 1.000 seconds (**retry storm**). Under **EU DORA (2022/2554)** ICT resilience and **BCBS 239** operational continuity, Nordic Meridian Bank isolates every external and internal dependency with strict timeouts, jittered backoff, circuit breakers, and bulkheads."
+  concepts:
+    - heading: "1. Explicit Connect & Read Timeouts (Deadline Propagation)"
+      body: "Never leave HTTP or SQL client timeouts at 'infinite' (default in many SDKs). Set tight **connect** (e.g., 150 ms) and **read/overall** timeouts (e.g., 500 ms) derived from the caller's SLA budget, and propagate remaining deadlines downstream so work stops once the customer has already timed out."
+    - heading: "2. Exponential Backoff with Full Jitter (Stopping Retry Storms)"
+      body: "Fixed-interval retries synchronize thousands of failing callers into periodic spikes (**thundering herd**) that crush a recovering service. Instead, wait `random(0, min(cap, base * 2^attempt))` (**Full Jitter**), cap max attempts (e.g., 2–3), and **ONLY retry idempotent operations** (carrying an `Idempotency-Key` or safe `GET`)."
+    - heading: "3. Retry Budgets (Anti-Amplification)"
+      body: "If 3 stacked microservice hops each retry 3 times, one failure multiplies into `3^3 = 27x` load! Cap retries using a **retry budget** (e.g., retries may add at most +10% extra traffic) and retry primarily at the outermost edge or durable outbox worker."
+    - heading: "4. Circuit Breaker State Machine (Closed -> Open -> Half-Open)"
+      body: "A **Circuit Breaker** monitors downstream failure rate. When failures exceed a threshold (e.g., >= 50% over 20 calls), it trips **OPEN** and fails fast locally (0 ms wait) for a cooldown window (`30 s`), giving the dependency room to recover. After cooldown, it enters **HALF-OPEN**, sends a small probe (1–3 calls), and closes only if probes succeed."
+    - heading: "5. Bulkhead Isolation (Ship Compartments)"
+      body: "Named after watertight ship hulls, a **Bulkhead** assigns separate connection/thread pools and queues to each dependency (e.g., 20 max connections for FX Rates, 40 for Sanctions, 80 for Core Ledger). If FX Rates hangs, only its 20-slot pool fills — Core SEPA transfers keep running unaffected."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Surviving a Sanctions Service Brownout"
+    scenario: "At 11:15 UTC, an external Sanctions Screening vendor slows from 60 ms to 12 seconds per call while Nordic Meridian Bank processes 120 TPS of retail payments and balance inquiries."
+    steps:
+      - "Step 1: **Bulkhead** caps Sanctions calls to a dedicated 25-slot semaphore/pool — balance inquiries and internal account transfers use separate pools and stay at 30 ms p99."
+      - "Step 2: **Timeout** aborts hung Sanctions calls at 600 ms instead of waiting 12 seconds; idempotent retry uses **Full Jitter** (`random(0, 200ms)`) with max 1 fast retry."
+      - "Step 3: After 15 consecutive timeouts, the **Circuit Breaker** trips **OPEN** for 30 seconds — new payment requests fail fast into a safe `PENDING_SANCTIONS_REVIEW` queue instead of blocking API workers."
+      - "Step 4: At T+30s, the breaker enters **HALF-OPEN**, sends 2 probe calls; once the vendor recovers (`200 OK` in 70 ms), the breaker returns to **CLOSED** and the queue drains smoothly."
+  diagram_path: "diagrams/top-405-resilience-patterns.svg"
+  diagram_caption: "Figure 1: Four-layer defense against cascading outages — Bulkhead pool caps, bounded Timeouts, Exponential Backoff with Full Jitter, and a Closed/Open/Half-Open Circuit Breaker."
+  common_mistakes:
+    - "Retrying non-idempotent `POST /transfer` calls without an `Idempotency-Key`, causing duplicate payments during network blips."
+    - "Using fixed-delay retries (`sleep(1.0)`) without jitter, creating synchronized thundering-herd retry storms."
+    - "Stacking retries across multiple microservice hops (API Gateway -> Orchestrator -> Ledger), causing 27x–64x load amplification."
+    - "Sharing a single unbounded thread or HTTP connection pool across critical ledger calls and slow third-party APIs (no bulkhead)."
+    - "Setting a client timeout longer than the upstream load balancer timeout, wasting backend work for already-disconnected users."
+  key_terms:
+    - "TERM-EXPONENTIAL-BACKOFF"
+    - "TERM-CIRCUIT-BREAKER"
+    - "TERM-BULKHEAD"
+    - "TERM-RETRY-STORM"
+    - "TERM-IDEMPOTENCY-KEY"
+  summary:
+    - "Bound every network call with explicit connect/read **timeouts** and retry ONLY idempotent operations using **exponential backoff with full jitter**."
+    - "Use **Circuit Breakers** (`Closed -> Open -> Half-Open`) to fail fast during downstream outages and protect recovering dependencies."
+    - "Isolate each dependency inside its own **Bulkhead** (separate connection/thread pool) so one slow vendor cannot sink the entire bank."
+  sources:
+    - title: "AWS Architecture Blog — Timeouts, Retries, and Backoff with Jitter"
+      url: "https://aws.amazon.com/blogs/architecture/timeouts-retries-and-backoff-with-jitter/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Martin Fowler — CircuitBreaker Pattern"
+      url: "https://martinfowler.com/bliki/CircuitBreaker.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Michael Nygard — Release It! Stability Patterns (Timeouts, Circuit Breakers, Bulkheads)"
+      url: "https://pragprog.com/titles/mnee2/release-it-second-edition/"
+      status: "Verified"
+      cost: "Paid"
+
+lab_guide:
+  purpose: "Build a pure-Python offline resilience simulator inside `/tmp/resilience_patterns_lab` that demonstrates Full-Jitter exponential backoff spread, a working `CLOSED -> OPEN -> HALF_OPEN -> CLOSED` Circuit Breaker state machine, and Bulkhead pool isolation."
+  time_needed: "45 minutes (test full-jitter backoff + circuit breaker transitions + bulkhead isolation + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/resilience_patterns_lab`)."
+    software:
+      - "Python 3.11+ standard library (`random`, `time`, `json`, `pathlib`)"
+  isolation_warning: "Runs completely offline as an in-memory Python simulation inside `/tmp/resilience_patterns_lab` — never touches live APIs or network sockets."
+  setup:
+    - "Create `/tmp/resilience_patterns_lab`."
+  steps:
+    - step: 1
+      title: "Compare synchronized fixed backoff vs Exponential Backoff with Full Jitter"
+      command: |
+        mkdir -p /tmp/resilience_patterns_lab && python3 - <<'PY'
+        import random
+        random.seed(42)
+        base_ms, cap_ms = 100, 2000
+        def full_jitter(attempt):
+            ceiling = min(cap_ms, base_ms * (2 ** attempt))
+            return round(random.uniform(0, ceiling), 1)
+        for attempt in range(4):
+            delays = [full_jitter(attempt) for _ in range(5)]
+            print(f'ATTEMPT_{attempt}_FULL_JITTER_MS:', delays)
+        PY
+      expected_output: "Prints randomized full-jitter backoff delays spread across [0, min(cap, base*2^attempt)] for 5 concurrent callers (not yet run on your host)."
+    - step: 2
+      title: "Simulate a Circuit Breaker transitioning CLOSED -> OPEN -> HALF_OPEN -> CLOSED"
+      command: |
+        python3 - <<'PY'
+        class CircuitBreaker:
+            def __init__(self, fail_threshold=3):
+                self.state = 'CLOSED'
+                self.failures = 0
+                self.fail_threshold = fail_threshold
+            def call(self, healthy: bool):
+                if self.state == 'OPEN':
+                    return 'FAIL_FAST_OPEN'
+                if healthy:
+                    self.failures = 0
+                    self.state = 'CLOSED'
+                    return '200_OK'
+                self.failures += 1
+                if self.failures >= self.fail_threshold:
+                    self.state = 'OPEN'
+                return '503_ERROR'
+            def cooldown_elapsed(self):
+                if self.state == 'OPEN':
+                    self.state = 'HALF_OPEN'
+        cb = CircuitBreaker(fail_threshold=3)
+        for i in range(4):
+            print(f'CALL_{i+1}:', cb.call(False), 'STATE:', cb.state)
+        cb.cooldown_elapsed()
+        print('AFTER_COOLDOWN STATE:', cb.state)
+        print('PROBE_CALL:', cb.call(True), 'STATE:', cb.state)
+        PY
+      expected_output: "Prints 3 errors tripping state to OPEN, call 4 returning FAIL_FAST_OPEN, cooldown entering HALF_OPEN, and probe restoring CLOSED (not yet run on your host)."
+    - step: 3
+      title: "Verify Bulkhead pool isolation keeps Core Ledger running when FX pool saturates"
+      command: |
+        python3 - <<'PY'
+        pools = {'fx_vendor': {'max': 3, 'in_use': 3}, 'core_ledger': {'max': 10, 'in_use': 2}}
+        def try_acquire(pool_name):
+            p = pools[pool_name]
+            if p['in_use'] >= p['max']:
+                return f'{pool_name}: REJECTED_BULKHEAD_FULL (503 fast fail)'
+            p['in_use'] += 1
+            return f'{pool_name}: ACQUIRED ({p["in_use"]}/{p["max"]})'
+        print(try_acquire('fx_vendor'))
+        print(try_acquire('core_ledger'))
+        PY
+      expected_output: "Prints 'fx_vendor: REJECTED_BULKHEAD_FULL (503 fast fail)' while 'core_ledger: ACQUIRED (3/10)' succeeds cleanly (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/resilience_patterns_lab"
+    expected_output: "Confirms /tmp/resilience_patterns_lab exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/resilience_patterns_lab"
+    note: "Deletes only the disposable /tmp/resilience_patterns_lab directory."
+  injected_fault:
+    title: "Multi-Hop Unjittered Retries Trigger 27x Retry Storm"
+    broken_snippet: |
+      # Every hop (Gateway -> PaymentService -> LedgerClient) retries 3x with fixed 1s sleep:
+      for attempt in range(3):
+          resp = call_downstream(timeout=30)
+          if resp.ok: break
+          time.sleep(1.0)
+    symptom: "A brief 2-second PostgreSQL failover causes Gateway (3x) -> PaymentService (3x) -> LedgerClient (3x) to generate 27x load all hitting simultaneously every 1.0 seconds, keeping the newly promoted primary pinned at 100% CPU for 20 minutes."
+    diagnosis_prompt: "What three anti-patterns inside this snippet turned a 2-second blip into a 20-minute outage?"
+    fix: "(1) Remove nested multi-hop retries (retry at ONE controlled layer with a 10% retry budget), (2) tighten the 30 s timeout to match the SLA budget (e.g., 500 ms), and (3) replace fixed `sleep(1.0)` with **Exponential Backoff + Full Jitter** plus a **Circuit Breaker**."
+
+practical:
+  title: "Resilience Control Blueprint for Payment Service Dependencies (Nordic Meridian Bank)"
+  brief: "Design the client-side resilience profile for Nordic Meridian Bank's `sepa-pay-api` (overall SLA: p99 < 800 ms) calling three downstream dependencies: (1) Core Ledger PostgreSQL, (2) External Sanctions Screening API, and (3) Non-critical Marketing Offers API. Specify exact timeouts, retry/jitter rules, circuit-breaker thresholds, bulkhead pool sizes, and fallback behavior."
+  constraints:
+    - "No duplicate payment debits may ever occur due to retries."
+    - "A complete outage of Marketing Offers must have ZERO latency or availability impact on SEPA payments."
+    - "Must prevent multi-hop retry amplification."
+  deliverables:
+    - "Per-dependency resilience configuration table (timeout, retry/jitter, circuit breaker, bulkhead, fallback)."
+    - "Retry-safety & idempotency rule."
+    - "Circuit-breaker observability metrics & alert list."
+  rubric:
+    - criterion: "Sets realistic SLA-aligned connect/read timeouts and isolated bulkhead pools for all three dependencies"
+      points: 30
+    - criterion: "Applies Exponential Backoff with Full Jitter, retry-budget cap, and strict idempotency-key enforcement"
+      points: 25
+    - criterion: "Defines Circuit Breaker Open/Half-Open thresholds and safe business fallbacks (e.g., fail-open empty list for Marketing vs queue/fail-closed for Sanctions)"
+      points: 25
+    - criterion: "Prevents multi-hop retry amplification and specifies breaker/bulkhead observability metrics"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Per-Dependency Resilience Table (Overall API Budget: 800 ms)**
+    - **Core Ledger DB:** Timeout `250 ms`, Bulkhead `80 conns`, Retry `max 1` ONLY on `SQLSTATE 40001` or idempotent key with Full Jitter (`0–40 ms`), Circuit Breaker trips at `50%` over 20 calls (cooldown `10s`), Fallback: fail-closed `503`.
+    - **Sanctions Screening API:** Timeout `100 ms connect / 350 ms read`, Bulkhead `25 slots`, Retry `max 1` with Full Jitter (`0–80 ms`) + `Idempotency-Key`, Circuit Breaker opens at `40%` errors over 20 calls (cooldown `30s`, 2 half-open probes), Fallback: route payment safely to `PENDING_SANCTIONS_REVIEW` queue (never skip screening!).
+    - **Marketing Offers API:** Timeout `50 ms connect / 100 ms read`, Bulkhead `10 slots`, **0 retries**, Circuit Breaker opens at `25%` errors (cooldown `60s`), Fallback: fail-open return `[]` immediately (zero impact on payments).
+
+    **2. Anti-Amplification & Observability**
+    Disable automatic retries at intermediate proxies (retry at ONE layer with a `<=10%` retry budget). Emit `circuit_breaker_state{dep}`, `bulkhead_rejected_total{dep}`, and `retry_attempts_total{dep}` metrics to dashboards and alerts.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T405-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Full Jitter Purpose"
+      prompt: "Why do resilient banking clients add **random jitter** to exponential backoff delays?"
+      options:
+        - "To spread out retry attempts over time and prevent thousands of callers from hammering a recovering service in synchronized waves (retry storm)"
+        - "To make requests slower during normal traffic"
+        - "To replace TLS encryption"
+        - "To increase database lock contention"
+      correct_index: 0
+      explanation: "Jitter desynchronizes retries so recovering dependencies aren't knocked back down."
+    - id: "T405-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Circuit Breaker States"
+      prompt: "What are the three standard states of a **Circuit Breaker**?"
+      options:
+        - "Primary, Standby, Witness"
+        - "Closed (normal), Open (fail fast), and Half-Open (probing recovery)"
+        - "Pending, Settled, Reversed"
+        - "Read, Write, Execute"
+      correct_index: 1
+      explanation: "Closed allows traffic, Open fails fast during cooldown, and Half-Open tests recovery with limited probes."
+    - id: "T405-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Bulkhead Isolation"
+      prompt: "A bank's Marketing Offers microservice hangs for 30 seconds per call, and suddenly SEPA Transfers also stop responding because both share one 100-thread pool. Which pattern directly prevents this?"
+      options:
+        - "Longer timeouts"
+        - "Disabling TLS"
+        - "Bulkhead isolation — giving Marketing Offers its own small capped pool (e.g., 10 threads) separate from Core Payments"
+        - "Adding 10 more retries"
+      correct_index: 2
+      explanation: "Bulkheads contain resource exhaustion to the failing dependency's compartment."
+    - id: "T405-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Retry Idempotency Safety"
+      prompt: "Before enabling automatic client retries on `POST /sepa-transfers`, what prerequisite MUST be in place?"
+      options:
+        - "Fixed 1-second sleep"
+        - "Disabling SQL transactions"
+        - "Removing timeouts"
+        - "Mandatory `Idempotency-Key` enforcement on the server so retried requests cannot debit the customer twice"
+      correct_index: 3
+      explanation: "Retrying a non-idempotent money-moving POST creates duplicate debits."
+    - id: "T405-P05"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Retry Amplification"
+      prompt: "Gateway retries 3x, Payment Orchestrator retries 3x, and Ledger Client retries 3x. How many backend calls can a single user request trigger during a brownout?"
+      options:
+        - "Up to 27 calls (`3 * 3 * 3`), creating a massive self-inflicted DDoS"
+        - "Exactly 3 calls"
+        - "Exactly 9 calls"
+        - "1 call"
+      correct_index: 0
+      explanation: "Stacked retries multiply exponentially; retry at one controlled layer with a retry budget."
+    - id: "T405-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Sanctions Fallback"
+      prompt: "When the Circuit Breaker for the mandatory Sanctions Screening API trips **OPEN**, what is the safe banking fallback?"
+      options:
+        - "Skip sanctions screening and send the money immediately"
+        - "Fail closed / route the payment into a durable `PENDING_SANCTIONS_REVIEW` queue until screening recovers"
+        - "Crash the API server"
+        - "Return HTTP 200 and silently drop the transfer"
+      correct_index: 1
+      explanation: "Regulatory controls like Sanctions Screening must fail closed or queue safely — never bypass."
+    - id: "T405-P07"
+      pool: "primary"
+      kind: "recall"
+      topic: "Full Jitter Formula"
+      prompt: "Which formula represents **Exponential Backoff with Full Jitter**?"
+      options:
+        - "`delay = 1000ms` (constant)"
+        - "`delay = base * attempt`"
+        - "`delay = random(0, min(cap, base * 2^attempt))`"
+        - "`delay = timeout * 10`"
+      correct_index: 2
+      explanation: "Full Jitter uniformly randomizes between 0 and the capped exponential ceiling."
+    - id: "T405-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Infinite Timeout Bug"
+      prompt: "An HTTP client library defaults to `timeout=None` (infinite). When a firewall silently drops packets to an external vendor, what happens to the payment API?"
+      options:
+        - "Requests fail in 1 ms"
+        - "The circuit breaker closes"
+        - "CPU drops to 0% and traffic speeds up"
+        - "Worker threads/sockets hang indefinitely until the entire service pool is exhausted and stops serving all customers"
+      correct_index: 3
+      explanation: "Always configure explicit connect and read timeouts on every network client."
+    - id: "T405-P09"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Non-Critical Fail-Open"
+      prompt: "The Circuit Breaker for a non-critical Marketing Banner service trips OPEN during peak payroll hour. Best fallback?"
+      options:
+        - "Fail open immediately by returning an empty banner list `[]` so retail banking logins and transfers continue unaffected"
+        - "Block all customer logins until Marketing recovers"
+        - "Retry 20 times per request"
+        - "Fail over the core database"
+      correct_index: 0
+      explanation: "Non-critical dependencies should degrade gracefully (fail open) with zero impact on core banking."
+    - id: "T405-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-405` resilience patterns lab directory?"
+      options:
+        - "rm -rf /etc/systemd"
+        - "rm -rf /tmp/resilience_patterns_lab"
+        - "rm -rf /var/lib/postgresql"
+        - "killall python3"
+      correct_index: 1
+      explanation: "Remove only `/tmp/resilience_patterns_lab`."
+
+    - id: "T405-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Retry Storm Meaning"
+      prompt: "What is a **Retry Storm** (Thundering Herd)?"
+      options:
+        - "A flood of synchronized retry requests from many clients that overwhelms an already struggling or recovering backend"
+        - "A scheduled backup job"
+        - "A DNS zone transfer"
+        - "A TLS 1.3 handshake"
+      correct_index: 0
+      explanation: "Exponential backoff with full jitter and retry budgets prevent retry storms."
+    - id: "T405-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Half-Open State"
+      prompt: "What happens when a Circuit Breaker enters the **HALF-OPEN** state after its cooldown timer expires?"
+      options:
+        - "It permanently rejects all traffic forever"
+        - "It lets a small number of probe requests through to test if the downstream dependency has recovered before returning to CLOSED"
+        - "It deletes the connection pool"
+        - "It disables timeouts"
+      correct_index: 1
+      explanation: "Half-Open cautiously verifies recovery before restoring full traffic."
+    - id: "T405-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Deadline Propagation"
+      prompt: "The public API Gateway has an `800 ms` timeout. After `650 ms` spent in auth and validation, `sepa-pay-api` calls a downstream service. What timeout should it pass?"
+      options:
+        - "30 seconds"
+        - "Infinite"
+        - "The remaining deadline (~150 ms) — or abort immediately if insufficient budget remains — so downstream doesn't do wasted work"
+        - "800 ms + 5 seconds"
+      correct_index: 2
+      explanation: "Deadline propagation prevents zombie downstream work after the caller has already timed out."
+    - id: "T405-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Retry Budget"
+      prompt: "What does a **10% Retry Budget** enforce on a client service?"
+      options:
+        - "10% of payments are randomly dropped"
+        - "Only 10% of users can log in"
+        - "Timeouts are reduced by 10%"
+        - "Total outgoing retry attempts may not exceed 10% of normal request volume, capping load amplification during widespread failures"
+      correct_index: 3
+      explanation: "Retry budgets mathematically bound amplification during outages."
+    - id: "T405-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Retrying HTTP 400"
+      prompt: "A client retries `HTTP 400 Bad Request` and `HTTP 401 Unauthorized` errors 3 times with backoff. Why is this wasteful?"
+      options:
+        - "4xx client/auth errors are deterministic and will fail identically on retry — only retry transient errors like `503`, `429`, or network timeouts"
+        - "HTTP 400 takes too long to parse"
+        - "Backoff only works on 200 OK"
+        - "It breaks SHA-256"
+      correct_index: 0
+      explanation: "Retry only transient faults (`502`/`503`/`504`/`429`/timeout), never deterministic `400`/`401`/`403`."
+    - id: "T405-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "Bulkhead Analogy"
+      prompt: "Why is the **Bulkhead** pattern named after ship construction?"
+      options:
+        - "Ships use PostgreSQL"
+        - "Watertight compartments prevent a hull breach in one section from flooding and sinking the entire ship"
+        - "Ships have no timeouts"
+        - "It refers to container shipping manifests"
+      correct_index: 1
+      explanation: "Isolated pools contain failure to one compartment instead of sinking the whole service."
+    - id: "T405-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Connect vs Read Timeout"
+      prompt: "Why configure a short **connect timeout** (e.g., 150 ms) separately from a **read timeout** (e.g., 500 ms)?"
+      options:
+        - "TCP cannot connect in under 150 ms"
+        - "Read timeouts are optional"
+        - "A dead or firewalled host fails fast in 150 ms during TCP/TLS setup while healthy slow queries still get 500 ms to reply"
+        - "It disables DNS"
+      correct_index: 2
+      explanation: "Separate connect and read timeouts detect unreachable hosts far faster."
+    - id: "T405-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Circuit Breaker Flapping"
+      prompt: "A Circuit Breaker has `min_samples = 1` and trips OPEN on a single stray network packet drop. How do you fix this overly sensitive breaker?"
+      options:
+        - "Remove the circuit breaker completely"
+        - "Set cooldown to 10 hours"
+        - "Turn off logging"
+        - "Require a minimum rolling request volume (e.g., `>= 20` calls) and a failure-rate threshold (e.g., `>= 50%`) before tripping OPEN"
+      correct_index: 3
+      explanation: "Minimum volume thresholds prevent isolated single-request blips from tripping the breaker."
+    - id: "T405-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Observing Resilience Controls"
+      prompt: "Which metric tells SRE immediately that a downstream vendor outage has triggered local protection?"
+      options:
+        - "`circuit_breaker_state{dependency=\"sanctions\"} == 1` (OPEN) and spikes in `bulkhead_rejected_total`"
+        - "Total disk size in GB"
+        - "Git commit count"
+        - "SSL certificate serial number"
+      correct_index: 0
+      explanation: "Instrumenting breaker state transitions and bulkhead rejections makes degraded mode immediately visible."
+    - id: "T405-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Timeout Inversion"
+      prompt: "An API Gateway times out at `500 ms`, while the backend service calling PostgreSQL has a `5,000 ms` SQL timeout. What problem does this timeout inversion cause?"
+      options:
+        - "SQL queries finish 10x faster"
+        - "The gateway already returned 504 to the user at 500 ms, yet PostgreSQL keeps burning CPU and holding locks for 4.5 wasted seconds"
+        - "PostgreSQL switches to SERIALIZABLE"
+        - "Nothing — longer inner timeouts are always better"
+      correct_index: 1
+      explanation: "Inner timeouts must always be strictly shorter than outer caller timeouts."

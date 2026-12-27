@@ -1,0 +1,427 @@
+schema_version: "1.0"
+id: "TOP-508"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "FinOps"
+title: "On-Prem Hardware, DR, Power/Cooling & 24x7 Labor Modeling"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Build a defensible 5-year **Total Cost of Ownership (TCO)** model for on-premises banking infrastructure — incorporating primary + DR hardware amortization, **PUE** power/cooling multipliers, rack/network/HSM costs, and **24x7 follow-the-sun / rotating shift SRE labor** — to compare fairly against public cloud."
+  prerequisites:
+    - "Understanding of PostgreSQL HA/DR topologies (TOP-207), HSM custody (TOP-112), and basic capital vs operating expenditure."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline 5-year TCO and shift-FTE calculator lab)."
+  why_bank_cares: "Banks routinely miscalculate on-prem vs cloud business cases by comparing raw server sticker prices against fully managed cloud bills — forgetting **DR duplication (2x–2.5x)**, **PUE power/cooling**, **5-year hardware refresh**, **network/HSM licensing**, and **the ~5 FTEs required per 24x7 on-call seat**. Bad FinOps models get shredded in CFO and ARB reviews."
+  concepts:
+    - heading: "1. Full-Stack CapEx vs OpEx & Hardware Refresh Cycles"
+      body: "On-premises **TCO** splits into **CapEx** (servers, NVMe SANs, ToR switches, FIPS 140-3 HSMs, perpetual licenses — amortized over a **3–5 year hardware refresh** cycle) and **OpEx** (colocation cage rent, power, cooling, vendor support contracts at 18–22% of list/year, and 24x7 engineering labor)."
+    - heading: "2. The DR Multiplier & Standby Capacity Tax"
+      body: "Core banking ledgers cannot run on a single site. Meeting **RPO = 0 / RTO <= 15 min** requires an active-passive or active-active **DR site** (plus a 3rd-site quorum witness), redundant WAN dark fiber, and identical HSM/backup capacity — effectively multiplying bare-metal compute and storage footprint by **2.0x to 2.5x** before staging and UAT environments."
+    - heading: "3. Power, Cooling & PUE (Power Usage Effectiveness)"
+      body: "Every watt drawn by IT servers requires additional facility power for chillers, UPS losses, and airflow. **PUE = Total Facility Power / IT Equipment Power** (typically **1.25–1.55** in modern Nordic colocation, up to **1.8+** in legacy bank basements). Annual energy cost = `(IT_kW * PUE * 8,760 hours * EUR/kWh)`."
+    - heading: "4. 24x7 Shift & On-Call Labor Modeling (~5 FTEs per Seat)"
+      body: "One year has **8,760 hours**. Accounting for statutory EU working hours (~1,650–1,750 productive hours/year after holidays, sick leave, and training), staffing a single **24x7 continuous seat** requires `8,760 / 1,700 ≈ 5.15 FTEs` (often modeled as **5.0–5.5 FTEs** including handover overlap and EU Working Time Directive rest rules). Under-counting labor is the #1 on-prem TCO distortion."
+    - heading: "5. Apples-to-Apples Cloud vs On-Prem Comparison"
+      body: "Compare on-prem TCO against **3-year Reserved / Savings Plan cloud pricing** (never on-demand list price), including cloud egress, KMS/CloudHSM, cross-AZ traffic, and FinOps governance overhead. Present sensitivity ranges (low/base/high utilization and energy price) to the CFO."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — 5-Year Core Ledger On-Prem TCO"
+    scenario: "Nordic Meridian Bank evaluates hosting its core PostgreSQL 17 payment ledger + Patroni HA + pgBackRest WORM archive in two Stockholm colocation cages (Primary + DR + 3rd-site witness) over 5 years."
+    steps:
+      - "Step 1: Size hardware CapEx — 6 dual-socket NVMe database servers (3 primary/staging, 3 DR), 2 FIPS 140-3 HSMs, redundant ToR switches, and backup appliances totaling **EUR 480,000** amortized over 5 years (**EUR 96k/yr**) plus 20% annual hardware support (**EUR 96k/yr**)."
+      - "Step 2: Model power & colocation — 18 kW IT load across both sites at **PUE 1.35** = 24.3 kW facility load (`24.3 * 8,760 = 212,868 kWh/yr` at EUR 0.14/kWh = **EUR 29.8k/yr**), plus 4 locked racks + dark fiber at **EUR 110k/yr**."
+      - "Step 3: Model 24x7 SRE/DBA labor — 1 dedicated 24x7 on-call rotation requires **5.2 FTEs** (or shared 40% allocation of a 6-person platform team = 2.4 FTEs) at EUR 135k fully loaded/FTE = **EUR 324k/yr** (shared) or **EUR 702k/yr** (dedicated)."
+      - "Step 4: Sum 5-year TCO (**EUR 3.28M** shared-SRE or **EUR 5.17M** dedicated) and compare against 3-year Reserved cloud equivalents including cross-AZ transfer and CloudHSM before ARB approval."
+  diagram_path: "diagrams/top-508-onprem-tco-labor.svg"
+  diagram_caption: "Figure 1: Complete 5-year on-premises banking TCO stack showing CapEx refresh, DR 2.2x multiplier, PUE power/cooling, and 24x7 shift FTE labor modeling."
+  common_mistakes:
+    - "Comparing raw server purchase price against fully managed cloud pricing while omitting DR duplication, racks, and support renewals."
+    - "Using PUE = 1.0 (ignoring cooling, UPS, and transformer overhead) when calculating datacenter electricity costs."
+    - "Assuming 3 FTEs can legally and sustainably staff a 24x7x365 rotation under EU Working Time Directive limits."
+    - "Forgetting 3–5 year hardware refresh CapEx cliffs and end-of-life support surcharges in Year 4–5."
+    - "Comparing on-prem 5-year committed CapEx against unoptimized cloud On-Demand rates instead of 3-year Reserved / Committed Use discounts."
+  key_terms:
+    - "TERM-TCO"
+    - "TERM-PUE"
+    - "TERM-ERLANG-SHIFT"
+    - "TERM-HARDWARE-REFRESH"
+    - "TERM-RTO"
+  summary:
+    - "True on-premises TCO must combine amortized CapEx (3–5 yr refresh), 2x+ DR duplication, vendor maintenance, colocation, PUE-adjusted energy, and 24x7 labor."
+    - "Staffing one 24x7 seat under EU labor rules requires ~5.0–5.5 FTEs (8,760 hrs/yr divided by ~1,700 productive hrs/FTE)."
+    - "Always benchmark on-prem TCO against 3-year Reserved cloud pricing plus egress/HSM fees with CFO sensitivity bands."
+  sources:
+    - title: "Uptime Institute — Global Data Center Survey & PUE Methodology"
+      url: "https://uptimeinstitute.com/resources/research-and-reports"
+      status: "Verified"
+      cost: "Free"
+    - title: "FinOps Foundation — Cloud vs On-Premises TCO & Unit Economics Framework"
+      url: "https://www.finops.org/framework/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python 5-year on-premises TCO, PUE energy, and 24x7 shift-FTE sensitivity calculator inside `/tmp/onprem_tco_lab`."
+  time_needed: "45 minutes (CapEx/DR amortization + PUE power model + 24x7 FTE math + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/onprem_tco_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `math`)"
+  isolation_warning: "Runs completely offline with synthetic banking infrastructure figures in `/tmp/onprem_tco_lab` — never touches live billing or host settings."
+  setup:
+    - "Create `/tmp/onprem_tco_lab`."
+  steps:
+    - step: 1
+      title: "Calculate 5-year CapEx, DR multiplier, and annual support overhead"
+      command: |
+        mkdir -p /tmp/onprem_tco_lab && python3 - <<'PY'
+        primary_hw_eur = 220_000
+        dr_multiplier = 2.15  # Primary + DR + 3rd-site witness
+        total_capex = primary_hw_eur * dr_multiplier
+        refresh_years = 5
+        annual_amort = total_capex / refresh_years
+        annual_support = total_capex * 0.20
+        print(f"TOTAL_CAPEX_EUR: {total_capex:,.0f}")
+        print(f"ANNUAL_AMORT_EUR: {annual_amort:,.0f}")
+        print(f"ANNUAL_SUPPORT_EUR: {annual_support:,.0f}")
+        PY
+      expected_output: "Prints TOTAL_CAPEX_EUR: 473,000, ANNUAL_AMORT_EUR: 94,600, and ANNUAL_SUPPORT_EUR: 94,600 (not yet run on your host)."
+    - step: 2
+      title: "Model PUE-adjusted power/cooling cost across energy-price scenarios"
+      command: |
+        python3 - <<'PY'
+        it_kw = 18.0
+        hours_per_year = 8760
+        for label, pue, eur_per_kwh in [("Nordic-Modern", 1.30, 0.12), ("Base-Colo", 1.45, 0.16), ("Legacy-Room", 1.85, 0.22)]:
+            facility_kwh = it_kw * pue * hours_per_year
+            annual_eur = facility_kwh * eur_per_kwh
+            print(f"{label}: PUE={pue} Facility_kWh={facility_kwh:,.0f} Annual_EUR={annual_eur:,.0f}")
+        PY
+      expected_output: "Prints annual facility kWh and EUR cost for Nordic-Modern, Base-Colo, and Legacy-Room PUE scenarios (not yet run on your host)."
+    - step: 3
+      title: "Calculate 24x7 shift FTE headcount and 5-year full TCO summary"
+      command: |
+        python3 - <<'PY'
+        import json, math, pathlib
+        hours_per_year = 8760
+        productive_hours_per_fte = 1700  # EU statutory net hours after leave/training
+        handover_overhead = 1.05
+        ftes_per_seat = (hours_per_year / productive_hours_per_fte) * handover_overhead
+        fte_cost_eur = 135_000
+        annual_labor = math.ceil(ftes_per_seat * 10) / 10 * fte_cost_eur
+        summary = {
+            "ftes_per_24x7_seat": round(ftes_per_seat, 2),
+            "annual_labor_eur": round(annual_labor, 2),
+            "five_year_labor_eur": round(annual_labor * 5, 2),
+        }
+        out = pathlib.Path("/tmp/onprem_tco_lab/tco_labor.json")
+        out.write_text(json.dumps(summary, indent=2))
+        print(out.read_text())
+        PY
+      expected_output: "Prints JSON showing ~5.41 FTEs per 24x7 seat and 5-year labor total written to /tmp/onprem_tco_lab/tco_labor.json (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/onprem_tco_lab/tco_labor.json"
+    expected_output: "Confirms /tmp/onprem_tco_lab/tco_labor.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/onprem_tco_lab"
+    note: "Deletes only the disposable /tmp/onprem_tco_lab directory."
+  injected_fault:
+    title: "The 'Free Hardware & 3-Person 24x7' TCO Mirage"
+    broken_snippet: |
+      # Business case submitted to CFO:
+      server_capex_eur: 180000     # Primary site only (DR omitted)
+      pue_multiplier: 1.0          # Cooling & UPS omitted
+      sre_ftes_for_24x7: 3.0       # Violates EU working-time & leave limits
+      cloud_baseline: "On-Demand"  # No 3-yr Reserved / Savings Plan applied
+    symptom: "On-prem appears 65% cheaper than cloud on paper, but actual Year-2 spend overflows by 2.4x due to emergency DR procurement, colocation power overages, and SRE burnout/attrition."
+    diagnosis_prompt: "Identify all four modeling distortions in this TCO sheet and specify the corrected banking FinOps assumptions."
+    fix: "Add full DR + witness CapEx (2.1–2.5x), apply realistic colocation PUE (1.3–1.6), staff 24x7 rotations at 5.0–5.5 FTEs/seat (or documented shared-pool allocation), and benchmark against 3-year Reserved cloud pricing."
+
+practical:
+  title: "5-Year On-Prem vs Cloud TCO Model for Nordic Meridian Bank Core Payments"
+  brief: "Produce a CFO-ready 5-year **TCO & Labor Model** comparing (A) Dual-Site On-Premises Colocation (Stockholm + Gothenburg DR + 3rd-site witness) versus (B) EU Sovereign/Public Cloud (3-year Reserved) for Nordic Meridian Bank's core payment ledger. Include CapEx amortization, DR multiplier, PUE energy math, 24x7 SRE FTE sizing, and a sensitivity table."
+  constraints:
+    - "Must include 20% annual hardware maintenance and a Year-5 refresh reserve."
+    - "Must enforce EU Working Time Directive FTE sizing (>= 5.0 FTEs per dedicated 24x7 seat, or explicitly justified shared-platform allocation)."
+    - "Must benchmark cloud using 3-year Reserved/Savings Plan rates plus cross-AZ network, CloudHSM, and egress costs."
+  deliverables:
+    - "Line-item 5-year TCO breakdown table (CapEx, Maintenance, Colo/Power/PUE, Network/HSM, 24x7 Labor)."
+    - "Apples-to-apples cloud comparison table with explicit assumptions."
+    - "Sensitivity analysis (Energy +30%, Utilization 40% vs 80%, Labor +/- 15%) and ARB recommendation."
+  rubric:
+    - criterion: "Complete CapEx amortization (3–5 yr refresh), DR 2x+ duplication, and annual hardware/HSM support"
+      points: 25
+    - criterion: "Accurate PUE power/cooling calculation (IT kW * PUE * 8,760 * EUR/kWh) and colocation/WAN costs"
+      points: 20
+    - criterion: "Defensible 24x7 FTE labor math (8,760 hrs / ~1,700 productive hrs/FTE + handover)"
+      points: 25
+    - criterion: "Fair cloud comparison using 3-yr Reserved rates plus egress, cross-AZ, and HSM fees"
+      points: 15
+    - criterion: "CFO sensitivity matrix and clear risk-adjusted recommendation"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. 5-Year On-Premises TCO Breakdown (Dual-Site + Witness)**
+    - **Hardware CapEx (Primary + DR + Witness + 2x FIPS 140-3 HSMs):** EUR 500k (EUR 100k/yr amortized over 5 yrs).
+    - **Vendor Support & Licensing (20%/yr):** EUR 100k/yr (EUR 500k over 5 yrs).
+    - **Colocation, Dark Fiber & PUE Power:** 20 kW IT * 1.35 PUE * 8,760 h * EUR 0.14 = EUR 33.1k/yr power + EUR 115k/yr racks/WAN = EUR 148.1k/yr (EUR 740.5k over 5 yrs).
+    - **24x7 SRE/DBA Labor:** 5.2 FTEs/seat; sharing a 6-person platform SRE team at 45% allocation = 2.7 FTEs * EUR 135k = EUR 364.5k/yr (EUR 1.82M over 5 yrs).
+    - **Total 5-Year On-Prem TCO:** ~EUR 3.56M (or ~EUR 5.25M if dedicated 5.2 FTEs).
+
+    **2. Cloud Baseline (3-Year Reserved + FinOps)**
+    - Managed DB/compute (3-yr RI), multi-AZ synchronous replication, CloudHSM, WORM object storage, cross-AZ traffic, and 1.5 FTE Cloud/FinOps SRE: ~EUR 3.1M–3.8M over 5 yrs depending on burst profile and egress volume.
+
+    **3. Sensitivity & Recommendation**
+    - On-prem wins on steady, high-utilization (>70%), predictable workloads when SRE labor is amortized across multiple banking platforms.
+    - Cloud wins when workloads are spiky, require rapid elastic scaling, or when a single small team cannot absorb 5+ FTEs of dedicated 24x7 datacenter operations.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T508-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "PUE Formula"
+      prompt: "How is Power Usage Effectiveness (PUE) defined?"
+      options:
+        - "Total Facility Power divided by IT Equipment Power"
+        - "IT Equipment Power divided by Total Facility Power"
+        - "CPU cores divided by rack units"
+        - "Annual CapEx divided by FTE count"
+      correct_index: 0
+      explanation: "PUE = Total Facility Power / IT Equipment Power; a value of 1.35 means 35% overhead for cooling and electrical distribution."
+    - id: "T508-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "24x7 FTE Sizing"
+      prompt: "Approximately how many FTEs are required to staff a single continuous 24x7x365 operational seat under EU working-time rules (~1,700 productive hours/year/FTE)?"
+      options:
+        - "2.0 FTEs"
+        - "5.0 to 5.5 FTEs"
+        - "1.5 FTEs"
+        - "12.0 FTEs"
+      correct_index: 1
+      explanation: "8,760 hours/year divided by ~1,700 productive hours/FTE equals ~5.15 FTEs before handover overlap."
+    - id: "T508-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "PUE Energy Math"
+      prompt: "A bank's payment servers draw 10 kW of IT power in a colocation facility with PUE = 1.50. How much total facility power is billed?"
+      options:
+        - "6.7 kW"
+        - "10.0 kW"
+        - "15.0 kW"
+        - "25.0 kW"
+      correct_index: 2
+      explanation: "Total Facility Power = IT Load (10 kW) * PUE (1.50) = 15.0 kW."
+    - id: "T508-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "DR Multiplier"
+      prompt: "Why does a core banking on-prem TCO model typically apply a 2.0x–2.5x hardware multiplier over primary production sizing?"
+      options:
+        - "Servers always fail on Day 1"
+        - "PostgreSQL requires 2x CPU for SELECT queries"
+        - "Colocation racks only sell even numbers of cables"
+        - "To fund mirrored DR capacity, a 3rd-site quorum witness, redundant HSMs, and isolated pre-prod/restore testing"
+      correct_index: 3
+      explanation: "RPO=0/RTO<=15m banking resilience requires full standby DR capacity plus witness and verification environments."
+    - id: "T508-P05"
+      pool: "primary"
+      kind: "recall"
+      topic: "CapEx vs OpEx"
+      prompt: "Which item is typically classified as OpEx rather than CapEx in a 5-year on-prem banking TCO model?"
+      options:
+        - "Monthly colocation cage rent, electricity, and 24x7 SRE salaries"
+        - "Initial purchase of dual-socket NVMe database servers"
+        - "Initial purchase of FIPS 140-3 HSM appliances"
+        - "Initial purchase of Top-of-Rack switches"
+      correct_index: 0
+      explanation: "Recurring facility rent, utilities, support renewals, and staff salaries are OpEx."
+    - id: "T508-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Fair Cloud Benchmark"
+      prompt: "An infrastructure proposal compares a 5-year on-prem hardware purchase against public cloud On-Demand hourly list prices. What is wrong with this comparison?"
+      options:
+        - "On-Demand cloud is always cheaper than Reserved"
+        - "It is biased — a 5-year committed CapEx purchase should be compared against 3-year Reserved/Savings Plan cloud pricing"
+        - "Cloud providers do not offer multi-year discounts"
+        - "Hardware never depreciates"
+      correct_index: 1
+      explanation: "Apples-to-apples FinOps matches commitment duration (3-yr Reserved/CUD) on the cloud side."
+    - id: "T508-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Hardware Refresh Cliff"
+      prompt: "In Year 5 of an on-prem deployment, vendor support rates jump 35% and NVMe drives approach end-of-life. What budget line should have anticipated this?"
+      options:
+        - "Marketing budget"
+        - "Office catering"
+        - "Planned 3–5 year hardware refresh amortization and replacement CapEx reserve"
+        - "Zero-cost perpetual warranty"
+      correct_index: 2
+      explanation: "Hardware refresh cycles are recurring CapEx cliffs that must be amortized across the TCO horizon."
+    - id: "T508-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Labor Cost Distortion"
+      prompt: "A bank's small 4-person platform team proposes running a brand-new dedicated on-prem Kubernetes + PostgreSQL stack 24x7 without hiring. What is the primary risk?"
+      options:
+        - "Excessive spare capacity"
+        - "Too many HSMs"
+        - "Lower PUE"
+        - "Unsustainable on-call burnout, EU working-time violations, and single-person key-person failure during P1 outages"
+      correct_index: 3
+      explanation: "Under-staffing 24x7 rotations hides real labor cost and creates severe operational resilience risk."
+    - id: "T508-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Hidden Cloud Costs"
+      prompt: "When modeling the cloud alternative for a synchronous multi-AZ payment ledger, which recurring line item is most frequently omitted by beginners?"
+      options:
+        - "Cross-AZ replication network transfer fees, CloudHSM hourly fees, and backup/egress charges"
+        - "Keyboard replacements"
+        - "Raised-floor tile cleaning"
+        - "Diesel generator fuel"
+      correct_index: 0
+      explanation: "High-write synchronous databases generate substantial cross-AZ network and HSM/KMS costs in public cloud."
+    - id: "T508-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-508` offline TCO calculator workspace?"
+      options:
+        - "rm -rf /etc/systemd"
+        - "rm -rf /tmp/onprem_tco_lab"
+        - "rm -rf /home"
+        - "reboot"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/onprem_tco_lab`."
+
+    - id: "T508-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Hours in a Year"
+      prompt: "How many hours are in a standard non-leap year for continuous 24x7 power and shift modeling?"
+      options:
+        - "2,080 hours"
+        - "4,380 hours"
+        - "8,760 hours"
+        - "10,000 hours"
+      correct_index: 2
+      explanation: "24 hours * 365 days = 8,760 hours/year."
+    - id: "T508-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Ideal PUE"
+      prompt: "Which PUE value indicates a more energy-efficient datacenter?"
+      options:
+        - "2.40"
+        - "1.95"
+        - "1.75"
+        - "1.25"
+      correct_index: 3
+      explanation: "Closer to 1.0 means less power is lost to cooling and electrical overhead; 1.25 is highly efficient."
+    - id: "T508-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Shared Platform Economics"
+      prompt: "When does on-premises hosting typically achieve better unit economics than public cloud for a bank?"
+      options:
+        - "Steady, predictable, high-utilization (>70%) core workloads where 24x7 SRE labor is amortized across multiple systems"
+        - "A 2-week seasonal marketing campaign with 99% idle time"
+        - "An experimental ML batch job run once a quarter"
+        - "A startup with 1 developer and zero datacenter staff"
+      correct_index: 0
+      explanation: "High steady utilization and shared platform labor maximize on-prem CapEx efficiency."
+    - id: "T508-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Vendor Maintenance"
+      prompt: "Why must a 5-year hardware TCO model include 18–22% annual vendor hardware/firmware support?"
+      options:
+        - "Hardware never needs firmware security patches"
+        - "Enterprise 4-hour parts replacement SLAs, BIOS/HSM security patches, and support renewals are recurring OpEx"
+        - "It is required by CSS standards"
+        - "It replaces DR sites"
+      correct_index: 1
+      explanation: "Banking SLAs require 4-hour hardware replacement and timely security firmware updates."
+    - id: "T508-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "Sensitivity Analysis"
+      prompt: "Why should an ARB TCO presentation show Low/Base/High sensitivity bands rather than a single point estimate?"
+      options:
+        - "To hide calculation errors"
+        - "To make slides longer"
+        - "Because electricity prices, utilization growth, and labor rates fluctuate over 5 years and shift the break-even point"
+        - "CFOs dislike exact formulas"
+      correct_index: 2
+      explanation: "Sensitivity analysis reveals which variables actually change the architectural decision."
+    - id: "T508-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Dark Fiber & WAN"
+      prompt: "A synchronous active-passive PostgreSQL cluster spans two metro colocation sites 30 km apart. Which recurring cost is essential to include?"
+      options:
+        - "Public Wi-Fi hotspots"
+        - "USB thumb drives"
+        - "Satellite TV"
+        - "Diverse dual-path low-latency metro dark fiber / DWDM links to meet synchronous WAL RTT budgets"
+      correct_index: 3
+      explanation: "Dual-path metro fiber is mandatory for both synchronous latency and physical cable-cut resilience."
+    - id: "T508-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Stranded Capacity"
+      prompt: "A bank buys on-prem servers sized for 5-year peak growth on Day 1, running at 18% average CPU utilization for Years 1–3. What is this FinOps effect called?"
+      options:
+        - "Stranded / idle capacity overhead (low utilization tax)"
+        - "Zero-copy networking"
+        - "Write amplification"
+        - "Split-brain"
+      correct_index: 0
+      explanation: "Over-provisioning Day-1 CapEx for Year-5 peak inflates effective cost per transaction."
+    - id: "T508-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Energy Spike Impact"
+      prompt: "Electricity prices double from EUR 0.12 to EUR 0.24/kWh in Year 2. Which facility suffers a larger EUR hit for the same 20 kW IT load?"
+      options:
+        - "The modern Nordic colocation facility at PUE 1.25"
+        - "The legacy bank server room running at PUE 1.90"
+        - "Both suffer identical costs"
+        - "Neither uses electricity"
+      correct_index: 1
+      explanation: "Higher PUE amplifies energy price volatility directly onto the OpEx bill."
+    - id: "T508-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "HSM Licensing Oversight"
+      prompt: "An architect models compute and storage for DR, but forgets to budget a second pair of FIPS 140-3 HSMs at the DR site. What fails during a DR drill?"
+      options:
+        - "DNS resolution"
+        - "CSS rendering"
+        - "Payment signing and mTLS/key-unwrapping fail over at DR, breaking RTO compliance"
+        - "NTP sync"
+      correct_index: 2
+      explanation: "Cryptographic hardware must be mirrored at DR or failover cannot sign payments."
+    - id: "T508-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Follow-the-Sun vs Local On-Call"
+      prompt: "If a single-timezone Nordic bank avoids follow-the-sun shifts and uses local rotating on-call + daytime SREs, what extra labor cost must still be modeled?"
+      options:
+        - "Zero extra cost"
+        - "Only coffee expenses"
+        - "Hardware depreciation"
+        - "On-call standby stipends, overtime/callout pay, and mandatory compensatory rest hours under EU labor law"
+      correct_index: 3
+      explanation: "EU labor regulations require standby compensation and statutory rest periods after night callouts."

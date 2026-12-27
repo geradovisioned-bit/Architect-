@@ -1,0 +1,411 @@
+schema_version: "1.0"
+id: "LES-503"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Modernization"
+title: "Strangler-Fig Core Modernization & ARB Capstone Defense"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Replace a legacy monolithic banking core incrementally using the **Strangler-Fig pattern**, an **Anti-Corruption Layer (ACL)**, and **shadow traffic parity verification**, and defend the end-to-end target architecture before an executive **Architecture Review Board (ARB)**."
+  prerequisites:
+    - "Understanding of C4 diagrams & ADRs (TOP-113, TOP-114), reconciliation (TOP-205), and 5-year FinOps TCO (LES-502)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline Strangler-Fig router & shadow-parity comparator lab)."
+  why_bank_cares: "'Big-bang' core banking cutovers have a notorious history of multi-day customer lockouts, regulatory sanctions, and nine-figure write-offs. The **Strangler-Fig pattern** lets Nordic Meridian Bank peel off one bounded domain at a time (e.g., SEPA Instant payments first, then retail deposits), proving cent-for-cent ledger parity in production via **shadow traffic** before flipping live traffic — with instant, safe rollback at every cohort."
+  concepts:
+    - heading: "1. Why Big-Bang core cutovers fail vs Strangler-Fig"
+      body: "A Big-Bang cutover switches every account, product, and rail on a single weekend; if one undocumented legacy edge case breaks, rolling back corrupts live customer balances. **Strangler-Fig modernization** places an intelligent **routing façade** in front of the legacy core and migrates traffic slice-by-slice (by product, rail, or customer cohort), retiring legacy modules only after the new service proves zero discrepancies."
+    - heading: "2. Anti-Corruption Layer (ACL) protecting the clean domain"
+      body: "Legacy cores often use cryptic fixed-width fields, EBCDIC encodings, or implicit status codes. An **Anti-Corruption Layer (ACL)** translates between legacy formats and Nordic Meridian Bank's clean ISO 20022 / `BIGINT` minor-unit domain model so legacy quirks never pollute the new core ledger."
+    - heading: "3. Shadow traffic & cent-for-cent parity verification"
+      body: "Before sending real money through the new service, the façade forks a **dark/shadow copy** of live read/write requests to the new service (with external rails stubbed so no duplicate payment leaves the bank). An automated **parity comparator** verifies identical balances, fee calculations, and ISO 20022 outputs down to the exact cent across thousands of real transactions."
+    - heading: "4. Controlled cohort cutover & single source of truth"
+      body: "Never let two cores act as active writers for the **same account** simultaneously (bi-directional sync creates split-brain balances). Assign each account an explicit `system_of_record` flag (`LEGACY` vs `NEW_CORE`) and migrate cohorts cleanly (1% internal staff -> 10% retail -> 100%) with an emergency circuit breaker back to legacy only for unmigrated cohorts."
+    - heading: "5. Surviving the Architecture Review Board (ARB) capstone defense"
+      body: "Black-Belt Enterprise Architects defend designs against four tough stakeholders: **(1) CISO** (mTLS/DPoP, PCI CDE, STRIDE), **(2) Chief Risk Officer / Compliance** (DORA RPO=0, BCBS 239 lineage, WORM audit), **(3) CFO** (5-year TCO, dual-run exit date, unit cost), and **(4) Head of Ops** (cutover rollback, observability, runbooks). Anchor every answer in numbered **ADRs**, measured lab numbers, and explicit trade-offs."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Strangler-Fig SEPA Cutover & ARB Defense"
+    scenario: "Nordic Meridian Bank migrates SEPA Credit Transfers off a 22-year-old monolithic core onto its new PostgreSQL 17 Double-Entry Ledger without a single weekend outage."
+    steps:
+      - "Step 1 (Façade & ACL): Deploy the API Strangler Façade routing 100% of traffic to Legacy Core while translating legacy payloads through a versioned ACL."
+      - "Step 2 (Shadow Parity): Mirror 100% of SEPA requests to the New Core in shadow mode (outbound TIPS/SEPA gateway stubbed); run automated parity checks until **0 cent mismatches** occur over 14 consecutive days."
+      - "Step 3 (Cohort Cutover): Flip `system_of_record = NEW_CORE` for Cohort 1 (500 employee accounts), verify nightly `camt.053` reconciliation, then expand to 10%, 50%, and 100% of retail cohorts."
+      - "Step 4 (ARB Defense & Decommission): Present the signed ADR pack, zero-parity-break report, RPO=0 drill log, and Year 2 legacy shutdown date to the ARB to unlock final decommission sign-off."
+  diagram_path: "diagrams/les-503-strangler-fig-arb.svg"
+  diagram_caption: "Figure 1: Strangler-Fig routing façade with Anti-Corruption Layer (ACL), shadow-traffic parity comparator, and cohort-based single-source-of-record cutover."
+  common_mistakes:
+    - "Attempting bi-directional active-active writes between Legacy Core and New Core for the same customer account, causing balance split-brain."
+    - "Forgetting to stub outbound payment rails during shadow mode, accidentally sending duplicate real SEPA payments."
+    - "Leaking legacy cryptic column names and magic numbers directly into the new PostgreSQL schema instead of isolating them in an ACL."
+    - "Migrating 90% of traffic and leaving the last 10% on the legacy core forever, trapping the bank in a permanent dual-run TCO bubble."
+    - "Walking into an ARB defense with glossy slides but no ADRs, no rollback plan, and no quantified dual-run exit timeline."
+  key_terms:
+    - "TERM-ACL"
+    - "TERM-ADR"
+    - "TERM-ARB"
+    - "TERM-SHADOW-TRAFFIC"
+    - "TERM-STRANGLER-FIG"
+  summary:
+    - "Use **Strangler-Fig** routing + an **Anti-Corruption Layer** to modernize core banking incrementally with zero Big-Bang cutover risk."
+    - "Prove **cent-for-cent parity** via stubbed shadow traffic and enforce a single `system_of_record` per account during cohort migration."
+    - "Win **ARB capstone defense** by backing every architectural choice with ADRs, resilience metrics, regulatory controls, and a firm legacy retirement date."
+  sources:
+    - title: "Martin Fowler — Strangler Fig Application Pattern"
+      url: "https://martinfowler.com/bliki/StranglerFigApplication.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Microsoft Azure Architecture Center — Strangler Fig & Anti-Corruption Layer Patterns"
+      url: "https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python Strangler-Fig router, ACL translator, and shadow-traffic parity comparator inside `/tmp/strangler_arb_lab` that routes accounts by `system_of_record`, blocks dual-write conflicts, and flags even a 1-cent fee mismatch during shadow validation."
+  time_needed: "45 minutes (build façade + ACL + shadow parity check + cohort cutover + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/strangler_arb_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs 100% offline with synthetic legacy/new payloads in `/tmp/strangler_arb_lab` — never touches live payment gateways."
+  setup:
+    - "Create `/tmp/strangler_arb_lab`."
+  steps:
+    - step: 1
+      title: "Translate legacy fixed-format payment records via an Anti-Corruption Layer (ACL)"
+      command: |
+        mkdir -p /tmp/strangler_arb_lab && python3 - <<'PY'
+        def acl_translate(legacy_rec: str) -> dict:
+            # Legacy format: "ACCT001|000025050|EUR|P01" (amount in minor units)
+            acct, amt_str, ccy, code = legacy_rec.split('|')
+            return {'account_id': acct, 'amount_cents': int(amt_str), 'currency': ccy, 'rail': 'SEPA_INST' if code == 'P01' else 'SEPA_SCT'}
+        print('ACL_CLEAN:', acl_translate('ACCT001|000025050|EUR|P01'))
+        PY
+      expected_output: "Prints ACL_CLEAN dict with account_id='ACCT001', amount_cents=25050, currency='EUR', rail='SEPA_INST' (not yet run on your host)."
+    - step: 2
+      title: "Run shadow-traffic parity check (stubbed outbound rail) and catch a 1-cent fee drift"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        def legacy_fee(cents): return 25 if cents >= 10000 else 0
+        def new_core_fee(cents, buggy=False): return (26 if buggy else 25) if cents >= 10000 else 0
+        txs = [{'id': 'TX-1', 'cents': 25000}, {'id': 'TX-2', 'cents': 5000}]
+        clean_breaks = [t['id'] for t in txs if legacy_fee(t['cents']) != new_core_fee(t['cents'], buggy=False)]
+        buggy_breaks = [t['id'] for t in txs if legacy_fee(t['cents']) != new_core_fee(t['cents'], buggy=True)]
+        pathlib.Path('/tmp/strangler_arb_lab/parity.json').write_text(json.dumps({'clean_breaks': clean_breaks, 'buggy_breaks': buggy_breaks}, indent=2))
+        print('SHADOW_CLEAN_BREAKS:', clean_breaks)
+        print('SHADOW_BUGGY_BREAKS:', buggy_breaks)
+        PY
+      expected_output: "Prints 'SHADOW_CLEAN_BREAKS: []' and \"SHADOW_BUGGY_BREAKS: ['TX-1']\" and writes parity.json (not yet run on your host)."
+    - step: 3
+      title: "Enforce single system_of_record per account in the Strangler-Fig router"
+      command: |
+        python3 - <<'PY'
+        registry = {'ACCT-STAFF-01': 'NEW_CORE', 'ACCT-RETAIL-99': 'LEGACY'}
+        def route_write(acct_id, target_core):
+            owner = registry[acct_id]
+            return 'ALLOW' if owner == target_core else f'DENY_DUAL_WRITE(owner={owner})'
+        print('STAFF_TO_NEW:', route_write('ACCT-STAFF-01', 'NEW_CORE'))
+        print('RETAIL_TO_NEW:', route_write('ACCT-RETAIL-99', 'NEW_CORE'))
+        PY
+      expected_output: "Prints 'STAFF_TO_NEW: ALLOW' and 'RETAIL_TO_NEW: DENY_DUAL_WRITE(owner=LEGACY)' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/strangler_arb_lab/parity.json"
+    expected_output: "Confirms /tmp/strangler_arb_lab/parity.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/strangler_arb_lab"
+    note: "Removes only the disposable /tmp/strangler_arb_lab directory."
+  injected_fault:
+    title: "Unstubbed Outbound Rail in Shadow Mode Double-Pays Customers"
+    broken_snippet: |
+      # Broken shadow-traffic fork in Strangler Façade:
+      legacy_resp = send_to_legacy(req)
+      async_spawn(send_to_new_core(req, stub_external_rails=False))  # DANGER!
+    symptom: "During shadow testing, every customer SEPA transfer is sent twice to the clearing house — once by Legacy Core and once by New Core — causing severe financial loss."
+    diagnosis_prompt: "Why must shadow traffic strictly isolate all external side effects, and what guardrails prevent accidental live dispatch?"
+    fix: "Enforce `stub_external_rails=True` AND deploy shadow instances in a network-isolated namespace/VPC with zero outbound firewall route or HSM signing key for live clearing rails."
+
+practical:
+  title: "Strangler-Fig Cutover Plan & ARB Capstone Defense Brief (Nordic Meridian Bank)"
+  brief: "Draft a Black-Belt **ARB Capstone Defense Pack** for migrating Nordic Meridian Bank's SEPA Payments module from its legacy monolith to the new PostgreSQL 17 Core Ledger using the Strangler-Fig pattern. Cover the façade + ACL design, shadow-traffic parity exit criteria, cohort cutover sequence with single `system_of_record` enforcement, and concise answers to the 4 key ARB stakeholder challenges (CISO, CRO/Compliance, CFO, Head of Ops)."
+  constraints:
+    - "Zero bi-directional active-active writes for any single account."
+    - "Shadow traffic must have hard network/key isolation preventing duplicate external payments."
+    - "Must include a concrete legacy decommission milestone to close the FinOps dual-run bubble."
+  deliverables:
+    - "4-phase Strangler-Fig migration plan (Façade/ACL -> Shadow Parity -> Cohort Cutover -> Legacy Decommission)."
+    - "Quantified parity exit gate & rollback decision criteria."
+    - "4-stakeholder ARB Q&A defense matrix (CISO, CRO, CFO, Ops)."
+  rubric:
+    - criterion: "Sound Strangler-Fig façade, ACL isolation, and single system_of_record cohort design"
+      points: 30
+    - criterion: "Rigorous shadow-traffic parity gate with hard external-rail isolation (no duplicate live payments)"
+      points: 25
+    - criterion: "Concrete, evidence-backed ARB answers across CISO, CRO/Compliance, CFO, and Ops"
+      points: 25
+    - criterion: "Clear legacy retirement milestone and rollback boundaries preventing permanent dual-run drift"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. 4-Phase Strangler-Fig Migration**
+    - **Phase 1 (Façade + ACL):** Place API Strangler Façade in front of Legacy Core; isolate fixed-width legacy codes inside an Anti-Corruption Layer emitting clean ISO 20022 + `BIGINT` minor units.
+    - **Phase 2 (Shadow Parity):** Fork 100% of live requests to New Core running in a shadow environment with **no live clearing route or signing HSM**. Gate exit: 14 consecutive days with **0 cent mismatches** and p99 latency within SLO.
+    - **Phase 3 (Cohort Cutover):** Enforce exclusive `system_of_record` per account (`LEGACY` or `NEW_CORE`, never both). Roll out 1% staff -> 10% -> 50% -> 100%, verifying nightly `camt.053` reconciliation at every step.
+    - **Phase 4 (Legacy Decommission):** Freeze and archive legacy SEPA module by end of Year 2 to terminate the EUR 420k/yr dual-run bubble.
+
+    **2. ARB Capstone Defense Matrix**
+    - **CISO:** mTLS (RFC 8705) + DPoP (RFC 9449), default-deny `nftables` CDE segmentation, STRIDE threat model attached to ADRs.
+    - **CRO / Compliance:** RPO=0 sync replication, hash-chained WORM audit logs, BCBS 239 automated lineage, DORA incident/DR drill evidence.
+    - **CFO:** 5-year TCO with Year 1–2 dual-run bubble funded, Year 2 retirement gate, unit cost dropping >50% by Year 5.
+    - **Head of Ops:** Instant façade pause for unmigrated cohorts, automated Prometheus SLO alerts, tested `pg_rewind`/PITR runbooks.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L503-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Strangler-Fig Pattern"
+      prompt: "How does the **Strangler-Fig pattern** modernize a legacy banking core?"
+      options:
+        - "By shutting down the bank for a week and switching everything at once"
+        - "By deleting all legacy tests"
+        - "By placing a routing façade in front of the legacy system and incrementally migrating slices until the legacy module can be retired"
+        - "By copying legacy COBOL directly into CSS"
+      correct_index: 2
+      explanation: "Strangler-Fig replaces legacy capabilities piece-by-piece behind a façade, minimizing cutover blast radius."
+    - id: "L503-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Anti-Corruption Layer"
+      prompt: "What is the role of an **Anti-Corruption Layer (ACL)** during core modernization?"
+      options:
+        - "It encrypts TLS packets"
+        - "It replaces PostgreSQL backups"
+        - "It deletes audit logs"
+        - "It translates between cryptic legacy models and the new clean domain model so legacy quirks do not pollute the new core"
+      correct_index: 3
+      explanation: "The ACL isolates the new domain from legacy schemas, encodings, and status-code quirks."
+    - id: "L503-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Shadow Traffic"
+      prompt: "What is the purpose of **shadow (dark) traffic** before migrating live accounts?"
+      options:
+        - "To replay real production requests against the new service (with external side effects stubbed) and prove cent-for-cent parity"
+        - "To double-charge customers"
+        - "To bypass authentication"
+        - "To hide traffic from monitoring"
+      correct_index: 0
+      explanation: "Shadow traffic validates real-world edge cases safely without impacting live customer balances."
+    - id: "L503-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Single System of Record"
+      prompt: "A vendor proposes letting both Legacy Core and New Core accept simultaneous balance writes for the same retail account using async bi-directional sync. Why should you reject this?"
+      options:
+        - "Async sync is too fast"
+        - "Dual-master writes on the same account create race conditions and split-brain balances — enforce one `system_of_record` per account"
+        - "PostgreSQL does not support cohorts"
+        - "It saves too much money"
+      correct_index: 1
+      explanation: "Every account must have exactly one authoritative writer at any moment."
+    - id: "L503-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Shadow Side-Effect Isolation"
+      prompt: "How do you guarantee a shadow-mode New Core cannot accidentally transmit duplicate real SEPA payments to TIPS?"
+      options:
+        - "Ask developers to be careful"
+        - "Use a longer timeout"
+        - "Combine stubbed rail adapters with hard network isolation and zero live HSM/clearing credentials in the shadow environment"
+        - "Run shadow mode only on Sundays"
+      correct_index: 2
+      explanation: "Defense-in-depth (stub + firewall + no live signing keys) makes accidental live dispatch impossible."
+    - id: "L503-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Permanent Dual-Run Trap"
+      prompt: "Nordic Meridian Bank migrates 92% of retail accounts to the New Core, but leaves 8% of complex legacy corporate accounts on the old mainframe indefinitely. What is the consequence?"
+      options:
+        - "The bank saves 100% of mainframe cost"
+        - "No impact on TCO"
+        - "DORA compliance becomes automatic"
+        - "The bank remains trapped in a permanent dual-run TCO bubble, paying full legacy licensing and ops overhead for 8% of accounts"
+      correct_index: 3
+      explanation: "Realizing modernization ROI requires retiring the legacy module completely, including edge-case cohorts."
+    - id: "L503-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "ARB Stakeholder Alignment"
+      prompt: "During an ARB capstone defense, the CFO challenges the Year 1–2 cost spike. What is the strongest Enterprise Architect response?"
+      options:
+        - "Show the 5-year TCO model with the explicitly budgeted Year 1–2 dual-run bubble, firm Year 2 legacy retirement gate, and >50% unit-cost drop by Year 5"
+        - "Say cost is not an architect's job"
+        - "Promise to remove HA standbys"
+        - "Switch topics to Kubernetes YAML"
+      correct_index: 0
+      explanation: "ARB defense succeeds when technical design links directly to CFO unit economics and retirement milestones."
+    - id: "L503-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "1-Cent Parity Drift"
+      prompt: "Shadow parity testing flags a 1-cent fee difference on 0.3% of cross-border transfers. Should you proceed with Cohort 1 live cutover?"
+      options:
+        - "Yes, 1 cent is negligible"
+        - "No — halt cutover, diagnose the rounding/fee-rule discrepancy in the ACL or New Core, and require zero parity breaks before proceeding"
+        - "Disable the parity comparator"
+        - "Round balances with IEEE-754 floats"
+      correct_index: 1
+      explanation: "In banking ledgers, even a 1-cent systematic mismatch breaks reconciliation and BCBS 239 accuracy."
+    - id: "L503-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Cohort Cutover Rollback"
+      prompt: "After migrating Cohort 1 (500 staff accounts) to `NEW_CORE`, latency spikes on Cohort 1. What is the safest immediate action?"
+      options:
+        - "Migrate the remaining 99% immediately"
+        - "Delete the PostgreSQL WAL"
+        - "Freeze further cohort migrations at the Strangler Façade, protect unmigrated cohorts on Legacy, and remediate New Core cleanly"
+        - "Turn on bi-directional writes"
+      correct_index: 2
+      explanation: "Cohort gating contains blast radius to 1% while keeping 99% of customers unaffected."
+    - id: "L503-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `LES-503` offline lab directory?"
+      options:
+        - "rm -rf /opt/antigravity"
+        - "rm -rf /etc/hosts"
+        - "systemctl stop ssh"
+        - "rm -rf /tmp/strangler_arb_lab"
+      correct_index: 3
+      explanation: "Delete only `/tmp/strangler_arb_lab`."
+
+    - id: "L503-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "ARB Meaning"
+      prompt: "What is an **ARB (Architecture Review Board)** in a regulated bank?"
+      options:
+        - "A cross-functional governance forum (Architecture, Security, Risk, Finance, Ops) that reviews and approves major design decisions and ADRs"
+        - "A Linux routing table"
+        - "An ISO 20022 XML tag"
+        - "A backup compression algorithm"
+      correct_index: 0
+      explanation: "The ARB ensures major architectures satisfy security, regulatory, financial, and operational standards."
+    - id: "L503-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Big-Bang Risk"
+      prompt: "Why do European banks strongly prefer Strangler-Fig over Big-Bang core replacements?"
+      options:
+        - "Big-Bang is too slow to write slides for"
+        - "Big-Bang concentrates all cutover and rollback risk into one irreversible weekend, whereas Strangler-Fig proves parity incrementally"
+        - "Strangler-Fig requires zero testing"
+        - "Big-Bang is banned by Python"
+      correct_index: 1
+      explanation: "Incremental migration contains blast radius and validates real traffic before full commitment."
+    - id: "L503-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Cohort Strategy"
+      prompt: "Which customer group is best suited for **Cohort 1 (first live slice)** in a Strangler-Fig banking cutover?"
+      options:
+        - "The bank's largest corporate treasury accounts"
+        - "100% of retail customers on payday"
+        - "A small, controlled internal staff cohort (e.g., 1% employee accounts) with full reconciliation monitoring"
+        - "Unmonitored external partners"
+      correct_index: 2
+      explanation: "Starting with a small internal staff cohort limits customer impact while validating end-to-end production operations."
+    - id: "L503-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "CISO ARB Challenge"
+      prompt: "During ARB defense, the CISO asks how the new SEPA façade prevents stolen-token replay and lateral movement. Best concise answer?"
+      options:
+        - "We use strong passwords"
+        - "We trust the internal network"
+        - "We will add security after go-live"
+        - "Partner APIs enforce mTLS (RFC 8705), browser SPAs enforce DPoP (RFC 9449), and default-deny `nftables` zones isolate the ledger and CDE"
+      correct_index: 3
+      explanation: "Cite specific verified controls and ADRs rather than vague assurances."
+    - id: "L503-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ACL Placement"
+      prompt: "Where should the translation from legacy fixed-width strings (`ACCT001|000025050|EUR|P01`) into clean ISO 20022 JSON live?"
+      options:
+        - "Inside the dedicated Anti-Corruption Layer (ACL) at the boundary, keeping the new core ledger completely free of legacy formats"
+        - "Hardcoded inside every PostgreSQL trigger"
+        - "Inside the customer's mobile browser"
+        - "In the WORM audit bucket"
+      correct_index: 0
+      explanation: "Containing translation at the ACL boundary lets you delete the ACL cleanly once legacy retires."
+    - id: "L503-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Reconciliation Gate"
+      prompt: "Before expanding from Cohort 1 (1%) to Cohort 2 (10%), what daily financial proof must pass?"
+      options:
+        - "Zero CSS warnings"
+        - "Zero unresolved breaks between New Core `ledger_postings` and external clearing `camt.053` statements"
+        - "100% CPU utilization"
+        - "Disabling `pgbackrest verify`"
+      correct_index: 1
+      explanation: "Clean end-of-day reconciliation proves real money movement matches ledger postings to the cent."
+    - id: "L503-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ADR Traceability"
+      prompt: "Why bring numbered, Git-versioned ADRs (Architecture Decision Records) to an ARB capstone review?"
+      options:
+        - "To hide rejected options"
+        - "To avoid writing code"
+        - "To document context, alternatives considered, trade-offs, and ownership transparently for both ARB governance and future regulators"
+        - "Because PDFs cannot be read"
+      correct_index: 2
+      explanation: "ADRs create a durable, auditable decision trail."
+    - id: "L503-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Shadow Mode Bug"
+      prompt: "In the injected fault, what catastrophic event occurred when `stub_external_rails=False` was left in shadow mode?"
+      options:
+        - "Shadow latency improved"
+        - "The ACL stopped parsing"
+        - "No traffic reached Legacy Core"
+        - "Both Legacy Core and New Core transmitted live clearing instructions, causing duplicate external payments"
+      correct_index: 3
+      explanation: "Shadow pipelines must be structurally incapable of emitting live external side effects."
+    - id: "L503-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Dual-Write Guard"
+      prompt: "An unmigrated account (`system_of_record = LEGACY`) receives a write request routed to `NEW_CORE` due to a misconfigured feature flag. What must `NEW_CORE` do?"
+      options:
+        - "Fail closed and reject the write (`DENY_DUAL_WRITE`) so only the authoritative owner mutates the balance"
+        - "Accept the write and hope sync fixes it"
+        - "Zero out the account balance"
+        - "Disable the registry"
+      correct_index: 0
+      explanation: "Authoritative ownership checks at the write boundary prevent split-brain balances."
+    - id: "L503-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Legacy Retirement"
+      prompt: "Once 100% of cohorts run cleanly on `NEW_CORE` and regulatory retention snapshots of Legacy are archived in WORM, what is the final FinOps/Architecture step?"
+      options:
+        - "Keep Legacy running forever just in case"
+        - "Decommission the Legacy module and its ACL to eliminate the dual-run cost bubble and shrink attack surface"
+        - "Route 50% of traffic back to Legacy"
+        - "Delete the WORM archive"
+      correct_index: 1
+      explanation: "Decommissioning legacy realizes both the FinOps ROI and security surface reduction."

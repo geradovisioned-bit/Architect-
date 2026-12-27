@@ -1,0 +1,462 @@
+schema_version: "1.0"
+id: "LES-301"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Container Security"
+title: "Hardened k3s, Pod Security Restricted & Default-Deny NetworkPolicy"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Harden a **k3s** Kubernetes workload cluster for regulated banking workloads by enforcing **Pod Security Admission (`restricted`)**, non-root read-only containers with `seccompProfile: RuntimeDefault`, and **default-deny ingress/egress `NetworkPolicy`** rules backed by a NetworkPolicy-enforcing CNI."
+  prerequisites:
+    - "Understanding of Linux network namespaces & nftables zone segmentation (LES-103, TOP-108)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS for offline Kubernetes manifest policy validation (plus optional KVM k3s guest)."
+  why_bank_cares: "By default, Kubernetes lets any pod talk to every other pod across every namespace (flat L3 network) and permits privileged containers that can escape to the host node. In a bank governed by **PCI DSS v4.0.1** and **EU DORA (2022/2554)**, a single compromised web pod must never reach the Core Ledger namespace or mount the host filesystem."
+  concepts:
+    - heading: "1. Hardened k3s Baseline"
+      body: "**k3s** is a lightweight, CNCF-certified Kubernetes distribution ideal for on-premises banking labs and edge/branch clusters. Hardening k3s starts at install/config time: bind the API server to private management interfaces, enable `--protect-kernel-defaults`, disable unused bundled components (like default Traefik if using a hardened ingress), and ensure a **NetworkPolicy-capable CNI** (such as Cilium, Calico, or k3s's embedded `kube-router` network policy controller) is active."
+    - heading: "2. Pod Security Admission (PSA) — `restricted` Profile"
+      body: "Built directly into Kubernetes (replacing deprecated PodSecurityPolicy), **Pod Security Admission** enforces namespace labels: `pod-security.kubernetes.io/enforce: restricted`. The `restricted` profile blocks privileged containers, hostPath/hostNetwork/hostPID, privilege escalation, and root execution (`runAsNonRoot: true`), and requires `capabilities.drop: ['ALL']` plus `seccompProfile.type: RuntimeDefault`."
+    - heading: "3. Hardened Pod SecurityContext (Defense-in-Depth)"
+      body: "Even beyond PSA `restricted`, banking pods set `readOnlyRootFilesystem: true` (mounting writable `/tmp` as `emptyDir` with size limits), pin non-root numeric UIDs (e.g., `runAsUser: 10001`), set `automountServiceAccountToken: false` when Kubernetes API access is unneeded, and define explicit CPU/memory `requests` and `limits`."
+    - heading: "4. Default-Deny `NetworkPolicy` (Ingress + Egress)"
+      body: "A Kubernetes `NetworkPolicy` with `podSelector: {}` and `policyTypes: [Ingress, Egress]` (and no `ingress:`/`egress:` rules) drops **all** inbound and outbound pod traffic inside that namespace. From that deny-by-default baseline, add narrow allowlist policies—remembering to explicitly allow **DNS (UDP/TCP 53 to `kube-system` CoreDNS)** so pods can resolve internal service names."
+    - heading: "5. The Silent CNI Trap"
+      body: "`NetworkPolicy` objects are **pure YAML declarations** until a CNI plugin enforces them in the kernel (via eBPF or nftables/iptables). If a cluster runs a basic CNI with no policy controller (e.g., plain Flannel with network policy disabled), `kubectl apply -f default-deny.yaml` succeeds silently while **blocking zero packets**. Always verify enforcement with a negative connectivity test."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Isolating the `payments` Namespace on k3s"
+    scenario: "Nordic Meridian Bank deploys `payments-api` in namespace `payments` and `marketing-cms` in namespace `web-public` on the same k3s cluster."
+    steps:
+      - "Step 1: Label namespace `payments` with `pod-security.kubernetes.io/enforce: restricted`, `audit: restricted`, and `warn: restricted`."
+      - "Step 2: Apply a namespace-wide `default-deny-all` `NetworkPolicy` (`podSelector: {}`, `policyTypes: [Ingress, Egress]`)."
+      - "Step 3: Apply narrow allowlist policies permitting ONLY: (a) ingress TCP `8443` from `namespaceSelector: dmz-ingress`, (b) egress TCP `5432` to the PostgreSQL ledger subnet, and (c) egress UDP/TCP `53` to `kube-system` CoreDNS."
+      - "Step 4: Run two negative verification drills: try deploying a `privileged: true` pod (rejected by PSA admission) and try `nc -zv payments-api.payments 8443` from `web-public` (timed out / dropped by CNI)."
+  diagram_path: "diagrams/les-301-k3s-netpol-psa.svg"
+  diagram_caption: "Figure 1: Hardened k3s namespace combining Pod Security Admission (restricted) at admission time with CNI-enforced default-deny NetworkPolicy at runtime."
+  common_mistakes:
+    - "Applying `NetworkPolicy` manifests on a CNI that does not enforce policies, creating a false sense of segmentation."
+    - "Adding a default-deny Egress policy and forgetting to allow UDP/TCP port `53` to CoreDNS, breaking all service discovery."
+    - "Setting `pod-security.kubernetes.io/warn: restricted` without `enforce: restricted`, which logs warnings but still schedules privileged pods."
+    - "Leaving `automountServiceAccountToken: true` on public-facing pods that never need to call the Kubernetes API."
+    - "Using `runAsNonRoot: true` with an image whose `USER` is root (UID 0) without setting a numeric `runAsUser`, causing `CreateContainerConfigError`."
+  key_terms:
+    - "TERM-K3S"
+    - "TERM-PSA-RESTRICTED"
+    - "TERM-NETWORK-POLICY"
+    - "TERM-SECCOMP"
+    - "TERM-DORA"
+  summary:
+    - "Enforce **Pod Security Admission (`restricted`)** on every banking namespace alongside `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `drop: [ALL]`, and `seccompProfile: RuntimeDefault`."
+    - "Start every namespace with a **default-deny Ingress + Egress `NetworkPolicy`**, then add minimal allowlists (including CoreDNS UDP/TCP 53)."
+    - "Always prove your CNI actually enforces `NetworkPolicy` with a negative cross-namespace connection test."
+  sources:
+    - title: "Kubernetes Documentation — Pod Security Standards & Admission"
+      url: "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Kubernetes Documentation — Network Policies"
+      url: "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
+      status: "Verified"
+      cost: "Free"
+    - title: "k3s Hardening Guide"
+      url: "https://docs.k3s.io/security/hardening-guide"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Author and validate hardened Kubernetes manifests (Namespace PSA `restricted`, Pod SecurityContext, and Default-Deny + Allowlist `NetworkPolicy`) offline inside `/tmp/k3s_hardening_lab` using a Python policy-conformance gate."
+  time_needed: "45 minutes (generate manifests + run PSA restricted gate + verify NetworkPolicy allow/deny logic + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/k3s_hardening_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`)"
+  isolation_warning: "Runs completely offline inside `/tmp/k3s_hardening_lab` using JSON/YAML manifest specs — never alters host networking or installs cluster daemons."
+  setup:
+    - "Create `/tmp/k3s_hardening_lab`."
+  steps:
+    - step: 1
+      title: "Generate a hardened `payments` namespace + Pod manifest in `/tmp/k3s_hardening_lab`"
+      command: |
+        mkdir -p /tmp/k3s_hardening_lab && cat <<'JSON' > /tmp/k3s_hardening_lab/payments-pod.json
+        {
+          "namespace": {
+            "name": "payments",
+            "labels": {
+              "pod-security.kubernetes.io/enforce": "restricted",
+              "pod-security.kubernetes.io/audit": "restricted",
+              "pod-security.kubernetes.io/warn": "restricted"
+            }
+          },
+          "pod": {
+            "name": "payments-api",
+            "automountServiceAccountToken": false,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 10001,
+              "seccompProfile": { "type": "RuntimeDefault" }
+            },
+            "containers": [
+              {
+                "name": "api",
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": { "drop": ["ALL"] }
+                }
+              }
+            ]
+          }
+        }
+        JSON
+        python3 -c "import json; d=json.load(open('/tmp/k3s_hardening_lab/payments-pod.json')); print('NS_PSA:', d['namespace']['labels']['pod-security.kubernetes.io/enforce'], 'UID:', d['pod']['securityContext']['runAsUser'])"
+      expected_output: "Prints 'NS_PSA: restricted UID: 10001' (not yet run on your host)."
+    - step: 2
+      title: "Run an offline PSA `restricted` conformance checker against hardened vs rogue pods"
+      command: |
+        python3 - <<'PY'
+        import json
+        def check_psa_restricted(pod):
+            errors = []
+            psc = pod.get('securityContext', {})
+            if not psc.get('runAsNonRoot'): errors.append('missing_runAsNonRoot')
+            if psc.get('seccompProfile', {}).get('type') not in ('RuntimeDefault', 'Localhost'):
+                errors.append('missing_seccomp')
+            for c in pod.get('containers', []):
+                csc = c.get('securityContext', {})
+                if csc.get('privileged'): errors.append('privileged_forbidden')
+                if csc.get('allowPrivilegeEscalation') is not False: errors.append('allowPrivilegeEscalation_must_be_false')
+                if 'ALL' not in csc.get('capabilities', {}).get('drop', []): errors.append('must_drop_ALL_caps')
+            return 'ADMITTED' if not errors else f"REJECTED:{','.join(errors)}"
+        good = json.load(open('/tmp/k3s_hardening_lab/payments-pod.json'))['pod']
+        rogue = {'name': 'debug-shell', 'securityContext': {}, 'containers': [{'name': 'sh', 'securityContext': {'privileged': True}}]}
+        print('HARDENED_POD:', check_psa_restricted(good))
+        print('ROGUE_POD:', check_psa_restricted(rogue))
+        PY
+      expected_output: "Prints 'HARDENED_POD: ADMITTED' and 'ROGUE_POD: REJECTED:...' (not yet run on your host)."
+    - step: 3
+      title: "Simulate Default-Deny NetworkPolicy + narrow Ingress/DNS allowlist evaluation"
+      command: |
+        python3 - <<'PY'
+        ALLOW_INGRESS = {('dmz-ingress', 'payments', 8443)}
+        ALLOW_EGRESS = {('payments', 'kube-system', 53), ('payments', 'ledger-db', 5432)}
+        def eval_netpol(direction, src, dst, port):
+            table = ALLOW_INGRESS if direction == 'ingress' else ALLOW_EGRESS
+            return 'ALLOW' if (src, dst, port) in table else 'DENY_DEFAULT'
+        print('DMZ_TO_PAY_8443:', eval_netpol('ingress', 'dmz-ingress', 'payments', 8443))
+        print('CMS_TO_PAY_8443:', eval_netpol('ingress', 'web-public', 'payments', 8443))
+        print('PAY_TO_DNS_53:', eval_netpol('egress', 'payments', 'kube-system', 53))
+        print('PAY_TO_INTERNET_443:', eval_netpol('egress', 'payments', 'internet', 443))
+        PY
+      expected_output: "Prints ALLOW for DMZ->payments:8443 and payments->DNS:53, and DENY_DEFAULT for web-public->payments and payments->internet (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/k3s_hardening_lab/payments-pod.json"
+    expected_output: "Shows payments-pod.json inside /tmp/k3s_hardening_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/k3s_hardening_lab"
+    note: "Deletes only the disposable /tmp/k3s_hardening_lab directory."
+  injected_fault:
+    title: "Default-Deny Egress Policy Breaks All Service Discovery"
+    broken_snippet: |
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: default-deny-all
+        namespace: payments
+      spec:
+        podSelector: {}
+        policyTypes: ["Ingress", "Egress"]
+      # Only added egress to ledger-db:5432, forgot kube-dns:53
+    symptom: "Immediately after applying `default-deny-all`, `payments-api` fails with `Temporary failure in name resolution` when resolving `ledger-db.internal`."
+    diagnosis_prompt: "Why did DNS resolution fail even though TCP 5432 egress was allowed, and what exact NetworkPolicy rule fixes it without reopening all egress?"
+    fix: "Add an explicit Egress allowlist rule permitting UDP and TCP port `53` only to pods matching `namespaceSelector: {kubernetes.io/metadata.name: kube-system}` and `podSelector: {k8s-app: kube-dns}`."
+
+practical:
+  title: "Hardened k3s Namespace & NetworkPolicy Blueprint (Nordic Meridian Bank)"
+  brief: "Design the Kubernetes security baseline for Nordic Meridian Bank's `payments` namespace on k3s, specifying Pod Security Admission labels, container `securityContext` requirements, default-deny `NetworkPolicy` + narrow allowlists, and CNI enforcement verification."
+  constraints:
+    - "No container may run as root, escalate privileges, or write to its root filesystem."
+    - "Cross-namespace pod-to-pod traffic must be denied by default."
+    - "Verification must include negative tests proving both PSA and CNI enforcement actually block violations."
+  deliverables:
+    - "Namespace PSA label configuration and Pod `securityContext` checklist."
+    - "Default-deny + minimal allowlist `NetworkPolicy` table (Ingress, Ledger Egress, CoreDNS Egress)."
+    - "Negative verification test plan (PSA rejection + cross-namespace packet drop)."
+  rubric:
+    - criterion: "Namespace PSA `enforce: restricted` (plus `audit`/`warn`) and hardened Pod `securityContext` (`runAsNonRoot`, `drop: ALL`, `RuntimeDefault`, `readOnlyRootFilesystem`)"
+      points: 30
+    - criterion: "Default-deny Ingress + Egress `NetworkPolicy` with `podSelector: {}`"
+      points: 20
+    - criterion: "Minimal allowlists including explicit UDP/TCP 53 egress to `kube-system` CoreDNS and narrow Ingress/DB rules"
+      points: 25
+    - criterion: "Explicit CNI enforcement check (avoiding silent un-enforced YAML trap)"
+      points: 15
+    - criterion: "Concrete negative verification tests proving privileged pods and unauthorized pods are blocked"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Namespace PSA & Pod Hardening**
+    - Label `payments` with `pod-security.kubernetes.io/enforce: restricted`, `audit: restricted`, `warn: restricted`.
+    - Enforce `automountServiceAccountToken: false`, `runAsNonRoot: true`, numeric `runAsUser: 10001`, `seccompProfile.type: RuntimeDefault`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` (with size-capped `emptyDir` at `/tmp`), and `capabilities.drop: ["ALL"]`.
+
+    **2. Default-Deny & Minimal Allowlist NetworkPolicies**
+    - **Policy 1 (`default-deny-all`):** `podSelector: {}`, `policyTypes: [Ingress, Egress]`.
+    - **Policy 2 (`allow-ingress-dmz`):** Allow Ingress TCP `8443` only from namespace `dmz-ingress` pods labeled `app: api-gateway`.
+    - **Policy 3 (`allow-egress-dns`):** Allow Egress UDP/TCP `53` only to `kube-system` CoreDNS pods.
+    - **Policy 4 (`allow-egress-ledger`):** Allow Egress TCP `5432` only to the dedicated PostgreSQL ledger CIDR (`ipBlock`).
+
+    **3. CNI & Negative Verification**
+    - Confirm active policy-enforcing CNI (Cilium/Calico/kube-router).
+    - Negative Test A: Attempt to schedule a `privileged: true` pod in `payments` -> assert API server rejects with `violates PodSecurity "restricted"`.
+    - Negative Test B: From `web-public` namespace, attempt TCP connect to `payments-api:8443` -> assert timeout/drop.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L301-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "PSA Profiles"
+      prompt: "Which Kubernetes Pod Security Admission (PSA) level enforces the strictest hardened defaults (non-root, drop ALL capabilities, seccomp)?"
+      options:
+        - "`restricted`"
+        - "`privileged`"
+        - "`baseline`"
+        - "`default`"
+      correct_index: 0
+      explanation: "PSA defines three levels: `privileged`, `baseline`, and `restricted` (strictest)."
+    - id: "L301-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Default-Deny Selector"
+      prompt: "In a Kubernetes `NetworkPolicy`, what does `podSelector: {}` with `policyTypes: [Ingress, Egress]` and no allow rules do?"
+      options:
+        - "Allows all traffic in the namespace"
+        - "Selects every pod in the namespace and denies all ingress and egress traffic by default"
+        - "Blocks only ICMP ping"
+        - "Disables CoreDNS globally"
+      correct_index: 1
+      explanation: "An empty `podSelector: {}` matches all pods in the namespace; omitting allow rules makes it default-deny."
+    - id: "L301-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "seccomp Profile"
+      prompt: "What does `seccompProfile.type: RuntimeDefault` restrict inside a container?"
+      options:
+        - "Outbound DNS queries"
+        - "YAML indentation"
+        - "Dangerous Linux kernel syscalls (such as `ptrace`, `mount`, `kexec_load`), reducing container-escape surface"
+        - "TLS cipher suites"
+      correct_index: 2
+      explanation: "seccomp filters kernel system calls available to processes inside the container."
+    - id: "L301-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Silent CNI Trap"
+      prompt: "You apply a default-deny `NetworkPolicy` to `payments`, yet a pod in `web-public` still reaches `payments-api:8443`. Most likely cause?"
+      options:
+        - "The pod used HTTP/1.1"
+        - "PSA `restricted` disabled NetworkPolicy"
+        - "TLS 1.3 bypassed the firewall"
+        - "The cluster's CNI does not have a NetworkPolicy controller enabled, so NetworkPolicy YAML is ignored"
+      correct_index: 3
+      explanation: "NetworkPolicies require a policy-enforcing CNI (Cilium, Calico, or kube-router) to take effect."
+    - id: "L301-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "PSA Enforcement Mode"
+      prompt: "A namespace is labeled `pod-security.kubernetes.io/warn: restricted` only. What happens when someone submits a `privileged: true` pod?"
+      options:
+        - "Kubernetes prints a warning message but still admits and runs the privileged pod"
+        - "Kubernetes blocks the pod immediately"
+        - "Kubernetes converts the pod to non-root automatically"
+        - "The node reboots"
+      correct_index: 0
+      explanation: "You must set `pod-security.kubernetes.io/enforce: restricted` to reject non-compliant pods."
+    - id: "L301-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Read-Only Root FS"
+      prompt: "A hardened pod has `readOnlyRootFilesystem: true`, but the app needs to write small temporary scratch files to `/tmp`. Best practice?"
+      options:
+        - "Turn off `readOnlyRootFilesystem`"
+        - "Mount a size-limited `emptyDir` volume at `/tmp` while keeping the container root filesystem read-only"
+        - "Mount the host's `/etc` directory"
+        - "Run the container as UID 0"
+      correct_index: 1
+      explanation: "A size-capped `emptyDir` at `/tmp` preserves root filesystem immutability while supporting scratch files."
+    - id: "L301-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "ServiceAccount Token"
+      prompt: "Why should a customer-facing frontend pod that never calls the Kubernetes API set `automountServiceAccountToken: false`?"
+      options:
+        - "To speed up DNS"
+        - "To disable HTTPS"
+        - "To prevent a compromised container from reading `/var/run/secrets/kubernetes.io/serviceaccount/token` and probing the cluster API"
+        - "Because k3s forbids ServiceAccounts"
+      correct_index: 2
+      explanation: "Removing unnecessary ServiceAccount tokens shrinks post-compromise lateral movement."
+    - id: "L301-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "DNS Broken After Egress Deny"
+      prompt: "Right after applying a default-deny Egress `NetworkPolicy`, pods cannot resolve internal service hostnames. Fix?"
+      options:
+        - "Add an explicit Egress allow rule for UDP/TCP port `53` to `kube-system` CoreDNS pods"
+        - "Remove `default-deny` completely"
+        - "Enable `privileged: true`"
+        - "Hardcode `/etc/hosts` in Git"
+      correct_index: 0
+      explanation: "Default-deny Egress blocks DNS unless port 53 to CoreDNS is explicitly allowlisted."
+    - id: "L301-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "CreateContainerConfigError"
+      prompt: "A pod with `runAsNonRoot: true` fails to start with `container has runAsNonRoot and image will run as root`. Why?"
+      options:
+        - "The CNI dropped port 53"
+        - "The container image defaults to UID 0 and no non-zero `runAsUser` (e.g., `10001`) was set in the image or `securityContext`"
+        - "etcd is encrypted"
+        - "The node ran out of disk"
+      correct_index: 1
+      explanation: "Specify a non-zero `USER` in the image and pin a numeric `runAsUser` in `securityContext`."
+    - id: "L301-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `LES-301` offline lab workspace?"
+      options:
+        - "`rm -rf /etc/rancher`"
+        - "`kubectl delete ns kube-system`"
+        - "`rm -rf /tmp/k3s_hardening_lab`"
+        - "`systemctl stop k3s`"
+      correct_index: 2
+      explanation: "Clean up only `/tmp/k3s_hardening_lab`."
+
+    - id: "L301-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Capabilities Drop"
+      prompt: "Under PSA `restricted`, what must a container's `securityContext.capabilities.drop` include?"
+      options:
+        - "`[\"ALL\"]`"
+        - "`[\"NET_ADMIN\"]` only"
+        - "`[\"SYS_PTRACE\"]` only"
+        - "An empty list `[]`"
+      correct_index: 0
+      explanation: "Dropping `ALL` Linux capabilities removes unnecessary root-like privileges from containers."
+    - id: "L301-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Privilege Escalation"
+      prompt: "What does `allowPrivilegeEscalation: false` prevent inside a Linux container?"
+      options:
+        - "Reading environment variables"
+        - "A child process gaining more privileges than its parent (e.g., via setuid/setgid binaries)"
+        - "Opening outbound TCP connections"
+        - "Writing to `stdout`"
+      correct_index: 1
+      explanation: "Setting `allowPrivilegeEscalation: false` sets the kernel `no_new_privs` flag on the container."
+    - id: "L301-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Additive Policies"
+      prompt: "When multiple Kubernetes `NetworkPolicy` objects select the same pod, how are their allow rules combined?"
+      options:
+        - "Only the alphabetically first policy applies"
+        - "They cancel each other out"
+        - "Additively (union of all allowed flows across matching policies)"
+        - "By random selection"
+      correct_index: 2
+      explanation: "Once any policy selects a pod for a direction, only flows permitted by the union of matching policies are allowed."
+    - id: "L301-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "hostPath Risk"
+      prompt: "Why does PSA `restricted` forbid `hostPath` volumes in banking application namespaces?"
+      options:
+        - "Mounting host paths (like `/`, `/etc`, or container sockets) allows trivial container-to-node breakout"
+        - "Because `hostPath` only works on Windows"
+        - "Because `hostPath` disables TLS"
+        - "Because k3s lacks filesystem drivers"
+      correct_index: 0
+      explanation: "Host filesystem mounts undermine container isolation and expose node credentials."
+    - id: "L301-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Namespace Isolation"
+      prompt: "How do you allow ONLY pods in `dmz-ingress` (not `web-public`) to reach `payments-api:8443`?"
+      options:
+        - "Allow `0.0.0.0/0` on port 8443"
+        - "Use an Ingress `NetworkPolicy` with `namespaceSelector` matching `dmz-ingress` plus `podSelector` matching the gateway label"
+        - "Turn off kube-proxy"
+        - "Run both pods in the `default` namespace"
+      correct_index: 1
+      explanation: "Combining `namespaceSelector` and `podSelector` restricts ingress strictly to authorized gateway pods."
+    - id: "L301-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "k3s Kernel Defaults"
+      prompt: "What does the k3s flag `--protect-kernel-defaults` enforce on a hardened node?"
+      options:
+        - "Disables Linux firewalling"
+        - "Automatically installs `privileged` pods"
+        - "Causes kubelet to fail loudly if host sysctl kernel parameters do not match CIS-hardened expectations instead of silently overriding them"
+        - "Turns off etcd encryption"
+      correct_index: 2
+      explanation: "`--protect-kernel-defaults` ensures host kernel hardening is explicitly managed rather than silently altered by kubelet."
+    - id: "L301-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Default Namespace Hygiene"
+      prompt: "Why should production banking workloads never be deployed into the `default` namespace?"
+      options:
+        - "Dedicated namespaces isolate PSA labels, RBAC scopes, ResourceQuotas, and NetworkPolicies cleanly per security domain"
+        - "Because `default` cannot run TCP services"
+        - "Because k3s deletes `default` daily"
+        - "Because `default` has no DNS"
+      correct_index: 0
+      explanation: "Dedicated namespaces provide clear trust boundaries for policies, quotas, and RBAC."
+    - id: "L301-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "NetworkPolicy Label Mismatch"
+      prompt: "Your `allow-ingress-dmz` policy uses `namespaceSelector: {name: dmz-ingress}`, yet gateway traffic is still dropped. What built-in Kubernetes label should you check?"
+      options:
+        - "`kubernetes.io/hostname`"
+        - "`kubernetes.io/metadata.name: dmz-ingress` (auto-populated by Kubernetes on every namespace)"
+        - "`app.kubernetes.io/version`"
+        - "`beta.kubernetes.io/arch`"
+      correct_index: 1
+      explanation: "Kubernetes automatically sets `kubernetes.io/metadata.name`, whereas a custom `name` label may not exist."
+    - id: "L301-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "App Crash on ReadOnly FS"
+      prompt: "A Java/Python banking service crashes on startup after enabling `readOnlyRootFilesystem: true` because it tries to write a PID/cache file to `/var/cache/app`. Clean fix?"
+      options:
+        - "Mount a small `emptyDir` volume at `/var/cache/app` (or reconfigure cache path to `/tmp`) while keeping root FS read-only"
+        - "Remove `readOnlyRootFilesystem: true`"
+        - "Give the pod `SYS_ADMIN`"
+        - "Disable PSA"
+      correct_index: 0
+      explanation: "Mount narrow writable `emptyDir` volumes only for explicit scratch/cache paths."
+    - id: "L301-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Verifying Policy Enforcement"
+      prompt: "What is the strongest proof for an auditor that `NetworkPolicy` segmentation works on your k3s cluster?"
+      options:
+        - "Showing the YAML file in Git"
+        - "Checking `kubectl get pods`"
+        - "A repeatable negative test showing allowed `dmz-ingress -> payments:8443` succeeds while `web-public -> payments:8443` times out/drops"
+        - "Printing the node's IP address"
+      correct_index: 2
+      explanation: "Positive + negative connectivity tests prove real kernel-level CNI enforcement."

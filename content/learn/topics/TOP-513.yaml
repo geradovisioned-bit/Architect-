@@ -1,0 +1,438 @@
+schema_version: "1.0"
+id: "TOP-513"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "ARB & Comms"
+title: "ArchiMate 3.2 Viewpoints & Executive ARB Defense"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Model banking transformations across **ArchiMate 3.2 Motivation, Business, Application, and Technology layers**, assemble stakeholder-specific **viewpoints**, and defend architectural trade-offs concisely before an **Executive Architecture Review Board (ARB)**."
+  prerequisites:
+    - "Understanding of C4 diagrams (TOP-113), MADR/ADRs and STRIDE threat modeling (TOP-114), and DORA/BCBS 239/PCI DSS v4.0.1 controls."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline ArchiMate traceability-matrix and ARB readiness validator lab)."
+  why_bank_cares: "Brilliant banking architectures fail in the boardroom when presented as a single 90-box 'wall of boxes' that confuses the CFO, CRO, and CISO. **ArchiMate 3.2 viewpoints** link regulatory drivers (EU DORA, BCBS 239) straight down to application components, PostgreSQL nodes, and HSMs — giving the **ARB** crisp, auditable traceability for funding and risk sign-off."
+  concepts:
+    - heading: "1. ArchiMate 3.2 Layered Architecture & Motivation Extension"
+      body: "**ArchiMate 3.2** (The Open Group) organizes enterprise architecture into clean, typed layers: **Motivation** (Stakeholders, Drivers, Requirements, Constraints such as DORA RPO=0), **Business** (Business Processes & Services like SEPA Instant Settlement), **Application** (Payment API, ACL, Ledger Service), and **Technology** (PostgreSQL 17 Nodes, Patroni Quorum, FIPS 140-3 HSM, WORM Archive). Typed relationships (`Realization`, `Serving`, `Flow`, `Composition`) enforce precision."
+    - heading: "2. Stakeholder-Specific Viewpoints (Never One Diagram for Everyone)"
+      body: "A **Viewpoint** filters the single underlying architecture model to answer one stakeholder's exact questions: **(a) Executive / CFO Viewpoint** (Capabilities, 5-year TCO, migration waves, decommissioning savings), **(b) Risk / CISO / Regulator Viewpoint** (Motivation -> DORA/PCI controls -> Trust boundaries & DR RPO/RTO), and **(c) Engineering / Technology Viewpoint** (Nodes, mTLS, Patroni, WAL, sizing)."
+    - heading: "3. End-to-End Regulatory Traceability Matrix"
+      body: "During EU supervisory inspections, regulators ask: *'Show me how DORA Art. 28 exit readiness or BCBS 239 data lineage is enforced in production.'* A **Traceability Matrix** maps `Regulation -> Architectural Requirement -> Application/Tech Control -> ADR -> Automated Test / Drill Evidence`, leaving zero unlinked 'orphan' requirements."
+    - heading: "4. Structuring an Executive ARB Defense (Pyramid Principle)"
+      body: "Lead with the **Decision Ask** in the first 90 seconds (Context -> Decision Needed -> 3 Considered Options with TCO/Risk trade-offs -> Recommended Option -> Residual Risk & Mitigations -> Explicit Conditions/Exit Criteria). Never bury the ask on Slide 28."
+    - heading: "5. Handling Hostile ARB Challenges & Time-Bound Waivers"
+      body: "Expect sharp questions from the CFO (*'Where is the 24x7 labor in your TCO?'*), CISO (*'What happens if a token is stolen?'*), and CRO (*'What is your PoNR rollback plan?'*). Answer with quantified evidence and ADRs. When an exception to a standard is unavoidable, issue a **time-bound, risk-owner-signed ARB Waiver** with a mandatory remediation date — never an indefinite verbal pass."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Defending Core Ledger Modernization at ARB"
+    scenario: "The Lead Enterprise Architect has 20 minutes before Nordic Meridian Bank's Executive ARB (CIO, CFO, CISO, CRO, Head of Retail) to secure EUR 4.2M funding and DORA sign-off for the phased `CORE-MOD` migration."
+    steps:
+      - "Step 1: Open with a 1-slide **Executive Decision Brief** stating the exact ask (approve Cohort Wave 1–3 budget & ADR-014 Single-Writer Architecture) and comparing 3 options: Do Nothing (rising mainframe risk), Big-Bang Cutover (unacceptable outage risk), and Phased Strangler Fig + ACL (recommended)."
+      - "Step 2: Present three focused **ArchiMate 3.2 Viewpoints**: (1) Motivation-to-Compliance View linking DORA/BCBS 239/PCI DSS to RPO=0, WORM archival, and vendor exit drills; (2) Application Cooperation View showing ACL + Cohort Router; (3) Technology Deployment View showing Dual-Site Patroni + HSM."
+      - "Step 3: Show the **Traceability Matrix** proving 100% of regulatory requirements link to an accepted ADR and a scheduled verification drill (no orphan controls)."
+      - "Step 4: Close with the **5-Year TCO Sensitivity & Risk Register** (including Legacy Decommissioning savings and a 90-day time-bound waiver for one legacy BI report), winning unanimous ARB approval with documented conditions."
+  diagram_path: "diagrams/top-513-archimate-arb-defense.svg"
+  diagram_caption: "Figure 1: ArchiMate 3.2 four-layer traceability stack (Motivation, Business, Application, Technology) filtered into Executive, Risk/CISO, and Engineering viewpoints for ARB defense."
+  common_mistakes:
+    - "Presenting a single unreadable 80-box diagram to the CFO, CISO, and SRE lead instead of tailored ArchiMate viewpoints."
+    - "Burying the actual decision ask and cost/risk trade-offs at the end of a 40-slide technical walkthrough."
+    - "Leaving 'orphan' regulatory requirements (e.g., DORA RPO=0) with no traced technical control, ADR, or verification drill."
+    - "Presenting only one 'pet option' to the ARB without comparing realistic alternatives (including Do Nothing) and residual risks."
+    - "Granting permanent, untracked architectural exceptions instead of time-bound, risk-owner-signed ARB waivers."
+  key_terms:
+    - "TERM-ARCHIMATE"
+    - "TERM-VIEWPOINT"
+    - "TERM-ARB"
+    - "TERM-TRACEABILITY-MATRIX"
+    - "TERM-ADR"
+  summary:
+    - "Use **ArchiMate 3.2** across Motivation, Business, Application, and Technology layers to maintain one coherent, auditable model."
+    - "Filter that model into **stakeholder-specific viewpoints** (Executive/CFO, Risk/CISO, Engineering) and back it with a zero-orphan **Traceability Matrix**."
+    - "Win **ARB** approvals using the Pyramid Principle (Decision Ask first, 3 quantified options, ADRs, residual risks, and time-bound waivers)."
+  sources:
+    - title: "The Open Group — ArchiMate 3.2 Specification (Layers & Viewpoints)"
+      url: "https://pubs.opengroup.org/architecture/archimate3-doc/"
+      status: "Verified"
+      cost: "Free"
+    - title: "TOGAF Standard, 10th Edition — Architecture Governance & ARB Practice"
+      url: "https://www.opengroup.org/togaf"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python ArchiMate 3.2 regulatory traceability-matrix validator and ARB submission completeness checker inside `/tmp/archimate_arb_lab`."
+  time_needed: "45 minutes (traceability graph check + orphan requirement detector + ARB readiness scorecard + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/archimate_arb_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic ArchiMate JSON models in `/tmp/archimate_arb_lab` — never touches external tools or host files."
+  setup:
+    - "Create `/tmp/archimate_arb_lab`."
+  steps:
+    - step: 1
+      title: "Validate Motivation -> Application -> Technology -> Evidence traceability with zero orphans"
+      command: |
+        mkdir -p /tmp/archimate_arb_lab && python3 - <<'PY'
+        requirements = [
+            {"id": "REQ-DORA-RPO0", "reg": "DORA Art. 11", "app": "Ledger-Service", "tech": "Patroni-Sync-PG17", "adr": "ADR-008", "drill": "Q1-Failover-Drill"},
+            {"id": "REQ-BCBS-WORM", "reg": "BCBS 239",     "app": "Archive-Exporter", "tech": "S3-WORM-Compliance", "adr": "ADR-015", "drill": "Offline-Query-Drill"},
+            {"id": "REQ-DORA-EXIT", "reg": "DORA Art. 28", "app": "Card-ACL", "tech": "", "adr": "ADR-016", "drill": ""},
+        ]
+        for r in requirements:
+            missing = [k for k in ("app", "tech", "adr", "drill") if not r.get(k)]
+            status = "TRACED_OK" if not missing else f"ORPHAN_GAP({','.join(missing)})"
+            print(f"{r['id']} [{r['reg']}]: {status}")
+        PY
+      expected_output: "Prints TRACED_OK for REQ-DORA-RPO0 and REQ-BCBS-WORM, and flags REQ-DORA-EXIT with ORPHAN_GAP(tech,drill) (not yet run on your host)."
+    - step: 2
+      title: "Filter a single ArchiMate model into CFO, CISO, and Engineering stakeholder viewpoints"
+      command: |
+        python3 - <<'PY'
+        model_elements = [
+            {"id": "E1", "layer": "Motivation",  "name": "DORA Art. 28 Exit Readiness", "views": ["CISO", "CFO"]},
+            {"id": "E2", "layer": "Business",    "name": "SEPA Instant Settlement",     "views": ["CFO", "CISO", "ENG"]},
+            {"id": "E3", "layer": "Application", "name": "ACL Cohort Router",           "views": ["ENG", "CISO"]},
+            {"id": "E4", "layer": "Technology",  "name": "PostgreSQL 17 + FIPS HSM",    "views": ["ENG", "CISO"]},
+            {"id": "E5", "layer": "Strategy",    "name": "5-Yr TCO & Legacy OpEx Drop", "views": ["CFO"]},
+        ]
+        for vp in ("CFO", "CISO", "ENG"):
+            items = [f"{e['layer']}:{e['name']}" for e in model_elements if vp in e["views"]]
+            print(f"VIEWPOINT_{vp}: {items}")
+        PY
+      expected_output: "Prints tailored element lists for VIEWPOINT_CFO, VIEWPOINT_CISO, and VIEWPOINT_ENG from one shared model (not yet run on your host)."
+    - step: 3
+      title: "Score an ARB defense packet for mandatory executive governance gates"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        packet = {
+            "decision_ask_on_slide_1": True,
+            "options_compared_count": 3,
+            "includes_5yr_tco_sensitivity": True,
+            "zero_orphan_traceability": True,
+            "all_waivers_time_bound": True,
+            "ponr_and_rollback_defined": True,
+        }
+        passed = all([
+            packet["decision_ask_on_slide_1"],
+            packet["options_compared_count"] >= 3,
+            packet["includes_5yr_tco_sensitivity"],
+            packet["zero_orphan_traceability"],
+            packet["all_waivers_time_bound"],
+            packet["ponr_and_rollback_defined"],
+        ])
+        out = pathlib.Path("/tmp/archimate_arb_lab/arb_readiness.json")
+        out.write_text(json.dumps({"arb_ready": passed, "checks": packet}, indent=2))
+        print(out.read_text())
+        PY
+      expected_output: "Prints JSON with arb_ready: true saved to /tmp/archimate_arb_lab/arb_readiness.json (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/archimate_arb_lab/arb_readiness.json"
+    expected_output: "Confirms /tmp/archimate_arb_lab/arb_readiness.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/archimate_arb_lab"
+    note: "Deletes only the disposable /tmp/archimate_arb_lab directory."
+  injected_fault:
+    title: "Wall-of-Boxes ARB Deck With Undated Permanent Waiver"
+    broken_snippet: |
+      # ARB Submission Packet:
+      slides_before_decision_ask: 24
+      diagram_style: "Single 85-box diagram for CFO, CISO, and SREs"
+      options_evaluated: ["Our Preferred Option Only"]
+      security_waiver: "Exempt legacy ETL from mTLS permanently (no expiry)"
+    symptom: "The CFO rejects funding because TCO trade-offs are invisible, the CISO blocks sign-off over the permanent mTLS waiver, and the ARB defers the project by 2 quarters."
+    diagnosis_prompt: "Identify all four ARB governance anti-patterns in this submission and describe how to restructure it."
+    fix: "Put the Decision Ask on Slide 1, compare >= 3 quantified options (including Do Nothing), split the model into ArchiMate CFO/CISO/Engineering viewpoints with zero-orphan traceability, and replace the permanent exemption with a 90-day risk-owner-signed waiver."
+
+practical:
+  title: "Executive ARB Defense Packet & ArchiMate 3.2 Viewpoints (Nordic Meridian Bank)"
+  brief: "Prepare a concise **Executive ARB Defense Packet** for Nordic Meridian Bank's Core Payment Ledger Modernization (`CORE-LEG` -> `CORE-MOD`). Include a Slide-1 Decision Brief (3 quantified options), three **ArchiMate 3.2 Viewpoints** (Executive/CFO, Risk/CISO, Technology), a **Regulatory Traceability Matrix** (DORA, BCBS 239, PCI DSS v4.0.1), and a **Time-Bound Waiver** template."
+  constraints:
+    - "Decision Ask and 3-option comparison (including Do Nothing) must appear upfront."
+    - "Every regulatory requirement must trace through Motivation -> Business -> Application -> Technology -> ADR -> Drill Evidence."
+    - "Any exception must have a named Risk Owner, compensating control, and hard expiry date."
+  deliverables:
+    - "Executive Decision Brief & 3-Option Trade-Off Table (TCO, Risk, Timeline, Reversibility)."
+    - "ArchiMate 3.2 Viewpoint Specification (CFO, CISO/Regulator, Engineering) + Traceability Matrix."
+    - "Top-3 Anticipated Executive Objections (CFO, CISO, CRO) with evidence-backed responses & Waiver record."
+  rubric:
+    - criterion: "Crisp Pyramid-Principle Decision Ask upfront with balanced 3-option comparison (incl. Do Nothing)"
+      points: 20
+    - criterion: "Correct ArchiMate 3.2 layering (Motivation, Business, Application, Technology) across 3 distinct viewpoints"
+      points: 25
+    - criterion: "Zero-orphan Regulatory Traceability Matrix linking DORA/BCBS 239/PCI DSS to ADRs and verification drills"
+      points: 25
+    - criterion: "Quantified responses to CFO (TCO/Labor), CISO (mTLS/WORM), and CRO (PoNR/Exit) challenges"
+      points: 15
+    - criterion: "Proper time-bound ARB Waiver structure (Risk Owner, compensating control, expiry date)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Slide-1 Executive Decision Brief**
+    - **Ask:** Approve EUR 4.2M funding and ADR-014..018 for phased Strangler Fig migration of 400k accounts to `CORE-MOD` (PostgreSQL 17) over 18 months, retiring `CORE-LEG` to capture EUR 1.1M/yr OpEx savings.
+    - **Options:** (A) Do Nothing — EUR 1.1M/yr rising mainframe support, high DORA end-of-life risk; (B) Big-Bang Cutover — lowest short-term adapter cost, unacceptable multi-day outage & regulator risk; (C) Phased Strangler Fig + ACL + Single-Writer Cohorts (Recommended) — controlled blast radius, tested pre-PoNR rollback, 3.8-yr payback.
+
+    **2. ArchiMate 3.2 Viewpoints & Traceability**
+    - **CFO Viewpoint:** Strategy/Capabilities -> Migration Waves -> 5-Yr TCO (incl. DR 2.2x, PUE, 24x7 FTEs) -> Legacy Decommissioning OpEx drop.
+    - **CISO/CRO Viewpoint:** Motivation (DORA Art. 11/28, BCBS 239, PCI DSS v4.0.1) -> Trust Boundaries -> mTLS/DPoP, Patroni RPO=0, WORM Compliance Lock.
+    - **Engineering Viewpoint:** Application (ACL, Cohort Router, Outbox Relay) -> Technology (PG17 Primary/DR/Witness, FIPS 140-3 HSM, pgBackRest).
+    - **Traceability Matrix:** Every requirement maps `Regulation -> Req -> App/Tech Control -> ADR -> Drill Evidence` (0 orphans).
+
+    **3. Executive Q&A & Time-Bound Waiver**
+    - **CFO:** 24x7 SRE labor (5.2 FTEs/seat shared across 3 platforms) and Year-5 refresh are explicitly modeled in TCO sensitivity bands.
+    - **CISO:** Zero Bearer fallback (RFC 8705/9449); legacy certs revoked on Stage-5 retirement.
+    - **CRO:** 14-day 0-cent shadow reads + automated Abort Gates + PoNR lock.
+    - **Waiver WVR-2026-04:** 90-day temporary exemption for one legacy AML CSV reader (Compensating control: dedicated isolated VLAN + IP allowlist; Owner: Head of Financial Crime Ops; Hard Expiry: 2027-03-31).
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T513-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "ArchiMate Layers"
+      prompt: "Which four core/extension ArchiMate 3.2 layers connect regulatory goals down to servers and databases?"
+      options:
+        - "Motivation, Business, Application, and Technology"
+        - "HTML, CSS, SQL, and Bash"
+        - "DMZ, LAN, WAN, and Wi-Fi"
+        - "CapEx, OpEx, PUE, and WAL"
+      correct_index: 0
+      explanation: "ArchiMate 3.2 traces Motivation (goals/requirements) -> Business -> Application -> Technology."
+    - id: "T513-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "ArchiMate Viewpoint"
+      prompt: "Why does ArchiMate emphasize stakeholder-specific 'Viewpoints' instead of one giant enterprise diagram?"
+      options:
+        - "ArchiMate only allows 5 boxes per file"
+        - "Each stakeholder (CFO, CISO, Engineer) needs a focused slice of the same underlying model answering their specific concerns without clutter"
+        - "Diagrams cannot show relationships"
+        - "Executives prefer raw SQL logs"
+      correct_index: 1
+      explanation: "Viewpoints filter one consistent repository to match each audience's decision needs."
+    - id: "T513-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Pyramid Principle in ARB"
+      prompt: "You have 20 minutes to present a core banking migration to the Executive ARB. Where should the Decision Ask and 3-option summary appear?"
+      options:
+        - "Hidden in Appendix Slide 42"
+        - "Sent in a follow-up email next month"
+        - "On Slide 1 (first 90 seconds) so executives frame every technical detail around the decision"
+        - "Nowhere — let the board guess the ask"
+      correct_index: 2
+      explanation: "Leading with the Decision Ask respects executive time and focuses Q&A on trade-offs."
+    - id: "T513-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Orphan Requirement"
+      prompt: "In a regulatory Traceability Matrix, `REQ-DORA-EXIT` links to a vendor contract clause, but has no Application/Technology export mechanism and no scheduled drill. What is this called?"
+      options:
+        - "A completed control"
+        - "A synchronous commit"
+        - "A valid permanent waiver"
+        - "An orphan / untraced requirement gap that will fail supervisory audit"
+      correct_index: 3
+      explanation: "Every regulatory requirement must trace end-to-end to technical controls, ADRs, and test evidence."
+    - id: "T513-P05"
+      pool: "primary"
+      kind: "recall"
+      topic: "Time-Bound ARB Waiver"
+      prompt: "What three elements MUST every approved ARB architectural waiver contain?"
+      options:
+        - "Named Risk Owner, documented compensating controls, and a hard expiration/remediation date"
+        - "Verbal approval only, no date, and no owner"
+        - "Only a Jira ticket number"
+        - "A permanent exemption from all future audits"
+      correct_index: 0
+      explanation: "Time-bound waivers with explicit owners and compensating controls prevent permanent security debt."
+    - id: "T513-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "CFO Viewpoint Focus"
+      prompt: "Which items belong primarily in the CFO's Executive ARB Viewpoint?"
+      options:
+        - "Linux `nftables` hook priorities and `wal_log_hints`"
+        - "Business capabilities, 5-year TCO sensitivity bands, migration wave funding, and legacy decommissioning OpEx savings"
+        - "Exact PostgreSQL `EXPLAIN ANALYZE` plans"
+        - "PKCS#11 C struct headers"
+      correct_index: 1
+      explanation: "CFOs evaluate capital allocation, 5-year TCO, sensitivity risk, and OpEx payback."
+    - id: "T513-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Comparing Alternatives"
+      prompt: "Why should an ARB proposal always include 'Option 0: Do Nothing / Status Quo' alongside two architectural options?"
+      options:
+        - "To fill slide space"
+        - "Because Do Nothing is always the best choice"
+        - "To quantify the true cost and regulatory risk of inaction as a baseline for the investment"
+        - "To avoid writing ADRs"
+      correct_index: 2
+      explanation: "Quantifying the rising cost and risk of the status quo justifies why change is necessary now."
+    - id: "T513-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Diagram Inconsistency"
+      prompt: "During an ARB review, the CISO notices that the Security slide shows mTLS to the ledger, while the Engineering slide shows plain HTTP. What caused this?"
+      options:
+        - "PostgreSQL bit rot"
+        - "DNS caching"
+        - "Too few CPU cores"
+        - "Maintaining disconnected static slide drawings instead of generating viewpoints from one governed architecture model"
+      correct_index: 3
+      explanation: "Model-backed viewpoints prevent contradictory slides across stakeholder decks."
+    - id: "T513-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Scope Creep at ARB"
+      prompt: "An ARB grants 'Conditional Approval' pending a verified shadow-read drill before Wave 1 cutover. How should this condition be tracked?"
+      options:
+        - "Record the condition in the ARB Decision Log and linked ADR as a mandatory pre-cutover Go/No-Go gate"
+        - "Ignore it once funding is released"
+        - "Delete the meeting minutes"
+        - "Mark it complete immediately without running the drill"
+      correct_index: 0
+      explanation: "Conditional ARB approvals must convert into auditable, gated delivery milestones."
+    - id: "T513-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-513` offline ArchiMate & ARB validator workspace?"
+      options:
+        - "rm -rf /usr/bin"
+        - "rm -rf /tmp/archimate_arb_lab"
+        - "rm -rf /etc/ssh"
+        - "reboot"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/archimate_arb_lab`."
+
+    - id: "T513-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Motivation Layer Elements"
+      prompt: "In ArchiMate 3.2, which layer models regulatory mandates like 'EU DORA RPO = 0' or 'BCBS 239 Data Lineage'?"
+      options:
+        - "Technology Layer"
+        - "Physical Layer"
+        - "Motivation Layer (Drivers, Requirements, Constraints)"
+        - "Network Layer"
+      correct_index: 2
+      explanation: "The Motivation layer captures stakeholders, drivers, goals, requirements, and regulatory constraints."
+    - id: "T513-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "ArchiMate vs C4"
+      prompt: "How do ArchiMate 3.2 and the C4 model complement each other in a bank?"
+      options:
+        - "They cannot be used in the same organization"
+        - "C4 replaces all financial regulations"
+        - "ArchiMate is only for CSS styling"
+        - "ArchiMate models enterprise-wide Motivation/Business/App/Tech traceability, while C4 zooms into developer-friendly Container/Component internals"
+      correct_index: 3
+      explanation: "ArchiMate excels at cross-enterprise governance and traceability; C4 excels at software-system engineering clarity."
+    - id: "T513-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "CISO / Regulator Viewpoint"
+      prompt: "Which elements should dominate the CISO & Regulator Viewpoint for a new payments core?"
+      options:
+        - "Regulatory drivers (DORA/PCI/BCBS 239), trust boundaries, mTLS/DPoP, HSM custody, RPO=0 HA, and WORM audit lineage"
+        - "Office furniture layout"
+        - "Frontend button hover animations"
+        - "Internal sprint velocity charts"
+      correct_index: 0
+      explanation: "Security and regulatory stakeholders focus on threat boundaries, cryptographic controls, resilience, and auditability."
+    - id: "T513-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ARB Role in Governance"
+      prompt: "What is the core mandate of a bank's Architecture Review Board (ARB)?"
+      options:
+        - "Micromanaging variable names in pull requests"
+        - "Governing major architectural decisions, cross-domain risk trade-offs, standards compliance, ADRs, and time-bound waivers"
+        - "Replacing the production SRE on-call team"
+        - "Writing marketing brochures"
+      correct_index: 1
+      explanation: "The ARB provides cross-functional alignment across technology, risk, security, and finance."
+    - id: "T513-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "Realization Relationship"
+      prompt: "In ArchiMate 3.2, what does a 'Realization' relationship between a Technology Node (e.g., Patroni PG17 Cluster) and a Requirement (e.g., RPO = 0) signify?"
+      options:
+        - "The node deletes the requirement"
+        - "The node is unrelated to the requirement"
+        - "The concrete technical artifact implements or satisfies that higher-level requirement"
+        - "The requirement is deprecated"
+      correct_index: 2
+      explanation: "Realization links concrete implementations upward to the services or requirements they fulfill."
+    - id: "T513-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Handling Tough CRO Questions"
+      prompt: "At ARB, the CRO asks: 'What stops a defective cohort cutover from corrupting 50,000 customer balances?' Best evidence-backed answer?"
+      options:
+        - "'Our developers are very careful.'"
+        - "'We will fix bugs after customers call support.'"
+        - "'We disabled logging to go faster.'"
+        - "'Single-writer epoch fencing (ADR-014), 14 days of 0-cent shadow reads, automated Abort Gates, and a pre-PoNR rollback switch drilled in staging.'"
+      correct_index: 3
+      explanation: "Executives trust concrete, testable engineering controls backed by ADRs — not verbal assurances."
+    - id: "T513-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Pre-Read Discipline"
+      prompt: "Why do high-performing banking ARBs circulate a concise 2–4 page pre-read (with ADRs and viewpoints) 72 hours before the meeting?"
+      options:
+        - "So members review details in advance and spend live meeting time debating trade-offs and making decisions rather than listening to slides read aloud"
+        - "To prevent anyone from asking questions"
+        - "To avoid keeping written records"
+        - "Because projectors are banned"
+      correct_index: 0
+      explanation: "Structured pre-reads turn ARB sessions into high-signal decision forums."
+    - id: "T513-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Expired Waiver Drift"
+      prompt: "A 90-day ARB waiver for a legacy unencrypted batch feed expired 4 months ago with no remediation. What governance control is broken?"
+      options:
+        - "PostgreSQL autovacuum"
+        - "Automated waiver-expiry tracking and escalation to the ARB / Risk Committee when remediation deadlines slip"
+        - "NTP synchronization"
+        - "WAL compression"
+      correct_index: 1
+      explanation: "Waivers only work when tracked in a governance register with automated expiry escalation."
+    - id: "T513-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Unlinked ADR"
+      prompt: "An engineering team changes the core database from synchronous to asynchronous replication in production without updating the ARB or ADR. Impact?"
+      options:
+        - "Better compliance"
+        - "No impact at all"
+        - "Silent architecture drift that breaks the traced DORA RPO=0 requirement and invalidates the ARB risk sign-off"
+        - "Lower PUE"
+      correct_index: 2
+      explanation: "Material changes to risk-bearing properties (RPO/RTO, security, TCO) require a superseding ADR and ARB re-review."
+    - id: "T513-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Over-Complex Presentation"
+      prompt: "During an ARB defense, you have 5 minutes left and the board still hasn't seen your recommendation because you spent 15 minutes explaining low-level Linux namespaces. Fix for next time?"
+      options:
+        - "Talk 3x faster"
+        - "Add 20 more slides"
+        - "Cancel the ARB"
+        - "Use the Pyramid Principle: present the Decision Ask, 3 options, and recommendation in the first 3 minutes, and keep low-level details in Appendix slides for Q&A"
+      correct_index: 3
+      explanation: "Top-down executive structure ensures the decision is always debated even under tight timeboxes."

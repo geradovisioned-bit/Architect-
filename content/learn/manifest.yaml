@@ -1,606 +1,599 @@
 schema_version: "1.0"
-version: "1.8.0"
+version: 2.0.0
 total_planned_hours: 1200
 integrated_practice_hours: 202
 topics:
-  # Phase 1 — Foundations, Linux Isolation & Core Ledgers (14 topics x 18h = 252h + 48h practice = 300h)
-  - id: "LES-101"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Core Integrity"
-    title: "Double-Entry Ledger Integrity in PostgreSQL"
+  - id: LES-101
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Core Integrity
+    title: Double-Entry Ledger Integrity in PostgreSQL
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/LES-101.yaml"
-    legacy_lesson_id: "LES-101"
-  - id: "LES-102"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Payment Reliability"
-    title: "Payment Idempotency & Transactional Outbox Pattern"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-101.yaml
+    legacy_lesson_id: LES-101
+  - id: LES-102
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Payment Reliability
+    title: Payment Idempotency & Transactional Outbox Pattern
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/LES-102.yaml"
-    legacy_lesson_id: "LES-102"
-  - id: "LES-103"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Network Isolation"
-    title: "Banking Zone Segmentation (nftables & ip netns)"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-102.yaml
+    legacy_lesson_id: LES-102
+  - id: LES-103
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Network Isolation
+    title: Banking Zone Segmentation (nftables & ip netns)
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/LES-103.yaml"
-    legacy_lesson_id: "LES-103"
-  - id: "TOP-104"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Core Integrity"
-    title: "ACID Isolation Levels, MVCC & Write-Skew Anomalies"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-103.yaml
+    legacy_lesson_id: LES-103
+  - id: TOP-104
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Core Integrity
+    title: ACID Isolation Levels, MVCC & Write-Skew Anomalies
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-104.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-104.yaml
     legacy_lesson_id: null
-  - id: "TOP-105"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Core Integrity"
-    title: "PostgreSQL Indexing, Locking & Deadlock Prevention"
+  - id: TOP-105
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Core Integrity
+    title: PostgreSQL Indexing, Locking & Deadlock Prevention
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-105.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-105.yaml
     legacy_lesson_id: null
-  - id: "TOP-106"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Payment Foundations"
-    title: "ISO 20022 Core Messages (pacs.008, pacs.002, camt.053)"
-    estimated_hours: 18
-    lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-106.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-107"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Payment Foundations"
-    title: "Clearing vs Settlement Rails & Cut-Off Windows"
+  - id: TOP-106
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Payment Foundations
+    title: ISO 20022 Core Messages (pacs.008, pacs.002, camt.053)
     estimated_hours: 18
     lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-107.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-106.yaml
     legacy_lesson_id: null
-  - id: "TOP-108"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Network Isolation"
-    title: "Linux Network Namespaces, veth Pairs & VRF Routing"
-    estimated_hours: 18
-    lab_hours: 14
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-108.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-109"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Network Isolation"
-    title: "Stateful nftables Policies, NAT & Drop Logging"
-    estimated_hours: 18
-    lab_hours: 14
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-109.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-110"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Crypto & PKI"
-    title: "Internal X.509 PKI Hierarchy (Root, Issuing & Leaf CA)"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-110.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-111"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Crypto & PKI"
-    title: "TLS 1.3 & Mutual TLS (mTLS) Handshake Forensics"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-111.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-112"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "Crypto & PKI"
-    title: "HSM Key Custody, PKCS#11 & Threat Modeling"
+  - id: TOP-107
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Payment Foundations
+    title: Clearing vs Settlement Rails & Cut-Off Windows
     estimated_hours: 18
     lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-112.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-107.yaml
     legacy_lesson_id: null
-  - id: "TOP-113"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "EA Basics"
-    title: "C4 Context & Container Diagrams (Offline SVG)"
+  - id: TOP-108
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Network Isolation
+    title: Linux Network Namespaces, veth Pairs & VRF Routing
+    estimated_hours: 18
+    lab_hours: 14
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-108.yaml
+    legacy_lesson_id: null
+  - id: TOP-109
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Network Isolation
+    title: Stateful nftables Policies, NAT & Drop Logging
+    estimated_hours: 18
+    lab_hours: 14
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-109.yaml
+    legacy_lesson_id: null
+  - id: TOP-110
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Crypto & PKI
+    title: Internal X.509 PKI Hierarchy (Root, Issuing & Leaf CA)
+    estimated_hours: 18
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-110.yaml
+    legacy_lesson_id: null
+  - id: TOP-111
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Crypto & PKI
+    title: TLS 1.3 & Mutual TLS (mTLS) Handshake Forensics
+    estimated_hours: 18
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-111.yaml
+    legacy_lesson_id: null
+  - id: TOP-112
+    phase: PH-1
+    belt: BELT-WHITE
+    module: Crypto & PKI
+    title: HSM Key Custody, PKCS#11 & Threat Modeling
     estimated_hours: 18
     lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-113.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-112.yaml
     legacy_lesson_id: null
-  - id: "TOP-114"
-    phase: "PH-1"
-    belt: "BELT-WHITE"
-    module: "EA Basics"
-    title: "Markdown ADRs (MADR) & STRIDE Threat Modeling"
+  - id: TOP-113
+    phase: PH-1
+    belt: BELT-WHITE
+    module: EA Basics
+    title: C4 Context & Container Diagrams (Offline SVG)
     estimated_hours: 18
     lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-114.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-113.yaml
     legacy_lesson_id: null
-
-  # Phase 2 — Payment Rails, HA Databases & IAM (14 topics x 18h = 252h + 48h practice = 300h)
-  - id: "LES-201"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Database HA"
-    title: "PostgreSQL 17 Streaming Replication & Split-Brain Fencing"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/LES-201.yaml"
-    legacy_lesson_id: "LES-201"
-  - id: "LES-202"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Database HA"
-    title: "Point-in-Time Recovery (PITR) Drills with WAL Archiving"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/LES-202.yaml"
-    legacy_lesson_id: "LES-202"
-  - id: "LES-203"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "IAM & Audit"
-    title: "OAuth 2.1, PKCE & Hash-Chained Immutable Audit Logging"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/LES-203.yaml"
-    legacy_lesson_id: "LES-203"
-  - id: "TOP-204"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Payment Rails"
-    title: "Saga Orchestration & Compensating Journal Entries"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-204.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-205"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Payment Rails"
-    title: "End-of-Day Reconciliation & Duplicate-Payment Triage"
-    estimated_hours: 18
-    lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-205.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-206"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Payment Rails"
-    title: "SEPA Instant & TIPS Concepts [UNVERIFIED PDF links]"
+  - id: TOP-114
+    phase: PH-1
+    belt: BELT-WHITE
+    module: EA Basics
+    title: Markdown ADRs (MADR) & STRIDE Threat Modeling
     estimated_hours: 18
     lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-206.yaml"
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-114.yaml
     legacy_lesson_id: null
-  - id: "TOP-207"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Database HA"
-    title: "Quorum Consensus, 3rd-Site Witness & Watchdog Fencing"
+  - id: LES-201
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Database HA
+    title: PostgreSQL 17 Streaming Replication & Split-Brain Fencing
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-207.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-208"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Database HA"
-    title: "Patroni Failover Labs & pg_rewind Re-Sync"
-    estimated_hours: 18
-    lab_hours: 14
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-208.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-209"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "Database HA"
-    title: "Backup Corruption Testing & RPO = 0 Verification"
-    estimated_hours: 18
-    lab_hours: 14
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-209.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-210"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "IAM & Audit"
-    title: "OAuth 2.0 Security BCP (RFC 9700) Threat Analysis"
-    estimated_hours: 18
-    lab_hours: 12
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-210.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-211"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "IAM & Audit"
-    title: "Sender-Constrained Tokens (mTLS / DPoP)"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-201.yaml
+    legacy_lesson_id: LES-201
+  - id: LES-202
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Database HA
+    title: Point-in-Time Recovery (PITR) Drills with WAL Archiving
     estimated_hours: 18
     lab_hours: 13
-    status: "draft"
-    version: "1.0.0"
-    content_file: "topics/TOP-211.yaml"
-    legacy_lesson_id: null
-  - id: "TOP-212"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "IAM & Audit"
-    title: "Local OIDC / Keycloak Container Integration Lab"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-202.yaml
+    legacy_lesson_id: LES-202
+  - id: LES-203
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: IAM & Audit
+    title: OAuth 2.1, PKCE & Hash-Chained Immutable Audit Logging
     estimated_hours: 18
-    lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-203.yaml
+    legacy_lesson_id: LES-203
+  - id: TOP-204
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Payment Rails
+    title: Saga Orchestration & Compensating Journal Entries
+    estimated_hours: 18
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-204.yaml
     legacy_lesson_id: null
-  - id: "TOP-213"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "IAM & Audit"
-    title: "OWASP API Security Top 10 for Retail Banking"
+  - id: TOP-205
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Payment Rails
+    title: End-of-Day Reconciliation & Duplicate-Payment Triage
+    estimated_hours: 18
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-205.yaml
+    legacy_lesson_id: null
+  - id: TOP-206
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Payment Rails
+    title: SEPA Instant & TIPS Concepts [UNVERIFIED PDF links]
     estimated_hours: 18
     lab_hours: 12
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-206.yaml
     legacy_lesson_id: null
-  - id: "TOP-214"
-    phase: "PH-2"
-    belt: "BELT-YELLOW"
-    module: "IAM & Audit"
-    title: "Secrets Lifecycle, Rotation & WORM Audit Retention"
+  - id: TOP-207
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Database HA
+    title: Quorum Consensus, 3rd-Site Witness & Watchdog Fencing
     estimated_hours: 18
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-207.yaml
     legacy_lesson_id: null
-
-  # Phase 3 — Platforms, Virtualization & Resilience (13 topics x 19h = 247h + 53h practice = 300h)
-  - id: "LES-301"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Container Security"
-    title: "Hardened k3s, Pod Security Restricted & Default-Deny NetworkPolicy"
+  - id: TOP-208
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Database HA
+    title: Patroni Failover Labs & pg_rewind Re-Sync
+    estimated_hours: 18
+    lab_hours: 14
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-208.yaml
+    legacy_lesson_id: null
+  - id: TOP-209
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: Database HA
+    title: Backup Corruption Testing & RPO = 0 Verification
+    estimated_hours: 18
+    lab_hours: 14
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-209.yaml
+    legacy_lesson_id: null
+  - id: TOP-210
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: IAM & Audit
+    title: OAuth 2.0 Security BCP (RFC 9700) Threat Analysis
+    estimated_hours: 18
+    lab_hours: 12
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-210.yaml
+    legacy_lesson_id: null
+  - id: TOP-211
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: IAM & Audit
+    title: Sender-Constrained Tokens (mTLS / DPoP)
+    estimated_hours: 18
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-211.yaml
+    legacy_lesson_id: null
+  - id: TOP-212
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: IAM & Audit
+    title: Local OIDC / Keycloak Container Integration Lab
+    estimated_hours: 18
+    lab_hours: 14
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-212.yaml
+    legacy_lesson_id: null
+  - id: TOP-213
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: IAM & Audit
+    title: OWASP API Security Top 10 for Retail Banking
+    estimated_hours: 18
+    lab_hours: 12
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-213.yaml
+    legacy_lesson_id: null
+  - id: TOP-214
+    phase: PH-2
+    belt: BELT-YELLOW
+    module: IAM & Audit
+    title: Secrets Lifecycle, Rotation & WORM Audit Retention
+    estimated_hours: 18
+    lab_hours: 13
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-214.yaml
+    legacy_lesson_id: null
+  - id: LES-301
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Container Security
+    title: Hardened k3s, Pod Security Restricted & Default-Deny NetworkPolicy
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-301"
-  - id: "LES-302"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Virtualization"
-    title: "Broadcom VCF vs Proxmox VE vs KVM/QEMU Exit-Strategy Trade-Offs"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-301.yaml
+    legacy_lesson_id: LES-301
+  - id: LES-302
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Virtualization
+    title: Broadcom VCF vs Proxmox VE vs KVM/QEMU Exit-Strategy Trade-Offs
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-302"
-  - id: "LES-303"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Container Security"
-    title: "etcd Encryption at Rest, RBAC Least Privilege & HSM Key Custody"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-302.yaml
+    legacy_lesson_id: LES-302
+  - id: LES-303
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Container Security
+    title: etcd Encryption at Rest, RBAC Least Privilege & HSM Key Custody
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-303"
-  - id: "TOP-304"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Platform Hardening"
-    title: "Ubuntu 24.04 Host & CIS Baseline Hardening [UNVERIFIED rev]"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-303.yaml
+    legacy_lesson_id: LES-303
+  - id: TOP-304
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Platform Hardening
+    title: Ubuntu 24.04 Host & CIS Baseline Hardening [UNVERIFIED rev]
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-304.yaml
     legacy_lesson_id: null
-  - id: "TOP-305"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Supply Chain"
-    title: "Offline Mirror Registry, SBOMs & SHA-256 Image Pinning"
+  - id: TOP-305
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Supply Chain
+    title: Offline Mirror Registry, SBOMs & SHA-256 Image Pinning
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-305.yaml
     legacy_lesson_id: null
-  - id: "TOP-306"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Observability"
-    title: "Metrics, Logs, Alerts & Tail-Latency (p95/p99) Signals"
+  - id: TOP-306
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Observability
+    title: Metrics, Logs, Alerts & Tail-Latency (p95/p99) Signals
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-306.yaml
     legacy_lesson_id: null
-  - id: "TOP-307"
-    phase: "PH-3"
-    belt: "BELT-GREEN"
-    module: "Storage & HA"
-    title: "VM/Container Storage Sizing, etcd Disk I/O & Snapshots"
+  - id: TOP-307
+    phase: PH-3
+    belt: BELT-GREEN
+    module: Storage & HA
+    title: VM/Container Storage Sizing, etcd Disk I/O & Snapshots
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-307.yaml
     legacy_lesson_id: null
-  - id: "LES-401"
-    phase: "PH-3"
-    belt: "BELT-BROWN"
-    module: "Resilience"
-    title: "Active-Active vs Active-Passive Topologies & CAP Trade-Offs"
+  - id: LES-401
+    phase: PH-3
+    belt: BELT-BROWN
+    module: Resilience
+    title: Active-Active vs Active-Passive Topologies & CAP Trade-Offs
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-401"
-  - id: "LES-402"
-    phase: "PH-3"
-    belt: "BELT-BROWN"
-    module: "Chaos Engineering"
-    title: "Controlled Chaos Game Days with tc-netem Inside Netns"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-401.yaml
+    legacy_lesson_id: LES-401
+  - id: LES-402
+    phase: PH-3
+    belt: BELT-BROWN
+    module: Chaos Engineering
+    title: Controlled Chaos Game Days with tc-netem Inside Netns
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-402"
-  - id: "LES-403"
-    phase: "PH-3"
-    belt: "BELT-BROWN"
-    module: "EU DORA"
-    title: "EU DORA Operational Resilience Testing & Timed DR Failover Report"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-402.yaml
+    legacy_lesson_id: LES-402
+  - id: LES-403
+    phase: PH-3
+    belt: BELT-BROWN
+    module: EU DORA
+    title: EU DORA Operational Resilience Testing & Timed DR Failover Report
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-403"
-  - id: "TOP-404"
-    phase: "PH-3"
-    belt: "BELT-BROWN"
-    module: "Resilience"
-    title: "SLOs, SLIs, Error Budgets & Change-Freeze Governance"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-403.yaml
+    legacy_lesson_id: LES-403
+  - id: TOP-404
+    phase: PH-3
+    belt: BELT-BROWN
+    module: Resilience
+    title: SLOs, SLIs, Error Budgets & Change-Freeze Governance
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-404.yaml
     legacy_lesson_id: null
-  - id: "TOP-405"
-    phase: "PH-3"
-    belt: "BELT-BROWN"
-    module: "Resilience"
-    title: "Timeouts, Exponential Backoff w/ Jitter, Circuit Breakers & Bulkheads"
+  - id: TOP-405
+    phase: PH-3
+    belt: BELT-BROWN
+    module: Resilience
+    title: Timeouts, Exponential Backoff w/ Jitter, Circuit Breakers & Bulkheads
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-405.yaml
     legacy_lesson_id: null
-  - id: "TOP-406"
-    phase: "PH-3"
-    belt: "BELT-BROWN"
-    module: "EU DORA"
-    title: "Blameless Postmortems & DORA Incident Workflow [UNVERIFIED NCA]"
+  - id: TOP-406
+    phase: PH-3
+    belt: BELT-BROWN
+    module: EU DORA
+    title: Blameless Postmortems & DORA Incident Workflow [UNVERIFIED NCA]
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-406.yaml
     legacy_lesson_id: null
-
-  # Phase 4 — Regulation, FinOps, Modernization & ARB (13 topics x 19h = 247h + 53h practice = 300h)
-  - id: "LES-501"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Regulation"
-    title: "EU DORA, BCBS 239 & PCI DSS v4.0.1 Control Mapping & Data Lineage"
+  - id: LES-501
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Regulation
+    title: EU DORA, BCBS 239 & PCI DSS v4.0.1 Control Mapping & Data Lineage
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-501"
-  - id: "LES-502"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "FinOps"
-    title: "FinOps 5-Year TCO & Peak TPS Capacity Modeling"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-501.yaml
+    legacy_lesson_id: LES-501
+  - id: LES-502
+    phase: PH-4
+    belt: BELT-BLACK
+    module: FinOps
+    title: FinOps 5-Year TCO & Peak TPS Capacity Modeling
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-502"
-  - id: "LES-503"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Modernization"
-    title: "Strangler-Fig Core Modernization & ARB Capstone Defense"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-502.yaml
+    legacy_lesson_id: LES-502
+  - id: LES-503
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Modernization
+    title: Strangler-Fig Core Modernization & ARB Capstone Defense
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
-    legacy_lesson_id: "LES-503"
-  - id: "TOP-504"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Regulation"
-    title: "BCBS 239 Automated Risk Data Lineage Pipelines"
+    status: draft
+    version: 1.0.0
+    content_file: topics/LES-503.yaml
+    legacy_lesson_id: LES-503
+  - id: TOP-504
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Regulation
+    title: BCBS 239 Automated Risk Data Lineage Pipelines
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-504.yaml
     legacy_lesson_id: null
-  - id: "TOP-505"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Regulation"
-    title: "PCI DSS v4.0.1 CDE Segmentation Testing & PAN Tokenization"
+  - id: TOP-505
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Regulation
+    title: PCI DSS v4.0.1 CDE Segmentation Testing & PAN Tokenization
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-505.yaml
     legacy_lesson_id: null
-  - id: "TOP-506"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Regulation"
-    title: "DORA Register of Information & ICT Concentration Risk"
+  - id: TOP-506
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Regulation
+    title: DORA Register of Information & ICT Concentration Risk
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-506.yaml
     legacy_lesson_id: null
-  - id: "TOP-507"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Governance"
-    title: "Vendor Exit Plans, Contract Clauses & Renewal Drills"
+  - id: TOP-507
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Governance
+    title: Vendor Exit Plans, Contract Clauses & Renewal Drills
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-507.yaml
     legacy_lesson_id: null
-  - id: "TOP-508"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "FinOps"
-    title: "On-Prem Hardware, DR, Power/Cooling & 24x7 Labor Modeling"
+  - id: TOP-508
+    phase: PH-4
+    belt: BELT-BLACK
+    module: FinOps
+    title: On-Prem Hardware, DR, Power/Cooling & 24x7 Labor Modeling
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-508.yaml
     legacy_lesson_id: null
-  - id: "TOP-509"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "FinOps"
-    title: "Peak TPS, Queueing Latency & Multi-Year WAL Storage Models"
+  - id: TOP-509
+    phase: PH-4
+    belt: BELT-BLACK
+    module: FinOps
+    title: Peak TPS, Queueing Latency & Multi-Year WAL Storage Models
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-509.yaml
     legacy_lesson_id: null
-  - id: "TOP-510"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Modernization"
-    title: "Anti-Corruption Layer (ACL) & Single-Writer Cohort Routing"
+  - id: TOP-510
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Modernization
+    title: Anti-Corruption Layer (ACL) & Single-Writer Cohort Routing
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-510.yaml
     legacy_lesson_id: null
-  - id: "TOP-511"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Modernization"
-    title: "Shadow-Read Reconciliation, Abort Gates & Rollback Switch"
+  - id: TOP-511
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Modernization
+    title: Shadow-Read Reconciliation, Abort Gates & Rollback Switch
     estimated_hours: 19
     lab_hours: 14
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-511.yaml
     legacy_lesson_id: null
-  - id: "TOP-512"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "Modernization"
-    title: "Legacy Decommissioning & Statutory WORM Archival"
+  - id: TOP-512
+    phase: PH-4
+    belt: BELT-BLACK
+    module: Modernization
+    title: Legacy Decommissioning & Statutory WORM Archival
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-512.yaml
     legacy_lesson_id: null
-  - id: "TOP-513"
-    phase: "PH-4"
-    belt: "BELT-BLACK"
-    module: "ARB & Comms"
-    title: "ArchiMate 3.2 Viewpoints & Executive ARB Defense"
+  - id: TOP-513
+    phase: PH-4
+    belt: BELT-BLACK
+    module: ARB & Comms
+    title: ArchiMate 3.2 Viewpoints & Executive ARB Defense
     estimated_hours: 19
     lab_hours: 13
-    status: "missing"
-    version: null
-    content_file: null
+    status: draft
+    version: 1.0.0
+    content_file: topics/TOP-513.yaml
     legacy_lesson_id: null

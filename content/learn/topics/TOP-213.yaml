@@ -1,0 +1,442 @@
+schema_version: "1.0"
+id: "TOP-213"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "IAM & Audit"
+title: "OWASP API Security Top 10 for Retail Banking"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 12
+pass_mark_pct: 75
+
+explanation:
+  objective: "Identify and remediate the highest-impact **OWASP API Security Top 10 (2023)** vulnerabilities in retail banking APIs—specifically **BOLA (API1)**, **BOPLA (API3)**, **BFLA (API5)**, **Business Flow Abuse (API6)**, and **SSRF (API7)**—using server-side ownership checks, strict DTO schemas, and egress controls."
+  prerequisites:
+    - "Understanding of OAuth 2.0 / OIDC token validation (TOP-210, TOP-212) and Idempotency (LES-102)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS for offline API security regression testing."
+  why_bank_cares: "Strong TLS and OIDC authentication do **not** stop an authenticated customer from changing `/accounts/1001` to `/accounts/1002` (**BOLA**) or injecting `\"daily_limit_cents\": 99999999` into a profile update (**BOPLA**). In retail banking, authorization and business-logic flaws lead directly to cross-customer data leaks, unauthorized transfers, and **EU DORA (2022/2554)** / **PCI DSS v4.0.1** reportable incidents."
+  concepts:
+    - heading: "1. API1 — Broken Object Level Authorization (BOLA)"
+      body: "The #1 API flaw in banking. A user with a valid JWT for `cust-101` requests `GET /v1/accounts/acct-202/statements` or `POST /v1/transfers` with `source_account_id: acct-202`. Every handler MUST enforce **row-level ownership** (`WHERE account_id = $1 AND owner_id = $jwt_sub`), never trusting client-supplied IDs alone—even if they are UUIDs."
+    - heading: "2. API3 — Broken Object Property Level Authorization (BOPLA)"
+      body: "Combines **Excessive Data Exposure** (returning internal fields like `kyc_risk_score` or `ssn_hash` in JSON responses) and **Mass Assignment** (binding raw request JSON straight into a database model so an attacker overwrites `role: 'ADMIN'` or `overdraft_limit`). Fix both with explicit allowlisted **Input DTOs** and **Output DTOs**."
+    - heading: "3. API5 — Broken Function Level Authorization (BFLA)"
+      body: "Occurs when administrative or back-office endpoints (e.g., `POST /v1/admin/freeze-account` or `DELETE /v1/customers/{id}`) check only *'Is the caller authenticated?'* instead of verifying **explicit role/scope claims** (`roles` contains `ops_compliance`). Always deny by default and enforce RBAC/ABAC centrally at the API gateway AND inside each microservice."
+    - heading: "4. API4 & API6 — Resource Consumption & Sensitive Business Flow Abuse"
+      body: "**API4** (Unrestricted Resource Consumption) lets attackers send `limit=1000000` on statement queries to exhaust DB memory. **API6** (Sensitive Business Flows) targets banking logic—such as automating card-PIN brute-forcing, micro-transfer account enumeration, or rapid bonus-referral farming. Defend with strict pagination caps, per-account rate limits, step-up MFA, and idempotency."
+    - heading: "5. API7 — Server-Side Request Forgery (SSRF)"
+      body: "When a banking service fetches a user-supplied URL (e.g., webhook callbacks for business banking or invoice PDF fetchers), an attacker supplies `http://169.254.169.254/` or `http://10.10.2.5:5432/` to probe internal infrastructure. Block SSRF by resolving DNS first, rejecting private/link-local/loopback IP ranges (RFC 1918, `127.0.0.0/8`, `169.254.0.0/16`), enforcing HTTPS allowlists, and isolating egress in a dedicated proxy."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Closing BOLA, BOPLA, and BFLA Before Launch"
+    scenario: "During a pre-launch security review of Nordic Meridian Bank's Retail API, a pentester logs in as Customer A (`sub: cust-101`) and tests three endpoints."
+    steps:
+      - "Step 1 (BOLA): Pentester calls `GET /v1/accounts/acct-202` (owned by `cust-202`). The patched API queries `WHERE id = 'acct-202' AND owner_id = 'cust-101'`, finds zero rows, and returns **HTTP 403/404** without leaking balance data."
+      - "Step 2 (BOPLA): Pentester sends `PATCH /v1/profile` with `{\"email\": \"a@b.test\", \"daily_limit_cents\": 99999900}`. The API's strict Pydantic/Zod Input DTO accepts only `email` and `phone`, rejecting `daily_limit_cents` with **HTTP 400**."
+      - "Step 3 (BFLA): Pentester calls `POST /v1/admin/unfreeze/acct-101` using a valid customer JWT. The function-level policy requires `staff:compliance` from the `meridian-staff` realm and immediately returns **HTTP 403 Forbidden**."
+      - "Step 4 (Regression): All three negative tests are committed into CI so any future refactor that drops an ownership predicate fails the build."
+  diagram_path: "diagrams/top-213-owasp-api-banking.svg"
+  diagram_caption: "Figure 1: Defense-in-depth API security pipeline stopping BOLA (row ownership), BOPLA (DTO allowlists), BFLA (role checks), and SSRF (egress IP filter)."
+  common_mistakes:
+    - "Relying on unguessable UUIDs as 'security' instead of enforcing server-side BOLA ownership checks."
+    - "Binding raw JSON request bodies directly into ORM models (`Object.assign(user, req.body)`), enabling Mass Assignment (BOPLA)."
+    - "Checking admin roles only in the frontend UI (hiding buttons) while leaving backend `POST /admin/*` endpoints open (BFLA)."
+    - "Validating SSRF URLs with a naive string check (`startsWith('https://')`) without resolving DNS and blocking private/loopback IPs or HTTP redirects."
+    - "Returning full database rows in API responses and letting the mobile app 'hide' sensitive fields on screen."
+  key_terms:
+    - "TERM-BOLA"
+    - "TERM-BFLA"
+    - "TERM-BOPLA"
+    - "TERM-SSRF"
+    - "TERM-IDEMPOTENCY-KEY"
+  summary:
+    - "Authentication proves *who* called; **BOLA**, **BOPLA**, and **BFLA** enforce *which record*, *which fields*, and *which action* that caller may touch."
+    - "Always enforce `owner_id = jwt.sub` in data queries, strip/reject unexpected fields via strict Input/Output DTOs, and cap pagination/rate limits."
+    - "Defend webhook/URL fetchers against **SSRF** by blocking private, loopback, and link-local IP ranges after DNS resolution and disabling untrusted redirects."
+  sources:
+    - title: "OWASP API Security Top 10 (2023)"
+      url: "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+      status: "Verified"
+      cost: "Free"
+    - title: "OWASP API Security Project — Cheat Sheets & Testing Guide"
+      url: "https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Run an offline Python security test harness in `/tmp/owasp_api_lab` that verifies BOLA ownership enforcement, BOPLA mass-assignment rejection, BFLA role gating, and SSRF private-IP blocking."
+  time_needed: "45 minutes (build API guard functions + run attack simulations + verify fail-closed responses + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/owasp_api_lab`)."
+    software:
+      - "Python 3.11+ standard library (`ipaddress`, `urllib.parse`, `json`)"
+  isolation_warning: "Runs completely offline inside `/tmp/owasp_api_lab` with in-memory mock accounts — makes zero outbound network calls."
+  setup:
+    - "Create `/tmp/owasp_api_lab`."
+  steps:
+    - step: 1
+      title: "Test BOLA (ownership check) and BFLA (function-level role check)"
+      command: |
+        mkdir -p /tmp/owasp_api_lab && python3 - <<'PY'
+        ACCOUNTS = {
+            'acct-101': {'owner': 'cust-101', 'balance_cents': 50000, 'kyc_internal_flag': 'LOW'},
+            'acct-202': {'owner': 'cust-202', 'balance_cents': 990000, 'kyc_internal_flag': 'PEP'},
+        }
+        def get_account(jwt_claims, acct_id):
+            row = ACCOUNTS.get(acct_id)
+            if not row or row['owner'] != jwt_claims['sub']:
+                return 403, {'error': 'forbidden'}
+            # Output DTO allowlist (prevents BOPLA excessive data exposure)
+            return 200, {'account_id': acct_id, 'balance_cents': row['balance_cents']}
+        def admin_freeze(jwt_claims, acct_id):
+            if 'ops_compliance' not in jwt_claims.get('roles', []):
+                return 403, {'error': 'admin_role_required'}
+            return 200, {'frozen': acct_id}
+        cust_jwt = {'sub': 'cust-101', 'roles': ['retail_customer']}
+        ops_jwt = {'sub': 'staff-9', 'roles': ['ops_compliance']}
+        print('OWN_ACCT:', get_account(cust_jwt, 'acct-101'))
+        print('BOLA_OTHER_ACCT:', get_account(cust_jwt, 'acct-202'))
+        print('BFLA_CUST_ADMIN:', admin_freeze(cust_jwt, 'acct-202'))
+        print('OPS_ADMIN_OK:', admin_freeze(ops_jwt, 'acct-202'))
+        PY
+      expected_output: "Prints 'OWN_ACCT: (200, ...)' without kyc_internal_flag, 'BOLA_OTHER_ACCT: (403, ...)', 'BFLA_CUST_ADMIN: (403, ...)', and 'OPS_ADMIN_OK: (200, ...)' (not yet run on your host)."
+    - step: 2
+      title: "Test BOPLA mass-assignment rejection via strict Input DTO"
+      command: |
+        python3 - <<'PY'
+        ALLOWED_PROFILE_FIELDS = {'email', 'phone'}
+        def patch_profile(payload):
+            unknown = set(payload.keys()) - ALLOWED_PROFILE_FIELDS
+            if unknown:
+                return 400, {'error': 'disallowed_fields', 'fields': sorted(unknown)}
+            return 200, {'updated': payload}
+        print('SAFE_PATCH:', patch_profile({'email': 'alice@meridian.test'}))
+        print('MASS_ASSIGN:', patch_profile({'email': 'alice@meridian.test', 'daily_limit_cents': 99999999, 'role': 'admin'}))
+        PY
+      expected_output: "Prints 'SAFE_PATCH: (200, ...)' and 'MASS_ASSIGN: (400, ...)' rejecting daily_limit_cents and role (not yet run on your host)."
+    - step: 3
+      title: "Test SSRF egress validator blocking loopback, RFC 1918, and cloud metadata IPs"
+      command: |
+        python3 - <<'PY'
+        import ipaddress
+        from urllib.parse import urlparse
+        def check_webhook_target(url, resolved_ip):
+            parsed = urlparse(url)
+            if parsed.scheme != 'https':
+                return 'BLOCK_NON_HTTPS'
+            ip = ipaddress.ip_address(resolved_ip)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return f'BLOCK_INTERNAL_IP:{ip}'
+            return f'ALLOW_PUBLIC:{ip}'
+        print('METADATA:', check_webhook_target('https://evil.test/hook', '169.254.169.254'))
+        print('RFC1918:', check_webhook_target('https://rebind.test/hook', '10.10.2.5'))
+        print('LOOPBACK:', check_webhook_target('https://local.test/hook', '127.0.0.1'))
+        print('PUBLIC_OK:', check_webhook_target('https://partner.example/hook', '198.51.100.24'))
+        PY
+      expected_output: "Prints BLOCK_INTERNAL_IP for 169.254.169.254, 10.10.2.5, and 127.0.0.1, and ALLOW_PUBLIC for 198.51.100.24 (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/owasp_api_lab"
+    expected_output: "Confirms /tmp/owasp_api_lab exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/owasp_api_lab"
+    note: "Deletes only the disposable /tmp/owasp_api_lab directory."
+  injected_fault:
+    title: "BOLA Vulnerability in Statement Export Endpoint"
+    broken_snippet: |
+      @app.get("/v1/accounts/{account_id}/statements")
+      def list_statements(account_id: str, limit: int = 100000, user=Depends(verify_jwt)):
+          # Bug 1: Missing owner_id = user.sub predicate (BOLA)
+          # Bug 2: Unbounded limit allows memory exhaustion (API4)
+          return db.query("SELECT * FROM postings WHERE account_id = %s LIMIT %s", (account_id, limit))
+    symptom: "Any authenticated customer can read another customer's account postings by swapping `account_id`, or crash the API worker by passing `limit=5000000`."
+    diagnosis_prompt: "Identify all three OWASP API Security Top 10 flaws in this 4-line endpoint (BOLA, API4, BOPLA) and write the hardened version."
+    fix: "Enforce ownership (`JOIN accounts a ON a.id = p.account_id WHERE p.account_id = %s AND a.owner_id = %s`), cap `limit = min(max(limit, 1), 100)`, and select only explicit customer-facing columns instead of `SELECT *`."
+
+practical:
+  title: "Retail Banking API Threat & Control Matrix (Nordic Meridian Bank)"
+  brief: "Produce an architecture control specification for Nordic Meridian Bank's Retail & Business Banking API covering BOLA (API1), BOPLA (API3), Resource Limits (API4), BFLA (API5), Business Flow Abuse (API6), and SSRF (API7) for webhook callbacks."
+  constraints:
+    - "Must enforce authorization server-side even when UUIDs are used as object identifiers."
+    - "Must prevent both mass assignment on writes and excessive data exposure on reads."
+    - "Must include automated CI negative security tests for each control."
+  deliverables:
+    - "Control table mapping OWASP API1, API3, API4, API5, API6, API7 to concrete architectural controls."
+    - "Webhook SSRF egress architecture (DNS resolution check, IP denylist, redirect policy, dedicated egress proxy)."
+    - "CI regression test suite specification (at least 4 negative test cases)."
+  rubric:
+    - criterion: "Server-side BOLA ownership enforcement pattern (SQL/repository predicate tied to `jwt.sub`)"
+      points: 20
+    - criterion: "BOPLA protection using strict Input DTOs (reject unknown fields) and Output DTOs (no `SELECT *`)"
+      points: 20
+    - criterion: "BFLA centralized + service-level role checks and API4/API6 pagination + rate/velocity controls"
+      points: 20
+    - criterion: "Complete SSRF defense (post-DNS IP check, block RFC 1918/loopback/link-local, disable untrusted redirects, egress proxy)"
+      points: 25
+    - criterion: "Concrete CI negative test cases covering cross-account, mass-assignment, role escalation, and SSRF"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. OWASP API Control Matrix**
+    - **API1 (BOLA):** Every account/transfer query binds `owner_id = jwt.sub` inside the data-access layer (and PostgreSQL RLS as defense-in-depth). Never rely on UUID secrecy.
+    - **API3 (BOPLA):** Strict schema validation with `additionalProperties: false` on all writes; explicit Output DTO serializers on all reads so internal AML/KYC fields never serialize.
+    - **API4 (Resource Consumption):** Hard page-size ceiling (`max 100`), cursor pagination, request body size cap (64 KB), and per-user/per-IP token-bucket rate limiting.
+    - **API5 (BFLA):** Default-deny route policy requiring explicit scopes/roles; administrative endpoints separated onto an internal staff gateway accepting only `meridian-staff` realm tokens.
+    - **API6 (Business Flow Abuse):** Velocity caps on transfers and beneficiary additions, idempotency keys on mutating endpoints, and step-up SCA/MFA on high-risk flows.
+
+    **2. Webhook SSRF Defense (API7)**
+    - Route all outbound customer webhooks through a dedicated DMZ egress proxy with no route to internal banking subnets.
+    - Resolve DNS, validate the resolved IP against an explicit denylist (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `169.254.0.0/16`, IPv6 `::1`/`fc00::/7`/`fe80::/10`), pin the connection to that verified IP (stopping DNS rebinding), require HTTPS, and disable HTTP redirects.
+
+    **3. CI Negative Regression Suite**
+    - Test 1: Customer A calling `GET /accounts/{custB}` -> assert `403`/`404`.
+    - Test 2: `PATCH /profile` with `{"role":"admin"}` -> assert `400`.
+    - Test 3: Customer JWT calling `POST /admin/freeze` -> assert `403`.
+    - Test 4: Registering webhook resolving to `169.254.169.254` or `10.0.0.5` -> assert blocked.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T213-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "BOLA Definition"
+      prompt: "What is Broken Object Level Authorization (BOLA / OWASP API1)?"
+      options:
+        - "Allowing an authenticated user to access or modify another user's object by substituting its ID in the request"
+        - "Using TLS 1.3 instead of TLS 1.2"
+        - "Compressing JSON responses with gzip"
+        - "Rotating JWKS keys every 90 days"
+      correct_index: 0
+      explanation: "BOLA occurs when an API verifies authentication but fails to verify ownership of the requested object ID."
+    - id: "T213-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "BOPLA Definition"
+      prompt: "Which two flaws are combined under OWASP API3 — Broken Object Property Level Authorization (BOPLA)?"
+      options:
+        - "DNS spoofing and ARP poisoning"
+        - "Excessive Data Exposure (on reads) and Mass Assignment (on writes)"
+        - "Buffer overflow and SQL injection"
+        - "Split-brain and bit rot"
+      correct_index: 1
+      explanation: "BOPLA covers both leaking hidden properties in responses and allowing clients to overwrite protected properties."
+    - id: "T213-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "BFLA Definition"
+      prompt: "A regular retail customer calls `DELETE /v1/admin/users/42` with their valid JWT and the server executes it. Which OWASP API category is this?"
+      options:
+        - "API7 — SSRF"
+        - "API4 — Unrestricted Resource Consumption"
+        - "API5 — Broken Function Level Authorization (BFLA)"
+        - "API10 — Unsafe Consumption of APIs"
+      correct_index: 2
+      explanation: "BFLA happens when privileged endpoints fail to enforce role/function authorization checks."
+    - id: "T213-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "UUID Myth"
+      prompt: "A developer argues: 'We replaced integer account IDs with random UUIDv4s, so we no longer need BOLA ownership checks.' Correct response?"
+      options:
+        - "Agree — UUIDv4s make BOLA impossible"
+        - "Use UUIDv1 instead"
+        - "Hide the UUID in a Base64 header"
+        - "Reject — UUIDs reduce enumeration but leak via logs, URLs, or receipts; server-side `owner_id = jwt.sub` checks remain mandatory"
+      correct_index: 3
+      explanation: "Obscurity is not authorization; every data query must still verify ownership server-side."
+    - id: "T213-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Mass Assignment Fix"
+      prompt: "A `PATCH /v1/customers/me` endpoint passes `req.body` directly into `customer.update(req.body)`. How do you fix this BOPLA flaw?"
+      options:
+        - "Validate input against an explicit allowlisted Input DTO (rejecting unknown fields like `role` or `overdraft_limit`) before updating"
+        - "Require the frontend to send only two fields"
+        - "Rename the endpoint to `PUT /v2/customers/me`"
+        - "Enable CORS for all origins"
+      correct_index: 0
+      explanation: "Allowlisted Input DTOs ensure clients can only modify explicitly permitted properties."
+    - id: "T213-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "SSRF Defense"
+      prompt: "Business banking customers can register a webhook URL for payment notifications. Which defense prevents SSRF against internal services?"
+      options:
+        - "Check only that the URL string contains `https://`"
+        - "Resolve DNS, block private/loopback/link-local IPs (`10.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`), disable untrusted redirects, and route via an isolated egress proxy"
+        - "Allow internal IPs on port 443 only"
+        - "Increase the HTTP timeout to 60 seconds"
+      correct_index: 1
+      explanation: "Post-DNS IP validation, redirect blocking, and egress proxy isolation stop SSRF and DNS rebinding."
+    - id: "T213-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "API4 Pagination"
+      prompt: "An attacker sends `GET /v1/transactions?limit=9999999` and crashes the API pod with OOM. Which control stops this?"
+      options:
+        - "Adding more RAM to the database"
+        - "Switching to XML"
+        - "Enforcing a strict server-side maximum page size (e.g., `limit <= 100`) and rate limiting"
+        - "Removing indexes"
+      correct_index: 2
+      explanation: "Unbounded page sizes are a classic API4 (Unrestricted Resource Consumption) vector."
+    - id: "T213-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Excessive Data Exposure"
+      prompt: "A mobile app only displays `name` and `balance`, yet inspecting the network tab shows `GET /v1/me` returns `internal_aml_score` and `tax_id`. Root cause?"
+      options:
+        - "The API serialized the raw database model instead of mapping to an explicit customer-safe Output DTO"
+        - "TLS 1.3 leaked the fields"
+        - "The mobile app cached an old CSS file"
+        - "The JWT expired early"
+      correct_index: 0
+      explanation: "Never rely on the UI to filter sensitive fields; filter them at the API Output DTO layer."
+    - id: "T213-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "SSRF Redirect Bypass"
+      prompt: "Your webhook validator blocks `169.254.169.254`, yet an attacker registers `https://public-attacker.test/redir` which returns `302 Location: http://169.254.169.254/latest/meta-data/`. Why did it succeed?"
+      options:
+        - "DNS was cached too long"
+        - "The HTTP client automatically followed the `302` redirect without re-validating the redirect target IP"
+        - "The webhook used POST instead of GET"
+        - "The certificate was self-signed"
+      correct_index: 1
+      explanation: "Disable automatic redirects on outbound webhook clients (or strictly re-validate every hop)."
+    - id: "T213-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-213` offline lab directory?"
+      options:
+        - "`rm -rf /var/log`"
+        - "`rm -rf /etc/nginx`"
+        - "`rm -rf /tmp/owasp_api_lab`"
+        - "`killall python3`"
+      correct_index: 2
+      explanation: "Clean up only `/tmp/owasp_api_lab`."
+
+    - id: "T213-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "API6 Business Flow"
+      prompt: "What does OWASP API6 (Unrestricted Access to Sensitive Business Flows) describe in banking?"
+      options:
+        - "Abusing legitimate business workflows (like rapid account opening, bonus farming, or PIN/card enumeration) via automation"
+        - "Forgetting to install PostgreSQL"
+        - "Using HTTP/2 instead of HTTP/1.1"
+        - "Enabling HSTS headers"
+      correct_index: 0
+      explanation: "API6 targets the business value of legitimate flows even when authentication and syntax are valid."
+    - id: "T213-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "API9 Inventory"
+      prompt: "Why is leaving an old, unpatched `/v1-beta/transfers` endpoint running in production dangerous (OWASP API9 — Improper Inventory Management)?"
+      options:
+        - "It uses slightly more disk space"
+        - "Shadow/deprecated APIs often lack newer security controls (like mTLS, rate limits, or BOLA fixes) and provide an easy bypass"
+        - "It speeds up load balancing"
+        - "It improves OpenAPI documentation"
+      correct_index: 1
+      explanation: "Maintaining an accurate API inventory and retiring deprecated versions eliminates forgotten backdoors."
+    - id: "T213-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "SSRF Target"
+      prompt: "Which IP address is a classic cloud/VM metadata target probed in SSRF attacks?"
+      options:
+        - "`8.8.8.8`"
+        - "`198.51.100.1`"
+        - "`169.254.169.254`"
+        - "`203.0.113.10`"
+      correct_index: 2
+      explanation: "`169.254.169.254` is the link-local instance metadata IP commonly abused to steal cloud IAM credentials."
+    - id: "T213-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Transfer Source Check"
+      prompt: "In `POST /v1/transfers` with body `{\"from_account\": \"A\", \"to_account\": \"B\", \"amount_cents\": 5000}`, which check prevents BOLA?"
+      options:
+        - "Verify that `from_account` belongs to `jwt.sub` in the database before debiting"
+        - "Verify only that `amount_cents > 0`"
+        - "Verify only that `to_account` exists"
+        - "Verify that `from_account` is a valid UUID string"
+      correct_index: 0
+      explanation: "Always confirm the authenticated subject owns `from_account` (or holds an explicit delegated mandate)."
+    - id: "T213-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "BFLA HTTP Method Swap"
+      prompt: "An API enforces admin checks on `GET /v1/admin/limits` but forgets to apply the decorator to `PUT /v1/admin/limits`. What architectural pattern prevents this?"
+      options:
+        - "Allowing all `PUT` requests"
+        - "Default-deny authorization middleware requiring explicit policy annotations on every route and HTTP method"
+        - "Hiding the `PUT` button in React"
+        - "Logging `PUT` requests once a month"
+      correct_index: 1
+      explanation: "Default-deny routing ensures no endpoint or HTTP verb is accidentally left unprotected."
+    - id: "T213-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Negative Amount Abuse"
+      prompt: "An attacker sends `POST /v1/transfers` with `amount_cents: -50000` hoping to pull money from the recipient. Which validation stops it?"
+      options:
+        - "Allowing floats"
+        - "Storing amounts as VARCHAR"
+        - "Enforcing strict positive integer domain validation (`amount_cents > 0`) at both API schema and DB `CHECK` constraint"
+        - "Ignoring negative signs in the UI only"
+      correct_index: 2
+      explanation: "Validate domain invariants at both the API schema boundary and the database constraint layer."
+    - id: "T213-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "API2 Broken Authentication"
+      prompt: "A bank's login endpoint has no lockout or rate limiting on OTP verification (`000000`–`999999`). Which OWASP API category does this violate?"
+      options:
+        - "API2 — Broken Authentication"
+        - "API7 — SSRF"
+        - "API9 — Improper Inventory Management"
+        - "API8 — Security Misconfiguration only"
+      correct_index: 0
+      explanation: "Unthrottled credential/OTP stuffing falls under API2 (Broken Authentication) and requires strict attempt limits."
+    - id: "T213-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "DNS Rebinding SSRF"
+      prompt: "Your API validates `hook.evil.test` -> `198.51.100.5` (public), then passes the hostname string to `requests.post()`, which resolves it a second time to `10.10.2.5`. What happened?"
+      options:
+        - "A TLS downgrade"
+        - "DNS rebinding — the second lookup returned an internal IP; pin the HTTP connection to the validated IP (or use a hardened egress proxy)"
+        - "A BOLA error"
+        - "An expired JWKS key"
+      correct_index: 1
+      explanation: "Validating DNS separately from connecting creates a TOCTOU window exploitable via DNS rebinding."
+    - id: "T213-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "403 vs 404 on BOLA"
+      prompt: "Why do many banking APIs return `404 Not Found` (or a uniform `403`) when a user requests an account ID they do not own?"
+      options:
+        - "To prevent attackers from enumerating whether a target account ID exists"
+        - "Because `404` is faster to serialize"
+        - "To trigger browser retries"
+        - "To bypass load balancers"
+      correct_index: 0
+      explanation: "Avoiding distinct error messages for 'exists but not yours' vs 'does not exist' reduces object enumeration."
+    - id: "T213-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Preventing Regression"
+      prompt: "What is the most reliable way to ensure a future code change does not reintroduce BOLA or BOPLA?"
+      options:
+        - "Rely on annual manual reviews only"
+        - "Disable unit tests to ship faster"
+        - "Add automated negative authorization tests (cross-user BOLA, extra-field BOPLA, non-admin BFLA) to CI on every pull request"
+        - "Turn off verbose logging"
+      correct_index: 2
+      explanation: "Automated negative security tests in CI catch authorization regressions immediately."

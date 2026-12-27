@@ -1,0 +1,431 @@
+schema_version: "1.0"
+id: "TOP-505"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Regulation"
+title: "PCI DSS v4.0.1 CDE Segmentation Testing & PAN Tokenization"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Shrink Nordic Meridian Bank's **PCI DSS v4.0.1** audit scope using a hardened **Token Vault** for **PAN tokenization**, and prove network isolation of the **Cardholder Data Environment (CDE)** through repeatable, fail-closed **segmentation testing**."
+  prerequisites:
+    - "Understanding of Linux network namespaces & default-deny `nftables` zone segmentation (LES-103, TOP-109) and HSM key custody (TOP-112)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline PAN tokenization vault & segmentation probe simulator)."
+  why_bank_cares: "Every server that touches a raw 16-digit **Primary Account Number (PAN)** — or sits on an unsegmented network that can reach it — falls inside **PCI DSS v4.0.1** audit scope, multiplying compliance cost and breach blast radius. By exchanging raw PANs at the perimeter for meaningless random **surrogate tokens** inside a tiny, air-tight **CDE Token Vault**, 95% of Nordic Meridian Bank's analytics, CRM, and ledger services stay **out of PCI scope**."
+  concepts:
+    - heading: "1. PCI DSS v4.0.1 scope categories: CDE, Connected-to, and Out-of-Scope"
+      body: "PCI DSS classifies systems into three buckets: **(1) CDE** (stores, processes, or transmits Account Data — PAN/SAD), **(2) Connected-to / Security-Impacting** (systems that connect to the CDE or provide security controls like IAM, SIEM, or jump hosts — also in scope), and **(3) Out-of-Scope** (provably isolated from the CDE with zero raw PAN access). True scope reduction requires *both* data minimization (tokenization) and verified network segmentation."
+    - heading: "2. PAN tokenization vs encryption (and never storing SAD)"
+      body: "Encrypting a PAN still leaves a cryptographic function of the card number on disk, keeping decryption services in scope. **Vault-based PAN tokenization** replaces the PAN with an irreversible random **surrogate token** (e.g., `tok_9f3a...`) mapped only inside an HSM-backed **Token Vault** in the CDE. Downstream apps store only `tok_9f3a...` and never hold decryption keys. Crucially, **Sensitive Authentication Data (SAD)** — CVV2/CVC2, PIN blocks, full track data — must **never be stored after authorization**."
+    - heading: "3. Deterministic vs non-deterministic tokens & format preservation"
+      body: "Use **non-deterministic random tokens** (UUID/CSPRNG) whenever possible so an attacker cannot correlate the same card across tables. When analytics or fraud detection needs cross-transaction correlation without exposing the PAN, use a separate **keyed HMAC-SHA256 surrogate** computed inside the CDE using an HSM-protected pepper — never unsalted SHA-256 of a PAN (16-digit PANs are trivially brute-forced!)."
+    - heading: "4. Mandatory PCI DSS v4.0.1 segmentation testing"
+      body: "Claiming a firewall isolates the CDE is not enough — **PCI DSS v4.0.1 Requirement 11.4.5** mandates active **penetration/segmentation testing** from out-of-scope zones toward the CDE (at least annually for merchants and **every 6 months for service providers**, plus after any significant network change). Every probe from `out-of-scope` to `CDE` must be dropped/refused and logged."
+    - heading: "5. Preventing token-vault bypasses & PAN log leakage"
+      body: "Tokenization fails if an API gateway logs raw HTTP request bodies containing PANs into a shared non-CDE ELK/Splunk cluster, or if a misconfigured route lets an out-of-scope pod call the Vault's `/detokenize` endpoint. Enforce strict **mTLS + allowlisted service identity** on `/detokenize` and run automated Luhn-pattern PAN scanners on non-CDE logs."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Tokenizing Card Checkout & Proving CDE Isolation"
+    scenario: "Nordic Meridian Bank processes retail card payments while keeping its Core Analytics and Customer Support portals strictly out of PCI DSS v4.0.1 scope."
+    steps:
+      - "Step 1 (Ingress Tokenization): The CDE Card Gateway receives the PAN + CVV2 over TLS 1.3, submits authorization to the card scheme, immediately **discards CVV2 (SAD)**, and calls the CDE **Token Vault** to receive `tok_card_7a91c2`."
+      - "Step 2 (Out-of-Scope Propagation): Only `tok_card_7a91c2`, masked last-4 (`****1111`), and amount_cents leave the CDE to Core Ledger, Support, and Risk Analytics."
+      - "Step 3 (Active Segmentation Test): Every 6 months (and after `nftables` edits), an automated probe runner executes TCP/UDP scans from `zone-analytics` and `zone-dmz` toward `zone-cde-vault:8443` and confirms **100% DROP** with zero reachable ports."
+      - "Step 4 (Log Hygiene & Evidence): Automated Luhn-regex log scrubbers verify zero raw PANs in non-CDE logs, and the signed segmentation report is archived in WORM for the QSA audit."
+  diagram_path: "diagrams/top-505-pci-cde-tokenization.svg"
+  diagram_caption: "Figure 1: PCI DSS v4.0.1 CDE Token Vault boundary replacing raw PANs with surrogate tokens, paired with active default-deny segmentation testing from out-of-scope zones."
+  common_mistakes:
+    - "Using plain unsalted SHA-256(PAN) as a 'token' — 16-digit PANs have small BIN+Luhn entropy and can be reversed via rainbow/GPU tables."
+    - "Logging raw HTTP request payloads before tokenization, leaking PANs into out-of-scope SIEM/ELK clusters and dragging them into PCI scope."
+    - "Storing CVV2/CVC2 (Sensitive Authentication Data) in a retry queue after authorization — strictly prohibited by PCI DSS v4.0.1 Req. 3.3."
+    - "Relying on static firewall config reviews without running active segmentation probe tests from out-of-scope subnets."
+    - "Allowing general microservices to call `/detokenize` without strict mTLS client-certificate allowlisting."
+  key_terms:
+    - "TERM-CDE"
+    - "TERM-PAN-TOKENIZATION"
+    - "TERM-PCI-DSS"
+    - "TERM-SEGMENTATION-TESTING"
+    - "TERM-TOKEN-VAULT"
+  summary:
+    - "Isolate raw PANs inside a minimal HSM-backed **CDE Token Vault** and propagate only random surrogate tokens downstream; **never store SAD (CVV2)** post-authorization."
+    - "Never use unsalted SHA-256(PAN) as a token; use CSPRNG vault tokens or HSM-keyed HMAC surrogates."
+    - "Prove CDE isolation continuously with active **segmentation testing** (100% blocked from out-of-scope zones) and automated non-CDE PAN log scanning."
+  sources:
+    - title: "PCI Security Standards Council — PCI DSS v4.0.1 (Requirements 1, 3, and 11.4.5)"
+      url: "https://www.pcisecuritystandards.org/document_library/"
+      status: "Verified"
+      cost: "Free"
+    - title: "PCI SSC — Information Supplement: Guidance for PCI DSS Scoping and Network Segmentation"
+      url: "https://www.pcisecuritystandards.org/document_library/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python CDE Token Vault, Luhn PAN log scanner, and segmentation-matrix test runner inside `/tmp/pci_cde_lab` proving that raw PANs never leave the CDE, CVV2 is never persisted, and out-of-scope probes to the CDE are 100% blocked."
+  time_needed: "45 minutes (build Token Vault + SAD drop rule + segmentation matrix test + Luhn log scan + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/pci_cde_lab`)."
+    software:
+      - "Python 3.11+ standard library (`secrets`, `re`, `json`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic test card numbers (never real PANs!) inside `/tmp/pci_cde_lab` — never modifies host firewall rules."
+  setup:
+    - "Create `/tmp/pci_cde_lab`."
+  steps:
+    - step: 1
+      title: "Simulate CDE Token Vault (random surrogate token + strict SAD/CVV2 discard)"
+      command: |
+        mkdir -p /tmp/pci_cde_lab && python3 - <<'PY'
+        import secrets, json, pathlib
+        vault = {}
+        def tokenize_in_cde(pan: str, cvv: str):
+            # Immediately discard cvv (SAD) — never persist it!
+            _ = cvv
+            tok = 'tok_' + secrets.token_hex(12)
+            vault[tok] = {'pan_encrypted_in_hsm': f'HSM_ENC({pan})', 'last4': pan[-4:]}
+            return {'token': tok, 'last4': pan[-4:]}
+        out = tokenize_in_cde('4111111111111111', '999')
+        pathlib.Path('/tmp/pci_cde_lab/downstream_event.json').write_text(json.dumps(out, indent=2))
+        print('DOWNSTREAM_PAYLOAD:', out)
+        print('CVV_STORED_IN_VAULT:', 'cvv' in str(vault))
+        PY
+      expected_output: "Prints DOWNSTREAM_PAYLOAD with random tok_... and last4='1111', and 'CVV_STORED_IN_VAULT: False' (not yet run on your host)."
+    - step: 2
+      title: "Run active segmentation-matrix test verifying out-of-scope zones cannot reach CDE Vault"
+      command: |
+        python3 - <<'PY'
+        ALLOWED = {('zone-cde-gw', 'zone-cde-vault', 8443)}
+        probes = [
+            ('zone-cde-gw', 'zone-cde-vault', 8443, 'ALLOW'),
+            ('zone-analytics', 'zone-cde-vault', 8443, 'DROP'),
+            ('zone-dmz', 'zone-cde-vault', 8443, 'DROP'),
+            ('zone-corp-wifi', 'zone-cde-vault', 5432, 'DROP'),
+        ]
+        failures = []
+        for src, dst, port, expected in probes:
+            actual = 'ALLOW' if (src, dst, port) in ALLOWED else 'DROP'
+            if actual != expected:
+                failures.append((src, dst, port, actual, expected))
+            print(f'{src} -> {dst}:{port} = {actual} (expected {expected})')
+        print('SEGMENTATION_TEST:', 'PASS' if not failures else f'FAIL:{failures}')
+        PY
+      expected_output: "Prints ALLOW for zone-cde-gw and DROP for analytics/dmz/corp-wifi, ending with 'SEGMENTATION_TEST: PASS' (not yet run on your host)."
+    - step: 3
+      title: "Run Luhn-pattern PAN leak scanner on synthetic out-of-scope application logs"
+      command: |
+        python3 - <<'PY'
+        import re
+        def luhn_ok(num: str) -> bool:
+            digits = [int(d) for d in num]
+            return sum(digits[-1::-2] + [sum(divmod(2*d, 10)) for d in digits[-2::-2]]) % 10 == 0
+        logs = [
+            'INFO payment settled token=tok_8f1a2b3c4d5e last4=1111',
+            'DEBUG raw_body={"pan":"4111111111111111"}',
+        ]
+        for idx, line in enumerate(logs, 1):
+            cands = re.findall(r'\b\d{13,19}\b', line)
+            leaks = [c for c in cands if luhn_ok(c)]
+            print(f'LOG_{idx}:', 'PAN_LEAK_DETECTED' if leaks else 'CLEAN')
+        PY
+      expected_output: "Prints 'LOG_1: CLEAN' and 'LOG_2: PAN_LEAK_DETECTED' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/pci_cde_lab/downstream_event.json"
+    expected_output: "Confirms /tmp/pci_cde_lab/downstream_event.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/pci_cde_lab"
+    note: "Deletes only the disposable /tmp/pci_cde_lab directory."
+  injected_fault:
+    title: "Unsalted SHA-256(PAN) Used as 'Token' Enables Offline Brute-Force"
+    broken_snippet: |
+      # Broken "tokenization" in Risk pipeline:
+      import hashlib
+      token = hashlib.sha256(raw_pan.encode()).hexdigest()
+    symptom: "A QSA auditor rejects the bank's scope-reduction claim because an attacker with the hash table can reverse any 16-digit PAN in minutes (6-digit known BIN + 9 digits + 1 Luhn check digit = only 10^9 possibilities per BIN)."
+    diagnosis_prompt: "Why does unsalted SHA-256(PAN) fail as a PCI DSS scope-reduction token, and what replaces it?"
+    fix: "Replace unsalted hashing with a **CSPRNG vault-issued surrogate token** stored only inside an HSM-backed CDE Token Vault (or, for correlation-only analytics, an HSM-keyed HMAC-SHA256 with a secret non-exportable pepper inside the CDE)."
+
+practical:
+  title: "PCI DSS v4.0.1 CDE Scope Reduction & Segmentation Test Plan (Nordic Meridian Bank)"
+  brief: "Design a **PCI DSS v4.0.1** scope-reduction architecture for Nordic Meridian Bank's Card Acquiring platform. Show how the CDE Token Vault eliminates raw PANs and SAD from downstream Ledger/Analytics/Support zones, define the `/detokenize` mTLS authorization boundary, and specify the repeatable **segmentation testing** protocol (Req. 11.4.5) plus non-CDE log-leak detection."
+  constraints:
+    - "Zero Sensitive Authentication Data (CVV2/PIN/track) stored post-authorization."
+    - "No unsalted hashes of PANs permitted as tokens."
+    - "Must define active probe verification from out-of-scope zones and semi-annual/post-change cadence."
+  deliverables:
+    - "Zone scope classification table (CDE, Connected-to, Out-of-Scope)."
+    - "Token Vault API & HSM key-protection contract (`/tokenize`, `/detokenize`)."
+    - "Active segmentation test matrix & Luhn PAN log-hygiene gate."
+  rubric:
+    - criterion: "Accurate PCI DSS v4.0.1 scoping (CDE vs Connected-to vs Out-of-Scope) and strict SAD post-auth discard rule"
+      points: 25
+    - criterion: "Secure CSPRNG vault-based PAN tokenization with HSM-backed storage and mTLS-restricted `/detokenize`"
+      points: 30
+    - criterion: "Repeatable active segmentation test plan (Req. 11.4.5) verifying 100% DROP from out-of-scope zones on cadence + post-change"
+      points: 25
+    - criterion: "Automated Luhn-pattern PAN log scanner preventing accidental SIEM/analytics scope creep"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. PCI DSS v4.0.1 Scope Zones**
+    - **CDE (Minimal):** Card Ingress Gateway + HSM-backed Token Vault (`zone-cde-gw`, `zone-cde-vault`).
+    - **Connected-to / Security-Impacting:** Dedicated CDE SIEM forwarder, PKI/IAM issuing CDE certs, hardened jump host (in scope, strictly segmented).
+    - **Out-of-Scope:** Core Ledger, Customer Support, Risk Analytics Warehouse (receive only `tok_<csprng>` + `last4`; zero network route to CDE).
+
+    **2. Token Vault & SAD Rule**
+    - Card Gateway uses CVV2 in RAM only for real-time scheme auth, then **zeroizes/discards CVV2 immediately** (never written to DB, queue, or log).
+    - `/tokenize` returns CSPRNG surrogate `tok_<96-bit-hex>`; PAN is encrypted inside Vault using HSM-protected DEKs/KEKs.
+    - `/detokenize` is reachable ONLY over internal mTLS (RFC 8705) from allowlisted Card Settlement workers — never from Analytics or Support.
+
+    **3. Active Segmentation Testing (Req. 11.4.5) & Log Hygiene**
+    - Run automated TCP/UDP segmentation probes from every out-of-scope subnet (`zone-analytics`, `zone-dmz`, `zone-corp`) against all CDE CIDRs every **6 months** (service provider cadence) and after every `nftables`/routing change; require **100% DROP/refused** and archive signed results in WORM.
+    - Run continuous Luhn-regex PAN scanners on non-CDE application/ELK logs, triggering immediate SEV-1 containment and log purge if any raw PAN leaks.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T505-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "SAD Storage Rule"
+      prompt: "Under PCI DSS v4.0.1, when is it permissible to store **Sensitive Authentication Data (SAD)** such as CVV2/CVC2 after payment authorization?"
+      options:
+        - "Never — SAD must not be stored after authorization, even if encrypted"
+        - "For 90 days in a retry queue"
+        - "Only in PostgreSQL JSONB columns"
+        - "Whenever TLS 1.3 is enabled"
+      correct_index: 0
+      explanation: "PCI DSS Requirement 3.3 strictly prohibits retaining SAD (CVV2, PIN blocks, track data) post-authorization."
+    - id: "T505-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Tokenization Purpose"
+      prompt: "Why does Nordic Meridian Bank replace raw PANs with random surrogate tokens at the CDE perimeter?"
+      options:
+        - "To make SQL queries slower"
+        - "To keep downstream systems (Analytics, Support, Ledger) free of raw PANs and shrink PCI DSS audit scope"
+        - "To avoid using TLS"
+        - "To store CVV2 longer"
+      correct_index: 1
+      explanation: "Irreversible surrogate tokens paired with network segmentation dramatically reduce PCI DSS scope."
+    - id: "T505-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Connected-to Systems"
+      prompt: "In PCI DSS v4.0.1 scoping, is a shared IAM server or SIEM that connects directly into the CDE considered 'Out-of-Scope'?"
+      options:
+        - "Yes, because it does not store PANs"
+        - "Yes, if it runs Ubuntu"
+        - "No — 'Connected-to' and security-impacting systems are IN SCOPE because compromising them can compromise the CDE"
+        - "Only on weekends"
+      correct_index: 2
+      explanation: "Any system connecting to or securing the CDE is in PCI DSS scope."
+    - id: "T505-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Unsalted SHA-256 Flaw"
+      prompt: "A developer proposes replacing the Token Vault with `SHA-256(pan)` across all microservices. Why must the Enterprise Architect reject this?"
+      options:
+        - "SHA-256 is too slow"
+        - "SHA-256 outputs are too long"
+        - "Python lacks hashlib"
+        - "A 16-digit PAN has small entropy (known 6-digit BIN + Luhn check digit), so unsalted SHA-256(PAN) is trivially brute-forced offline"
+      correct_index: 3
+      explanation: "Unsalted hashes of PANs do not protect cardholder data and fail QSA audits."
+    - id: "T505-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Debug Log Scope Creep"
+      prompt: "An engineer enables `DEBUG` request-body logging on the API Gateway before tokenization, shipping raw JSON payloads to the shared corporate ELK cluster. What just happened?"
+      options:
+        - "Raw PANs leaked into the corporate ELK cluster, dragging the entire logging infrastructure into PCI DSS scope and triggering an incident"
+        - "Nothing, because ELK is internal"
+        - "Tokenization automatically scrubbed ELK"
+        - "PCI DSS ignores log files"
+      correct_index: 0
+      explanation: "Log leakage is one of the most common causes of accidental PCI scope expansion."
+    - id: "T505-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Segmentation Test Cadence"
+      prompt: "Nordic Meridian Bank acts as a card-processing service provider. How often must active **CDE segmentation testing** (PCI DSS v4.0.1 Req. 11.4.5) run?"
+      options:
+        - "Once when the datacenter is built"
+        - "At least every 6 months and after any significant change to segmentation controls"
+        - "Every 5 years"
+        - "Only after a data breach"
+      correct_index: 1
+      explanation: "Service providers must validate segmentation every 6 months and after significant changes."
+    - id: "T505-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Detokenize Access Control"
+      prompt: "Which services should be permitted to call the CDE Token Vault's `/detokenize` endpoint?"
+      options:
+        - "Every internal microservice"
+        - "Customer Support web browsers"
+        - "Strictly allowlisted CDE settlement/clearing workers authenticated via mTLS (RFC 8705) and least-privilege IAM"
+        - "The Risk Data Warehouse"
+      correct_index: 2
+      explanation: "Unrestricted `/detokenize` access defeats the entire scope-reduction boundary."
+    - id: "T505-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Failed Segmentation Probe"
+      prompt: "During a semi-annual segmentation test, a TCP probe from `zone-analytics` to `zone-cde-vault:8443` receives a TCP SYN-ACK instead of DROP. What must happen?"
+      options:
+        - "Mark the test PASS because TLS still requires a cert"
+        - "Ignore port 8443"
+        - "Delete the test report"
+        - "Mark the test FAIL, remediate the `nftables`/routing rule immediately, and re-test until 100% DROP is verified"
+      correct_index: 3
+      explanation: "Reachable CDE ports from out-of-scope zones invalidate network segmentation."
+    - id: "T505-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Luhn Log Scanner Alert"
+      prompt: "Your automated non-CDE log scanner flags a valid Luhn-passing 16-digit number in `support-api.log`. First two steps?"
+      options:
+        - "Confirm if it is a real PAN, immediately disable/fix the leaky log statement, and purge/sanitize affected log indices with audit trail"
+        - "Disable the Luhn scanner"
+        - "Email the log file to all staff"
+        - "Wait for the annual audit"
+      correct_index: 0
+      explanation: "Rapid containment and log remediation prevent prolonged out-of-scope PAN exposure."
+    - id: "T505-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-505` offline PCI lab directory?"
+      options:
+        - "rm -rf /etc/nftables.conf"
+        - "rm -rf /tmp/pci_cde_lab"
+        - "rm -rf /var/log/syslog"
+        - "ip link delete eth0"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/pci_cde_lab`."
+
+    - id: "T505-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "CDE Definition"
+      prompt: "What defines the **Cardholder Data Environment (CDE)** under PCI DSS v4.0.1?"
+      options:
+        - "Any office laptop"
+        - "Only the public marketing website"
+        - "The people, processes, and technology that store, process, or transmit cardholder data or sensitive authentication data"
+        - "Only PostgreSQL read replicas"
+      correct_index: 2
+      explanation: "The CDE encompasses all systems handling PAN/SAD plus connected security-impacting components."
+    - id: "T505-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Token Vault Role"
+      prompt: "What does a **Token Vault** store inside the CDE?"
+      options:
+        - "Plaintext CVV2 codes"
+        - "Customer passwords"
+        - "Firewall logs only"
+        - "The secure, HSM-protected mapping between random surrogate tokens and encrypted PANs"
+      correct_index: 3
+      explanation: "Centralizing PAN storage inside an HSM-backed vault minimizes CDE footprint."
+    - id: "T505-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Segmentation Testing Requirement"
+      prompt: "Why does PCI DSS v4.0.1 require active **segmentation testing** rather than merely reading firewall config files?"
+      options:
+        - "Active probes verify actual runtime packet blocking across routers, VLANs, and firewalls, catching hidden routes or misapplied rules"
+        - "Firewall configs cannot be read"
+        - "Active testing disables nftables"
+        - "To increase network latency"
+      correct_index: 0
+      explanation: "Runtime probing proves enforcement rather than paper intent."
+    - id: "T505-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Analytics Correlation Without PAN"
+      prompt: "Fraud Analytics (out-of-scope) needs to count how many transactions used the same card without ever seeing the raw PAN. Safe design?"
+      options:
+        - "Send raw PANs to Analytics"
+        - "Compute a keyed HMAC-SHA256 surrogate inside the CDE using an HSM-protected pepper, and send only the surrogate token to Analytics"
+        - "Use plain MD5(PAN)"
+        - "Send PANs minus the last digit"
+      correct_index: 1
+      explanation: "A secret HSM-keyed HMAC surrogate enables correlation while blocking offline brute-force reversal."
+    - id: "T505-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Post-Change Retest"
+      prompt: "Network Ops updates `nftables` rules on the router bordering the CDE to add a new monitoring subnet. When must segmentation testing run?"
+      options:
+        - "Next year"
+        - "Never, since it was a small edit"
+        - "Immediately after the change to prove the new rule did not open an unintended path into the CDE"
+        - "Only if alerts fire"
+      correct_index: 2
+      explanation: "Any significant network or segmentation change triggers re-validation."
+    - id: "T505-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Test Card Hygiene"
+      prompt: "Why must offline labs and staging environments strictly use synthetic test PANs (never copied production card numbers)?"
+      options:
+        - "Production PANs are slower"
+        - "Test PANs skip Luhn checks"
+        - "Staging has less RAM"
+        - "Copying real production PANs into staging immediately drags staging and developer machines into full PCI DSS scope and breach liability"
+      correct_index: 3
+      explanation: "PCI DSS prohibits using live PANs in test/development environments."
+    - id: "T505-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Masking Last-4"
+      prompt: "Customer Support agents need to confirm which card a customer used without viewing the full PAN. What should the UI display?"
+      options:
+        - "A masked value showing at most the first 6 and last 4 digits (commonly `****1111`) alongside the surrogate token ID"
+        - "All 16 digits plus CVV2"
+        - "The HSM master key"
+        - "Raw track-2 data"
+      correct_index: 0
+      explanation: "Masking restricts PAN display strictly to authorized business need (PCI DSS Req. 3.4)."
+    - id: "T505-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Broken Retry Queue"
+      prompt: "A payment gateway times out calling the card scheme and writes the entire request (including CVV2) into a PostgreSQL retry table for 15 minutes. Compliance issue?"
+      options:
+        - "None, 15 minutes is short"
+        - "Severe PCI DSS violation — CVV2 (SAD) must never be persisted to disk/database after authorization attempt"
+        - "Acceptable if compressed"
+        - "Only an issue on weekends"
+      correct_index: 1
+      explanation: "Even short-lived disk persistence of SAD violates PCI DSS Req. 3.3."
+    - id: "T505-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Why CSPRNG Beats Sequential IDs"
+      prompt: "Why should the Token Vault issue unpredictable CSPRNG tokens (`tok_9f3a...`) instead of sequential integers (`tok_1`, `tok_2`)?"
+      options:
+        - "Sequential integers use more memory"
+        - "PostgreSQL hates integers"
+        - "Unpredictable tokens prevent enumeration/guessing of other customers' card tokens"
+        - "CSPRNG tokens don't need TLS"
+      correct_index: 2
+      explanation: "High-entropy random tokens eliminate IDOR/enumeration attacks."
+    - id: "T505-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Brute-Force Risk"
+      prompt: "In the injected fault, why was `hashlib.sha256(raw_pan.encode()).hexdigest()` rejected by the QSA?"
+      options:
+        - "SHA-256 is deprecated for TLS"
+        - "Hex strings are invalid JSON"
+        - "It took 10 milliseconds"
+        - "Unsalted SHA-256 of a low-entropy 16-digit PAN can be reversed rapidly via brute-force tables"
+      correct_index: 3
+      explanation: "Use vault-issued CSPRNG tokens or HSM-keyed HMAC surrogates instead of unsalted hashes."

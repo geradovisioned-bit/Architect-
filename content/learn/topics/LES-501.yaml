@@ -1,0 +1,423 @@
+schema_version: "1.0"
+id: "LES-501"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Regulation"
+title: "EU DORA, BCBS 239 & PCI DSS v4.0.1 Control Mapping & Data Lineage"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design a unified **'Test Once, Comply Many' regulatory control matrix** that maps Nordic Meridian Bank's technical controls and automated data lineage evidence simultaneously to **EU DORA (2022/2554)**, **BCBS 239**, and **PCI DSS v4.0.1**."
+  prerequisites:
+    - "Working knowledge of immutable double-entry ledgers (LES-101), zone segmentation (LES-103), and hash-chained audit logs (LES-203)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline control-mapping and evidence-coverage lab)."
+  why_bank_cares: "Siloed compliance teams create massive audit fatigue: Payments runs one evidence drill for PCI DSS, Risk runs another for BCBS 239, and IT Ops runs a third for EU DORA — even when all three rely on the **same underlying technical control** (such as immutable hash-chained logs, tested DR failover, or network segmentation). A unified control matrix cuts audit overhead while proving continuous, machine-verified compliance."
+  concepts:
+    - heading: "1. Three overlapping regulatory pillars in European banking"
+      body: "Nordic Meridian Bank operates under three major technical regimes: **(1) EU DORA (2022/2554)** covering ICT risk, resilience testing, incident reporting, and third-party oversight; **(2) BCBS 239** covering risk data aggregation, accuracy, completeness, and end-to-end lineage; and **(3) PCI DSS v4.0.1** covering cardholder data protection, CDE segmentation, and cryptographic controls."
+    - heading: "2. The 'Test Once, Comply Many' control matrix"
+      body: "Instead of building separate controls per regulation, define canonical **Internal Control IDs** (e.g., `CTL-NET-01: Default-deny nftables segmentation`, `CTL-LOG-01: Hash-chained WORM audit log`, `CTL-DR-01: Quarterly RPO=0 failover drill`). Each canonical control maps `1:N` to specific clauses in DORA, BCBS 239, and PCI DSS v4.0.1, backed by one automated **evidence artifact**."
+    - heading: "3. Evidence-as-code over manual screenshots"
+      body: "Manual Word documents and point-in-time screenshots go stale the day after an audit. Modern Enterprise Architects emit signed, timestamped JSON/YAML **evidence artifacts** directly from CI/CD pipelines, `pgbackrest verify`, `nft list ruleset`, and lineage validators into WORM storage with SHA-256 digests."
+    - heading: "4. Cross-regulation data lineage as a unifying spine"
+      body: "Data lineage is not only a BCBS 239 requirement. Knowing exactly where cardholder PANs flow shrinks **PCI DSS** CDE scope; knowing which upstream ICT third parties feed critical risk/payment pipelines satisfies **DORA** ICT dependency mapping; and tracing every report figure back to immutable ledger postings satisfies **BCBS 239** accuracy and completeness."
+    - heading: "5. Detecting control drift and orphaned requirements"
+      body: "A control matrix is only trustworthy if it fails loudly when a regulatory requirement has **zero mapped controls**, when a control lacks fresh automated evidence (stale beyond its cadence), or when an architecture change modifies a trust boundary without updating the matrix."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Unifying One Ledger & Network Control Across Three Audits"
+    scenario: "Three auditors arrive in Q4 asking for proof of: (A) DORA ICT change & resilience logging, (B) BCBS 239 risk-data traceability, and (C) PCI DSS v4.0.1 Requirement 10 tamper-evident audit logging."
+    steps:
+      - "Step 1: Map canonical control `CTL-LOG-01` (append-only hash-chained audit table replicated to WORM storage) to DORA Art. 9/10, BCBS 239 Principle 3 (Accuracy & Integrity), and PCI DSS v4.0.1 Req. 10.3."
+      - "Step 2: Run the nightly automated verifier (`verify_hash_chain.py`) which outputs a signed JSON evidence artifact (`evidence-2026-12-27.json`) with SHA-256 digest and zero chain breaks."
+      - "Step 3: Attach the same `CTL-LIN-01` data-lineage manifest proving PANs never enter the Risk Data Warehouse (PCI scope proof) while all EUR ledger balances trace to `journal_entries` (BCBS 239 proof)."
+      - "Step 4: Generate three regulator-specific views from the single source-of-truth YAML matrix — zero duplicate manual drills and zero conflicting numbers."
+  diagram_path: "diagrams/les-501-regulatory-control-mapping.svg"
+  diagram_caption: "Figure 1: 'Test Once, Comply Many' architecture mapping canonical banking controls and automated WORM evidence artifacts across EU DORA, BCBS 239, and PCI DSS v4.0.1."
+  common_mistakes:
+    - "Maintaining three disconnected spreadsheets for DORA, BCBS 239, and PCI DSS that contradict each other during regulator interviews."
+    - "Relying on undated manual screenshots instead of automated, SHA-256-hashed evidence artifacts stored in WORM."
+    - "Mapping a high-level policy document ('Security Policy.pdf') to a technical requirement with no verifiable technical control or test."
+    - "Ignoring evidence freshness — presenting a 14-month-old segmentation test for a requirement demanding semi-annual testing."
+    - "Allowing PANs to leak into BCBS 239 analytics lakes, accidentally dragging the entire Risk warehouse into PCI DSS CDE scope."
+  key_terms:
+    - "TERM-BCBS-239"
+    - "TERM-CONTROL-MATRIX"
+    - "TERM-DORA"
+    - "TERM-EVIDENCE-ARTIFACT"
+    - "TERM-PCI-DSS"
+    - "TERM-TEST-ONCE-COMPLY-MANY"
+  summary:
+    - "Canonical internal controls (`CTL-*`) map `1:N` across EU DORA, BCBS 239, and PCI DSS v4.0.1 to eliminate duplicate audit work."
+    - "Replace static screenshots with automated, UTC-timestamped, SHA-256-signed **evidence artifacts** archived in WORM storage."
+    - "Continuous control-matrix linting catches orphaned regulatory clauses and stale evidence before an auditor arrives."
+  sources:
+    - title: "Regulation (EU) 2022/2554 (DORA) — Digital Operational Resilience Act"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+    - title: "BCBS 239 — Principles for Effective Risk Data Aggregation and Risk Reporting"
+      url: "https://www.bis.org/publ/bcbs239.htm"
+      status: "Verified"
+      cost: "Free"
+    - title: "PCI Security Standards Council — PCI DSS v4.0.1 Document Library"
+      url: "https://www.pcisecuritystandards.org/document_library/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python control-matrix engine inside `/tmp/reg_control_lab` that maps canonical `CTL-*` controls to DORA, BCBS 239, and PCI DSS v4.0.1, validates evidence freshness, and flags unmapped requirements or PAN-to-analytics leakage."
+  time_needed: "45 minutes (author control matrix + coverage validator + freshness check + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/reg_control_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `hashlib`, `datetime`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic control-matrix JSON files in `/tmp/reg_control_lab` — never touches live GRC tools or production databases."
+  setup:
+    - "Create `/tmp/reg_control_lab`."
+  steps:
+    - step: 1
+      title: "Generate a unified 'Test Once, Comply Many' control matrix and check coverage"
+      command: |
+        mkdir -p /tmp/reg_control_lab && python3 - <<'PY'
+        import json, pathlib
+        required = ['DORA-Art9', 'DORA-Art11', 'BCBS239-P3', 'BCBS239-P4', 'PCI-Req1.3', 'PCI-Req10.3']
+        controls = [
+            {'id': 'CTL-LOG-01', 'maps_to': ['DORA-Art9', 'BCBS239-P3', 'PCI-Req10.3'], 'evidence_age_days': 1, 'max_age_days': 7},
+            {'id': 'CTL-NET-01', 'maps_to': ['DORA-Art9', 'PCI-Req1.3'], 'evidence_age_days': 45, 'max_age_days': 180},
+            {'id': 'CTL-DR-01',  'maps_to': ['DORA-Art11', 'BCBS239-P4'], 'evidence_age_days': 20, 'max_age_days': 90},
+        ]
+        covered = {r for c in controls for r in c['maps_to']}
+        missing = sorted(set(required) - covered)
+        stale = [c['id'] for c in controls if c['evidence_age_days'] > c['max_age_days']]
+        pathlib.Path('/tmp/reg_control_lab/matrix.json').write_text(json.dumps(controls, indent=2))
+        print('COVERED_COUNT:', len(covered), 'MISSING:', missing, 'STALE:', stale)
+        PY
+      expected_output: "Prints 'COVERED_COUNT: 6 MISSING: [] STALE: []' and writes matrix.json (not yet run on your host)."
+    - step: 2
+      title: "Emit a SHA-256-sealed evidence artifact for CTL-LOG-01"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json, pathlib
+        payload = {'control_id': 'CTL-LOG-01', 'utc': '2026-12-27T18:00:00Z', 'chain_breaks': 0, 'rows_checked': 125000}
+        canonical = json.dumps(payload, sort_keys=True).encode()
+        digest = hashlib.sha256(canonical).hexdigest()
+        artifact = {'payload': payload, 'sha256': digest}
+        pathlib.Path('/tmp/reg_control_lab/evidence_ctl_log_01.json').write_text(json.dumps(artifact, indent=2))
+        print('ARTIFACT_SHA256:', digest[:16] + '...')
+        PY
+      expected_output: "Prints a deterministic 16-char SHA-256 prefix and writes evidence_ctl_log_01.json (not yet run on your host)."
+    - step: 3
+      title: "Validate data-lineage boundary rule (block PAN fields entering Risk Lake)"
+      command: |
+        python3 - <<'PY'
+        flows = [
+            {'src': 'card-vault-cde', 'dst': 'risk-warehouse', 'fields': ['token_id', 'amount_cents', 'currency']},
+            {'src': 'card-vault-cde', 'dst': 'risk-warehouse', 'fields': ['pan_raw', 'amount_cents']},
+        ]
+        for i, f in enumerate(flows, 1):
+            violation = 'pan_raw' in f['fields'] and f['dst'] != 'card-vault-cde'
+            print(f'FLOW_{i}:', 'BLOCKED_PCI_SCOPE_LEAK' if violation else 'PASS_TOKENIZED')
+        PY
+      expected_output: "Prints 'FLOW_1: PASS_TOKENIZED' and 'FLOW_2: BLOCKED_PCI_SCOPE_LEAK' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/reg_control_lab/matrix.json /tmp/reg_control_lab/evidence_ctl_log_01.json"
+    expected_output: "Confirms both matrix.json and evidence_ctl_log_01.json exist (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/reg_control_lab"
+    note: "Deletes only the disposable /tmp/reg_control_lab directory."
+  injected_fault:
+    title: "Stale Manual Evidence Silently Passes Control Audit"
+    broken_snippet: |
+      # Broken compliance gate: only checks if a control ID is mapped, ignoring evidence age & status
+      def audit_pass(control):
+          return len(control['maps_to']) > 0
+    symptom: "A segmentation control (`CTL-NET-01`) mapped to PCI DSS v4.0.1 and DORA passes internal CI checks even though its last test ran 240 days ago and failed with an open port."
+    diagnosis_prompt: "Why is static mapping insufficient for continuous compliance, and what three fields must the gate check?"
+    fix: "Require `evidence_status == 'PASS'`, `evidence_age_days <= max_age_days`, and valid SHA-256 artifact integrity before marking any mapped regulatory clause compliant."
+
+practical:
+  title: "Unified DORA / BCBS 239 / PCI DSS v4.0.1 Control Matrix & Lineage Spec (Nordic Meridian Bank)"
+  brief: "Author a concise Enterprise Architecture compliance specification for Nordic Meridian Bank showing how 5 canonical technical controls (`CTL-LEDGER-01`, `CTL-LOG-01`, `CTL-NET-01`, `CTL-DR-01`, `CTL-LIN-01`) satisfy overlapping requirements across **EU DORA**, **BCBS 239**, and **PCI DSS v4.0.1** using automated WORM evidence artifacts."
+  constraints:
+    - "Every canonical control must specify an automated test command/mechanism, evidence cadence, and WORM artifact format."
+    - "Explicitly prevent PCI DSS CDE scope creep into the BCBS 239 Risk Data Warehouse."
+    - "Include a drift-detection rule that fails CI if any requirement is unmapped or evidence is stale."
+  deliverables:
+    - "5-row canonical control-mapping table (`CTL-*` -> DORA / BCBS 239 / PCI DSS v4.0.1)."
+    - "Automated evidence-artifact JSON schema and WORM retention policy."
+    - "Data-lineage boundary rule protecting Risk analytics from raw PANs."
+  rubric:
+    - criterion: "Accurate 1:N mapping of 5 canonical technical controls across DORA, BCBS 239, and PCI DSS v4.0.1"
+      points: 30
+    - criterion: "Automated, tamper-evident WORM evidence artifacts with explicit freshness cadences (no manual screenshots)"
+      points: 25
+    - criterion: "Clear data-lineage boundary separating PCI CDE (raw PANs) from BCBS 239 Risk Data Warehouse (tokens only)"
+      points: 25
+    - criterion: "Fail-closed CI drift detection for unmapped clauses, failed tests, or expired evidence"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Canonical Control Matrix (`Test Once, Comply Many`)**
+    - `CTL-LEDGER-01` (Double-entry `BIGINT` ledger + `SUM=0` trigger) -> **BCBS 239** (P3 Accuracy), **DORA** (Art. 9 Data Integrity). Evidence: nightly reconciliation report JSON.
+    - `CTL-LOG-01` (Hash-chained append-only audit log in WORM) -> **DORA** (Art. 9/10), **BCBS 239** (P3/P6 Auditability), **PCI DSS v4.0.1** (Req. 10.3). Evidence: daily `verify_hash_chain` JSON + SHA-256.
+    - `CTL-NET-01` (Default-deny `nftables` zone segmentation) -> **PCI DSS v4.0.1** (Req. 1.3), **DORA** (Art. 9 Network Protection). Evidence: semi-annual active segmentation probe report.
+    - `CTL-DR-01` (Isolated PITR + RPO=0 failover drill) -> **DORA** (Art. 11/24 Resilience Testing), **BCBS 239** (P5 Timeliness under stress). Evidence: quarterly timed DR drill packet.
+    - `CTL-LIN-01` (Automated OpenLineage DAG + PAN token boundary check) -> **BCBS 239** (P2/P3 Lineage), **PCI DSS** (CDE scope minimization), **DORA** (Art. 8 ICT asset/dependency mapping).
+
+    **2. Evidence Artifact Contract**
+    Each job emits `{control_id, utc_timestamp, status, metrics, sha256}` signed and archived in WORM storage.
+
+    **3. Scope Boundary & Drift Gate**
+    Only tokenized `token_id` values cross from CDE into the Risk Data Warehouse — CI blocks any schema PR introducing `pan*` outside CDE. A daily compliance gate fails loudly if any mapped clause has `status != PASS` or `age_days > max_age_days`.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L501-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Test Once Comply Many"
+      prompt: "What is the primary goal of a 'Test Once, Comply Many' control matrix in a regulated bank?"
+      options:
+        - "Map each canonical technical control and automated evidence artifact to multiple regulatory regimes simultaneously"
+        - "Skip PCI DSS audits entirely"
+        - "Merge all databases into one unsegmented subnet"
+        - "Replace technical tests with policy PDFs"
+      correct_index: 0
+      explanation: "One verified technical control produces reusable evidence for DORA, BCBS 239, and PCI DSS."
+    - id: "L501-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "BCBS 239 Focus"
+      prompt: "Which banking domain is the primary focus of **BCBS 239**?"
+      options:
+        - "Firewall port numbering"
+        - "Accurate, complete, timely, and traceable risk data aggregation and reporting"
+        - "Browser CSS layout"
+        - "Credit card magnetic stripes"
+      correct_index: 1
+      explanation: "BCBS 239 governs risk data governance, architecture, accuracy, completeness, and lineage."
+    - id: "L501-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Evidence-as-Code"
+      prompt: "Why are SHA-256-sealed JSON evidence artifacts in WORM storage superior to manual audit screenshots?"
+      options:
+        - "They require more manual effort"
+        - "They can be edited silently before an audit"
+        - "They are machine-generated, tamper-evident, UTC-timestamped, and continuously verifiable"
+        - "They eliminate the need for backups"
+      correct_index: 2
+      explanation: "Evidence-as-code proves continuous control effectiveness rather than one-off manual snapshots."
+    - id: "L501-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "PCI Scope Creep"
+      prompt: "An analytics team proposes copying raw card PANs into the BCBS 239 Risk Data Warehouse to simplify fraud joins. What is the architectural impact?"
+      options:
+        - "No impact because Risk is internal"
+        - "It improves DORA resilience"
+        - "It removes the need for encryption"
+        - "It drags the entire Risk Data Warehouse into PCI DSS v4.0.1 CDE audit scope — use tokenized surrogate IDs instead"
+      correct_index: 3
+      explanation: "Any system storing or processing raw PANs expands PCI DSS scope; keep PANs isolated inside the CDE."
+    - id: "L501-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Shared Audit Log Control"
+      prompt: "Nordic Meridian Bank's hash-chained WORM audit log (`CTL-LOG-01`) passes daily automated integrity verification. Which frameworks benefit from this single evidence artifact?"
+      options:
+        - "EU DORA, BCBS 239, and PCI DSS v4.0.1 simultaneously"
+        - "Only PCI DSS"
+        - "Only marketing analytics"
+        - "None of them"
+      correct_index: 0
+      explanation: "Tamper-evident audit logs are a foundational requirement across all three frameworks."
+    - id: "L501-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Policy vs Technical Control"
+      prompt: "A team maps 'IT_Security_Policy_v4.pdf' to PCI DSS Req. 1.3 (network segmentation) with no automated test. Why will an auditor challenge this?"
+      options:
+        - "PDFs are too small"
+        - "A policy states intent, whereas regulators require verifiable technical enforcement and test evidence"
+        - "Policies are banned under DORA"
+        - "Auditors prefer PowerPoint"
+      correct_index: 1
+      explanation: "Technical requirements must map to enforceable controls and objective verification artifacts."
+    - id: "L501-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Data Lineage for DORA"
+      prompt: "How does automated data lineage support EU DORA beyond BCBS 239?"
+      options:
+        - "It compresses TLS packets"
+        - "It replaces HSMs"
+        - "It maps end-to-end ICT asset and third-party dependencies feeding critical banking functions"
+        - "It eliminates incident reporting"
+      correct_index: 2
+      explanation: "DORA requires mapping ICT assets, data flows, and third-party dependencies supporting critical functions."
+    - id: "L501-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Stale Evidence"
+      prompt: "Your compliance dashboard shows green for `CTL-NET-01`, but the underlying segmentation scan is 11 months old (cadence is 6 months). What bug exists in the dashboard?"
+      options:
+        - "It uses UTC timestamps"
+        - "It checks SHA-256 hashes"
+        - "It runs too frequently"
+        - "It checks static mapping presence without enforcing `evidence_age_days <= max_age_days`"
+      correct_index: 3
+      explanation: "Compliance gates must enforce both `status == PASS` and evidence freshness within required cadences."
+    - id: "L501-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Orphaned Requirement"
+      prompt: "A new PCI DSS v4.0.1 clause is added to the bank's regulatory catalog, but no `CTL-*` control references it. How should CI detect this?"
+      options:
+        - "Compute `set(required_clauses) - set(mapped_clauses)` and fail the compliance build if non-empty"
+        - "Wait for the annual QSA audit"
+        - "Delete the new clause"
+        - "Ignore it until next year"
+      correct_index: 0
+      explanation: "Automated set-difference checks catch coverage gaps immediately."
+    - id: "L501-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `LES-501` offline lab files?"
+      options:
+        - "rm -rf /etc/nftables.conf"
+        - "rm -rf /tmp/reg_control_lab"
+        - "rm -rf /var/lib/postgresql"
+        - "reboot"
+      correct_index: 1
+      explanation: "Remove only `/tmp/reg_control_lab`."
+
+    - id: "L501-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Control Matrix Structure"
+      prompt: "In a canonical control matrix, what is the cardinality between an internal technical control (`CTL-*`) and regulatory clauses?"
+      options:
+        - "Strictly 1:1 only"
+        - "0:1 (no controls needed)"
+        - "1:N — one canonical technical control can satisfy multiple clauses across DORA, BCBS 239, and PCI DSS"
+        - "Unmapped free text"
+      correct_index: 2
+      explanation: "1:N mapping eliminates duplicate testing across overlapping regulations."
+    - id: "L501-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "PCI DSS Focus"
+      prompt: "What is the primary scope of **PCI DSS v4.0.1**?"
+      options:
+        - "Central bank monetary policy"
+        - "HR payroll tax reporting"
+        - "Office Wi-Fi speed"
+        - "Protecting payment card account data (PAN/SAD) and securing the Cardholder Data Environment (CDE)"
+      correct_index: 3
+      explanation: "PCI DSS v4.0.1 protects cardholder data and governs CDE segmentation and monitoring."
+    - id: "L501-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "DORA Scope"
+      prompt: "What does **EU DORA (2022/2554)** primarily regulate?"
+      options:
+        - "Digital operational resilience of EU financial entities (ICT risk, incidents, testing, third-party risk)"
+        - "Cardholder PIN block formats only"
+        - "HTML accessibility standards"
+        - "Branch physical cash vaults only"
+      correct_index: 0
+      explanation: "DORA harmonizes ICT operational resilience across EU financial institutions."
+    - id: "L501-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Contradictory Spreadsheets"
+      prompt: "During a joint inspection, Risk's BCBS 239 spreadsheet lists 14 critical databases while IT Ops' DORA spreadsheet lists 19. Root cause?"
+      options:
+        - "Too much automation"
+        - "Disconnected manual spreadsheets instead of one version-controlled control & asset registry"
+        - "Using PostgreSQL 17"
+        - "Using WORM storage"
+      correct_index: 1
+      explanation: "A single Git-versioned source of truth eliminates conflicting regulatory inventories."
+    - id: "L501-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DR Drill Reuse"
+      prompt: "Nordic Meridian Bank runs an isolated quarterly PostgreSQL PITR + failover drill (`CTL-DR-01`) with timed UTC logs. Which two frameworks can reuse this evidence?"
+      options:
+        - "Only marketing and HR"
+        - "Neither DORA nor BCBS 239"
+        - "EU DORA (ICT resilience testing) and BCBS 239 (timely risk reporting under stress)"
+        - "Only OAuth PKCE"
+      correct_index: 2
+      explanation: "Tested recovery proves both DORA operational resilience and BCBS 239 availability under stress."
+    - id: "L501-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Schema PR Gate"
+      prompt: "How can CI prevent developers from accidentally adding a `raw_pan` column to an out-of-scope analytics table?"
+      options:
+        - "Hope developers read the wiki"
+        - "Disable Git commits"
+        - "Allow it and delete it before audits"
+        - "Run an automated lineage/schema linter on every PR that blocks sensitive cardholder columns outside the CDE"
+      correct_index: 3
+      explanation: "Shift-left schema linting enforces PCI scope boundaries continuously."
+    - id: "L501-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Evidence Integrity"
+      prompt: "Why include a SHA-256 digest of the canonical JSON payload inside every automated evidence artifact?"
+      options:
+        - "To prove the artifact has not been tampered with between generation and auditor inspection"
+        - "To compress the JSON file by 90%"
+        - "To encrypt passwords"
+        - "To replace SQL primary keys"
+      correct_index: 0
+      explanation: "Cryptographic digests guarantee evidence integrity alongside WORM storage."
+    - id: "L501-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Failed Control Status"
+      prompt: "A nightly `CTL-LOG-01` verification run completes today (`age_days = 0`) but reports `chain_breaks: 1`. Should the compliance gate pass?"
+      options:
+        - "Yes, because the evidence is fresh"
+        - "No — fresh evidence with a FAIL status must immediately fail the compliance gate and trigger a security incident"
+        - "Yes, if only one row broke"
+        - "Hide the output"
+      correct_index: 1
+      explanation: "Freshness is meaningless if the control check itself failed."
+    - id: "L501-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Trust Boundary Change"
+      prompt: "A microservice adds a new outbound link from the Core Ledger zone to an external SaaS risk tool. What must update in the same PR?"
+      options:
+        - "Nothing until next year"
+        - "Only the README font"
+        - "The C4 diagram, data-lineage manifest, and `CTL-NET-01` / DORA third-party control mappings"
+        - "Disable nftables"
+      correct_index: 2
+      explanation: "Architecture, lineage, and control mappings must evolve atomically with infrastructure changes."
+    - id: "L501-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Regulator View Generation"
+      prompt: "An auditor asks for a PCI DSS v4.0.1-only evidence bundle without unrelated BCBS 239 risk reports. How does a unified matrix handle this?"
+      options:
+        - "Copy-paste manually into email"
+        - "Give the auditor root SSH access"
+        - "Refuse the request"
+        - "Filter the canonical matrix by `PCI-*` tags and export only the matching controls and WORM evidence artifacts"
+      correct_index: 3
+      explanation: "Tag-filtered exports deliver clean, tailored regulator bundles from one authoritative registry."

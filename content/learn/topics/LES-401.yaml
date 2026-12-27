@@ -1,0 +1,424 @@
+schema_version: "1.0"
+id: "LES-401"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-BROWN"
+module: "Resilience"
+title: "Active-Active vs Active-Passive Topologies & CAP Trade-Offs"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Evaluate **Active-Active** vs **Active-Passive** multi-site banking topologies through the lens of the **CAP theorem (CP vs AP)**, **PACELC**, and **cell-based regional sharding**, ensuring zero double-spend or split-brain on core ledgers."
+  prerequisites:
+    - "Understanding of PostgreSQL synchronous replication, majority quorum, and split-brain fencing (LES-201, TOP-207)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline CAP partition & topology simulator)."
+  why_bank_cares: "Executives often ask for 'Active-Active everywhere with zero latency and zero data loss.' Physics and the **CAP theorem** say you cannot have all three during a network partition between Stockholm (Site A) and Helsinki (Site B)! If Nordic Meridian Bank runs naive multi-master Active-Active on a single retail account ledger, a fiber cut lets a customer withdraw EUR 1,000 in both sites simultaneously (double-spend), violating **BCBS 239** accuracy and **EU DORA (2022/2554)** integrity requirements."
+  concepts:
+    - heading: "1. CAP Theorem & PACELC in plain banking terms"
+      body: "During a **Network Partition (P)** between two datacenters, a stateful system must choose **Consistency (CP)** — refuse writes on the minority side so balances never diverge — OR **Availability (AP)** — accept writes on both sides and reconcile conflicts later. Even with no partition (**PACELC**), you trade off **Latency (L)** vs **Consistency (C)** across sites."
+    - heading: "2. Active-Passive (Primary-Standby) with 3rd-site witness"
+      body: "All ledger writes go to one active site (Site A), replicated synchronously to Site B with a lightweight witness in Site C (2-of-3 quorum). This **CP** design guarantees **RPO = 0** and zero double-spend; reads can be offloaded locally, and failover takes seconds via Patroni."
+    - heading: "3. Stateless Active-Active vs Stateful Active-Active"
+      body: "**Stateless tiers** (API gateways, payment validators, FX rate caches) run **Active-Active** effortlessly across Site A and Site B. **Stateful ledgers** should NEVER run naive uncoordinated multi-master Active-Active; instead, use either **Active-Passive (CP)** or **Cell-Based Sharding**."
+    - heading: "4. Cell-Based Active-Active (Regional / Account Sharding)"
+      body: "To use both sites actively without split-brain, partition customers into independent **Cells**: Cell-1 (e.g., Swedish accounts) is Primary in Site A / Standby in Site B; Cell-2 (Finnish accounts) is Primary in Site B / Standby in Site A. Both sites serve live traffic, yet every single account has **exactly one authoritative writer** at any moment!"
+    - heading: "5. Where AP (Eventual Consistency) IS acceptable in banking"
+      body: "Use **AP** only for non-balance, read-heavy or idempotent domains: marketing offers, branch locators, static FX reference feeds, or read-only statement caches (clearly labeled with staleness timestamps). Never use AP for core debit authorization."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Designing Stockholm (DC-A) + Helsinki (DC-B)"
+    scenario: "Nordic Meridian Bank wants both Stockholm and Helsinki datacenters (12 ms RTT apart) actively serving retail banking while guaranteeing zero double-spend during a subsea fiber cut."
+    steps:
+      - "Step 1: Stateless API gateways, DPoP verifiers, and Fraud Scoring run **Active-Active** in both DC-A and DC-B behind global health-checked DNS/anycast."
+      - "Step 2: Core Ledger uses **Cell-Based Active-Active**: Cell-SE (primary in Stockholm, sync standby in Helsinki) and Cell-FI (primary in Helsinki, sync standby in Stockholm), with a 3rd-site Raft witness in Oslo."
+      - "Step 3: During a Stockholm-Helsinki fiber cut, Oslo stays reachable from Helsinki (2-of-3 quorum); Stockholm's minority Cell-SE primary fences itself (**CP**) while Helsinki promotes Cell-SE safely with **RPO = 0**."
+      - "Step 4: Read-only statement history caches stay **AP** with a UI banner showing `As of HH:MM UTC` if a replica lags."
+  diagram_path: "diagrams/les-401-active-active-cap.svg"
+  diagram_caption: "Figure 1: Naive multi-master Active-Active causes double-spend during a partition, whereas Cell-Based Active-Active (CP per account + 3rd-site witness) utilizes both sites with zero split-brain."
+  common_mistakes:
+    - "Deploying naive multi-master Active-Active PostgreSQL for account balances and assuming conflict resolution can fix double-spends."
+    - "Running a 2-site Active-Passive cluster without a 3rd-site witness, leaving neither side able to prove majority quorum on link cut."
+    - "Claiming a system is 'CA' in a multi-datacenter WAN — network partitions are inevitable in distributed systems."
+    - "Forgetting cross-site RTT latency impact (`PACELC`) when turning on synchronous replication over a 120 ms transatlantic link."
+    - "Routing writes for the same customer account to both sites simultaneously during a cell migration."
+  key_terms:
+    - "TERM-CAP-THEOREM"
+    - "TERM-ACTIVE-ACTIVE"
+    - "TERM-ACTIVE-PASSIVE"
+    - "TERM-CELL-ARCHITECTURE"
+    - "TERM-SPLIT-BRAIN"
+  summary:
+    - "Under a network partition, core banking ledgers MUST choose **CP (Consistency)** over AP to prevent double-spend and split-brain."
+    - "Run stateless services Active-Active, and use **Active-Passive (CP)** or **Cell-Based Active-Active** (one authoritative primary per shard) for stateful ledgers."
+    - "Always pair 2-datacenter CP topologies with a **3rd-site witness** so majority quorum (2 of 3) survives a site or WAN cut cleanly."
+  sources:
+    - title: "Gilbert & Lynch — Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services"
+      url: "https://users.ece.cmu.edu/~adrian/731-sp04/readings/GL-cap.pdf"
+      status: "Verified"
+      cost: "Free"
+    - title: "Daniel Abadi — Problems with CAP, and Yahoo's Little Known NoSQL System (PACELC)"
+      url: "https://www.cs.umd.edu/~abadi/papers/abadi-pacelc.pdf"
+      status: "Verified"
+      cost: "Free"
+    - title: "AWS Builders' Library — Reducing Scope of Impact with Cell-Based Architectures"
+      url: "https://docs.aws.amazon.com/wellarchitected/latest/reducing-scope-of-impact-with-cell-based-architectures/reducing-scope-of-impact-with-cell-based-architectures.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python offline partition simulator in `/tmp/cap_topology_lab` that contrasts naive AP multi-master (double-spend on partition) against CP Active-Passive + 3rd-site witness and Cell-Based Active-Active routing."
+  time_needed: "40 minutes (simulate AP double-spend + CP witness quorum + Cell-Based routing + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/cap_topology_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs completely offline as an in-memory simulation inside `/tmp/cap_topology_lab` — never modifies host networking or databases."
+  setup:
+    - "Create `/tmp/cap_topology_lab`."
+  steps:
+    - step: 1
+      title: "Simulate naive AP multi-master double-spend during a Site A / Site B partition"
+      command: |
+        mkdir -p /tmp/cap_topology_lab && python3 - <<'PY'
+        site_a_bal = 1000
+        site_b_bal = 1000
+        # Link cut! Both sites accept EUR 800 withdrawal independently (AP):
+        withdraw_a = 800 if site_a_bal >= 800 else 0
+        site_a_bal -= withdraw_a
+        withdraw_b = 800 if site_b_bal >= 800 else 0
+        site_b_bal -= withdraw_b
+        print('AP_TOTAL_DISPENSED_EUR:', withdraw_a + withdraw_b)
+        print('DOUBLE_SPEND_LOSS_EUR:', max(0, (withdraw_a + withdraw_b) - 1000))
+        PY
+      expected_output: "Prints 'AP_TOTAL_DISPENSED_EUR: 1600' and 'DOUBLE_SPEND_LOSS_EUR: 600' (not yet run on your host)."
+    - step: 2
+      title: "Simulate CP 3-site quorum (Site A, Site B, Witness C) blocking minority writes"
+      command: |
+        python3 - <<'PY'
+        # Partition: Site A isolated [A]; Site B + Witness C connected [B, C]
+        partitions = {'A': ['A'], 'B': ['B', 'C']}
+        def can_write(site):
+            return len(partitions[site]) >= 2
+        bal = 1000
+        dispensed = 0
+        for site, amt in [('A', 800), ('B', 800)]:
+            if can_write(site) and bal >= amt:
+                bal -= amt
+                dispensed += amt
+                print(f'SITE_{site}: ACCEPTED {amt}, remaining={bal}')
+            else:
+                print(f'SITE_{site}: REJECTED (no quorum or insufficient funds)')
+        print('CP_TOTAL_DISPENSED_EUR:', dispensed)
+        PY
+      expected_output: "Prints SITE_A REJECTED, SITE_B ACCEPTED 800, and 'CP_TOTAL_DISPENSED_EUR: 800' with zero double-spend (not yet run on your host)."
+    - step: 3
+      title: "Simulate Cell-Based Active-Active routing (Cell-SE on Site A, Cell-FI on Site B)"
+      command: |
+        python3 - <<'PY'
+        cell_primary = {'SE': 'DC-Stockholm', 'FI': 'DC-Helsinki'}
+        requests = [('SE-1001', 'SE'), ('FI-2004', 'FI'), ('SE-1009', 'SE'), ('FI-2099', 'FI')]
+        for acct, cell in requests:
+            print(f'{acct} -> routed to authoritative primary: {cell_primary[cell]}')
+        PY
+      expected_output: "Prints SE accounts routed to DC-Stockholm and FI accounts routed to DC-Helsinki with one writer per account (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/cap_topology_lab"
+    expected_output: "Confirms /tmp/cap_topology_lab exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/cap_topology_lab"
+    note: "Removes only the disposable /tmp/cap_topology_lab directory."
+  injected_fault:
+    title: "2-Site Auto-Failover Without Witness Causes Split-Brain"
+    broken_snippet: |
+      # Failover script on Site B standby (no 3rd-site witness):
+      if ! ping -c 3 -W 1 site-a-primary.internal; then
+        pg_ctl promote -D /var/lib/postgresql/17/main
+      fi
+    symptom: "A 5-second WAN flap between Stockholm and Helsinki causes Site B to promote itself while Site A is still healthy and accepting live customer payments, permanently forking the ledger."
+    diagnosis_prompt: "Why does a 2-site `ping` check violate CAP safety, and what two mechanisms are required to prevent split-brain?"
+    fix: "Add a **3rd-site Raft witness** (2-of-3 majority quorum via Patroni/etcd) AND **fencing/watchdog** on the primary so an isolated minority node immediately stops accepting writes before any standby can promote."
+
+practical:
+  title: "Multi-Site Topology & CAP Decision Record (Nordic Meridian Bank)"
+  brief: "Draft an Architecture Decision Record (ADR) for Nordic Meridian Bank's two-region deployment (Stockholm DC-A and Helsinki DC-B, 12 ms RTT, plus Oslo witness DC-C). Classify (1) Stateless API Gateway, (2) Core Payment Ledger, (3) Card Fraud Velocity Counter, and (4) Read-Only Statement Archive into Active-Active, Cell-Based Active-Active, or Active-Passive, stating exact CP/AP choices and RPO/RTO targets."
+  constraints:
+    - "Zero double-spend permitted on Core Payment Ledger during a DC-A/DC-B fiber cut."
+    - "Must utilize both Stockholm and Helsinki compute actively during normal operations."
+    - "Must explain PACELC latency trade-off of synchronous replication across 12 ms RTT."
+  deliverables:
+    - "Component-by-component topology & CAP classification table."
+    - "Partition behavior matrix (DC-A isolated vs DC-B isolated vs Witness lost)."
+    - "PACELC latency budget analysis."
+  rubric:
+    - criterion: "Accurately assigns Stateless Active-Active, Cell-Based Active-Active (CP), and AP read-cache topologies per workload"
+      points: 30
+    - criterion: "Correctly models 3-site (2-of-3) quorum and fencing behavior for all partition failure modes"
+      points: 25
+    - criterion: "Clearly explains why naive multi-master Active-Active fails on account balances (double-spend)"
+      points: 20
+    - criterion: "Quantifies PACELC synchronous commit RTT overhead (12 ms) and defines RPO/RTO targets"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Workload Topology Classification**
+    - **Stateless API Gateway / Auth Verifiers:** **Active-Active** in DC-A & DC-B (no shared mutable state; health-checked DNS failover).
+    - **Core Payment Ledger:** **Cell-Based Active-Active (CP per cell)** — Cell-SE primary in DC-A (sync standby in DC-B), Cell-FI primary in DC-B (sync standby in DC-A), Oslo witness DC-C. Guarantees **RPO = 0**, **RTO < 60s**, zero double-spend.
+    - **Fraud Velocity Counter:** **Active-Passive (CP)** or cell-pinned primary; fail-closed on high-value transfers if state unreachable.
+    - **Read-Only Statement Archive:** **Active-Active (AP)** async replicas with visible staleness timestamp (`As of HH:MM UTC`).
+
+    **2. Partition Behavior (2-of-3 Quorum)**
+    - **DC-A cut from DC-B & DC-C:** DC-A loses quorum and fences Cell-SE primary; DC-B + DC-C promote Cell-SE with RPO = 0.
+    - **DC-C (Witness) lost:** DC-A + DC-B retain 2-of-3 quorum; zero service interruption; alert SRE immediately.
+
+    **3. PACELC Latency Analysis**
+    Synchronous WAL replication over 12 ms RTT adds ~12–15 ms per commit (`PC/EC`), well within SEPA Instant's 800 ms p99 budget — making strong consistency practical without violating SLAs.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L401-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "CAP Under Partition"
+      prompt: "According to the CAP theorem, when a network partition (P) occurs between two banking datacenters, what trade-off must a stateful system make?"
+      options:
+        - "Choose between Consistency (C) and Availability (A)"
+        - "Choose between TLS and HTTP"
+        - "Choose between CPU and RAM"
+        - "Choose between JSON and XML"
+      correct_index: 0
+      explanation: "During a partition, you either reject minority writes (CP) or allow divergent writes (AP)."
+    - id: "L401-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "PACELC Trade-Off"
+      prompt: "What does the 'ELC' half of the **PACELC** theorem describe?"
+      options:
+        - "Encrypted Ledger Checksums"
+        - "Else (when there is NO network partition), you still trade off Latency (L) vs Consistency (C)"
+        - "External Load Control"
+        - "Eventual Log Compaction"
+      correct_index: 1
+      explanation: "Even when healthy, synchronous cross-site consistency adds WAN round-trip latency."
+    - id: "L401-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Double-Spend Risk"
+      prompt: "Why is naive uncoordinated multi-master Active-Active dangerous for a retail bank's account balance ledger?"
+      options:
+        - "It cannot run on Linux"
+        - "It disables TLS 1.3"
+        - "During a site partition, both sites can authorize withdrawals against the same balance, causing double-spend"
+        - "It requires 100% CPU"
+      correct_index: 2
+      explanation: "Without a single authoritative writer or quorum, concurrent debits across partitioned sites overdraw funds."
+    - id: "L401-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Cell-Based Active-Active"
+      prompt: "How does **Cell-Based Active-Active** let Stockholm and Helsinki both serve live ledger traffic without split-brain?"
+      options:
+        - "By turning off ACID transactions"
+        - "By letting both sites write to the same account simultaneously"
+        - "By disabling backups"
+        - "By sharding accounts into cells (e.g., Cell-SE primary in Stockholm, Cell-FI primary in Helsinki) so each account has exactly one authoritative primary"
+      correct_index: 3
+      explanation: "Both datacenters are active, while every individual shard remains strictly CP."
+    - id: "L401-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "3rd-Site Witness"
+      prompt: "Nordic Meridian Bank runs PostgreSQL Primary in Stockholm and Sync Standby in Helsinki. Why add a lightweight Witness VM in Oslo?"
+      options:
+        - "To form a 3-voter majority quorum (2 of 3) so a link cut leaves at most one side able to hold or elect leadership"
+        - "To store a third full copy of all video logs"
+        - "To speed up CSS rendering"
+        - "To bypass firewall rules"
+      correct_index: 0
+      explanation: "An odd number of failure domains prevents 50/50 quorum ties."
+    - id: "L401-P06"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "High-RTT Sync Commit"
+      prompt: "A team configures synchronous replication between Stockholm and Tokyo (220 ms RTT). Suddenly payment API p99 jumps by +250 ms per transaction. Why?"
+      options:
+        - "Tokyo uses a different SQL syntax"
+        - "Every synchronous COMMIT must wait for a 220 ms WAN round-trip (PACELC latency cost)"
+        - "Indexes disappeared"
+        - "The witness ran out of disk"
+      correct_index: 1
+      explanation: "Synchronous replication requires low-RTT regional pairs (typically < 15–20 ms), not intercontinental links."
+    - id: "L401-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Appropriate AP Workload"
+      prompt: "Which banking component is the safest candidate for **AP (Eventual Consistency)** across regions?"
+      options:
+        - "SEPA Instant debit balance check"
+        - "Core double-entry ledger postings"
+        - "Public branch/ATM locator and static product catalog cache"
+        - "Card PIN verification"
+      correct_index: 2
+      explanation: "Read-only reference data tolerates brief staleness cleanly."
+    - id: "L401-P08"
+      pool: "primary"
+      kind: "recall"
+      topic: "Stateless Active-Active"
+      prompt: "Why can API gateways and JWT/DPoP verifiers run Active-Active across two datacenters easily?"
+      options:
+        - "They never use networks"
+        - "They ignore TLS"
+        - "They disable logging"
+        - "They hold no mutable financial state, so any healthy node in either site can process requests independently"
+      correct_index: 3
+      explanation: "Stateless tiers scale horizontally across sites without distributed write consensus."
+    - id: "L401-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Witness Outage Behavior"
+      prompt: "In a 3-site setup (DC-A Primary, DC-B Standby, DC-C Witness), DC-C goes offline for maintenance while DC-A and DC-B remain connected. What happens?"
+      options:
+        - "DC-A and DC-B still hold 2-of-3 quorum, so live payments continue normally while ops receives a high-priority warning to restore the witness"
+        - "Both DC-A and DC-B shut down immediately"
+        - "Split-brain occurs immediately"
+        - "All ledger rows are deleted"
+      correct_index: 0
+      explanation: "Losing 1 of 3 voters preserves quorum (2/3), though redundancy is reduced until DC-C returns."
+    - id: "L401-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command cleans up the `LES-401` CAP simulator directory?"
+      options:
+        - "rm -rf /etc/patroni"
+        - "rm -rf /tmp/cap_topology_lab"
+        - "systemctl stop postgresql"
+        - "ip netns delete all"
+      correct_index: 1
+      explanation: "Remove only `/tmp/cap_topology_lab`."
+
+    - id: "L401-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "CP Definition"
+      prompt: "In CAP terminology, what does a **CP** banking database do on the isolated minority side of a network partition?"
+      options:
+        - "Rejects writes (sacrificing minority availability) so ledger consistency is preserved"
+        - "Accepts all writes and merges balances later"
+        - "Turns off TLS"
+        - "Switches to floating point"
+      correct_index: 0
+      explanation: "CP sacrifices availability on the minority side to guarantee strong consistency."
+    - id: "L401-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Active-Passive Meaning"
+      prompt: "In an **Active-Passive** database topology, where do live write transactions execute?"
+      options:
+        - "Equally on both sites at once"
+        - "Strictly on the single active primary site, while the passive site receives replicated WAL ready for failover"
+        - "Only on the witness node"
+        - "In browser localStorage"
+      correct_index: 1
+      explanation: "Active-Passive concentrates writes on one primary to eliminate multi-writer conflicts."
+    - id: "L401-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Blast Radius of Cells"
+      prompt: "Nordic Meridian Bank splits 4 million retail customers into 4 independent regional cells. If Cell-2's primary database suffers a software bug, what is the blast radius?"
+      options:
+        - "All 4 million customers are offline"
+        - "Zero customers are affected"
+        - "Impact is contained to Cell-2 (~25% of customers) while Cells 1, 3, and 4 continue operating normally"
+        - "The entire EU banking system halts"
+      correct_index: 2
+      explanation: "Cell-based architectures cap blast radius to a single shard."
+    - id: "L401-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "CA Myth"
+      prompt: "A vendor claims their cross-datacenter database is 'CA — both 100% Consistent and 100% Available even if the fiber between datacenters is cut.' How should an Enterprise Architect respond?"
+      options:
+        - "Sign the contract immediately"
+        - "Ask for a 10% discount"
+        - "Disable network cables"
+        - "Reject the claim — WAN partitions are unavoidable, so the system must explicitly choose CP or AP behavior when partitioned"
+      correct_index: 3
+      explanation: "No distributed system across a real network can escape partitions."
+    - id: "L401-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cross-Cell Transfer"
+      prompt: "In a Cell-Based Active-Active bank, Alice (Cell-SE) sends EUR 200 to Bob (Cell-FI). How should this cross-cell transfer be coordinated?"
+      options:
+        - "Using an idempotent Saga / transactional outbox between Cell-SE and Cell-FI rather than distributed 2PC locks"
+        - "Using a single cross-cell raw file lock"
+        - "By deleting Alice's row"
+        - "By disabling reconciliation"
+      correct_index: 0
+      explanation: "Sagas + outbox preserve cell independence while guaranteeing zero money loss."
+    - id: "L401-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "Fencing Role"
+      prompt: "Why is fencing (e.g., watchdog) mandatory alongside quorum in Active-Passive failover?"
+      options:
+        - "To speed up DNS"
+        - "To ensure a slow or isolated former primary cannot keep accepting stale writes after a new primary promotes"
+        - "To compress WAL files"
+        - "To generate SBOMs"
+      correct_index: 1
+      explanation: "Fencing eliminates zombie primaries."
+    - id: "L401-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Idle Passive Site Risk"
+      prompt: "What is a classic operational risk of a traditional Active-Passive site that never serves production traffic?"
+      options:
+        - "It uses too much NVMe"
+        - "It prevents backups"
+        - "Configuration drift and cold caches can cause failover to fail or crawl when an actual outage strikes unless regularly exercised"
+        - "It forces AP consistency"
+      correct_index: 2
+      explanation: "Regular switchover drills or cell-based active usage prevent passive-site rot."
+    - id: "L401-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Read-Your-Own-Writes"
+      prompt: "A customer transfers EUR 500 on Site A, and their immediate `GET /balance` hits an asynchronous read replica on Site B showing the old balance. Fix?"
+      options:
+        - "Tell the customer to wait 24 hours"
+        - "Switch the ledger to AP multi-master"
+        - "Turn off replicas"
+        - "Route post-write balance reads (read-your-own-writes) to the cell primary or wait for the replica's LSN to pass the write LSN"
+      correct_index: 3
+      explanation: "LSN-aware or primary-routed reads prevent confusing stale balances right after a payment."
+    - id: "L401-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Async DR RPO Trade-Off"
+      prompt: "If Nordic Meridian Bank adds a 3rd disaster-recovery site 1,500 km away using **asynchronous** replication, what happens to RPO if both local sites fail?"
+      options:
+        - "RPO > 0 (seconds of in-flight WAL may be lost), which must be explicitly documented and approved by Risk/DORA governance"
+        - "RPO stays strictly 0"
+        - "Latency drops to 0 ms"
+        - "Quorum becomes 5 of 3"
+      correct_index: 0
+      explanation: "Asynchronous replication trades zero-loss RPO for distance resilience without hurting commit latency."
+    - id: "L401-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Split-Brain Recovery"
+      prompt: "If a misconfigured 2-site cluster ever suffers split-brain (both sites accepted writes), can you simply run `pg_rewind` and ignore the divergent rows?"
+      options:
+        - "Yes — `pg_rewind` merges conflicting bank balances automatically"
+        - "No — `pg_rewind` discards divergent blocks on the rewound node, so banking ops must extract and reconcile every divergent transaction before rejoining"
+        - "Yes — if `wal_log_hints` is off"
+        - "Delete both databases"
+      correct_index: 1
+      explanation: "Divergent committed financial transactions require forensic extraction and ledger reconciliation."

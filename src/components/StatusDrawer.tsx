@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, HardDrive, RefreshCw } from 'lucide-react';
 import type { BootstrapData } from '../types';
 
@@ -17,6 +17,22 @@ export function StatusDrawer({ open, onClose, data, onRefresh }: Props) {
   const [ollamaNotice, setOllamaNotice] = useState<string | null>(null);
   const [backupResult, setBackupResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setEndpoint(data.ollamaSettings.endpoint);
+    setModel(data.ollamaSettings.model);
+    setNumCtx(data.ollamaSettings.numCtx);
+    setCpuThreads(data.ollamaSettings.cpuThreads);
+  }, [data.ollamaSettings]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -72,10 +88,33 @@ export function StatusDrawer({ open, onClose, data, onRefresh }: Props) {
 
   const passedLessons = data.progress.lessons.filter((l) => l.passed === 1).length;
   const openDisputes = data.progress.disputes.filter((d) => d.status === 'Open');
+  const openBeltRow = data.progress.belts.find((b) => b.status === 'OPEN');
+  const openBeltDef = openBeltRow
+    ? data.curriculum.belts.belts.find((b) => b.id === openBeltRow.belt_id)
+    : null;
+  const allBeltsPassed =
+    data.progress.belts.length > 0 && data.progress.belts.every((b) => b.status === 'PASSED');
+
+  const nextStepText = !data.blueprintApproved
+    ? 'Next step: Review Mode 1 Blueprint and click Approve to unlock Modes 2–7.'
+    : allBeltsPassed
+      ? 'All 5 belts passed! Continue sharpening Mode 4 apprenticeship deliverables, Mode 5–6 drills, and exporting your portfolio ZIP.'
+      : openBeltDef
+        ? `Next step: Complete ${openBeltDef.name} lessons and labs, pass the ${openBeltDef.name} Exam (≥75%), and log daily Mode 4 notes.`
+        : 'Next step: Continue working through your open belt lessons and daily Mode 4 notes.';
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-[#0f172a]/35">
-      <div className="w-full max-w-2xl bg-white h-full overflow-y-auto border-l border-[#dce2ea] p-6 space-y-7">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-[#0f172a]/35"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Status and Local Guardrails"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-white h-full overflow-y-auto border-l border-[#dce2ea] p-6 space-y-7"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-[#eef1f5] pb-4">
           <div>
             <p className="text-xs font-mono text-[#64748b]">STATUS · SQLite integrity: {data.dbIntegrity.result}</p>
@@ -116,11 +155,7 @@ export function StatusDrawer({ open, onClose, data, onRefresh }: Props) {
               </p>
             </div>
           </div>
-          <p className="text-xs text-[#475569] leading-relaxed">
-            {!data.blueprintApproved
-              ? 'Next step: Review Mode 1 Blueprint and click Approve to unlock Modes 2–7.'
-              : 'Next step: Complete LES-101/102/103 labs, pass White Belt Exam (≥75%) to unlock Yellow Belt, and log daily Mode 4 notes.'}
-          </p>
+          <p className="text-xs text-[#475569] leading-relaxed">{nextStepText}</p>
         </section>
 
         {/* Weak Areas */}

@@ -1,0 +1,448 @@
+schema_version: "1.0"
+id: "LES-303"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Container Security"
+title: "etcd Encryption at Rest, RBAC Least Privilege & HSM Key Custody"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Protect Kubernetes control-plane secrets by configuring **etcd encryption at rest (KMS v2 envelope encryption backed by an HSM)**, enforcing **RBAC least privilege** (blocking wildcard verbs, `secrets` reads, and `cluster-admin` sprawl), and governing root Key Encryption Keys (KEKs) under **M-of-N dual custody**."
+  prerequisites:
+    - "Understanding of HSMs & PKCS#11 dual custody (TOP-112) and Hardened k3s / PSA (LES-301)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS for offline KMS v2 envelope encryption and RBAC policy auditing."
+  why_bank_cares: "By default, Kubernetes stores `Secret` objects in **etcd as Base64-encoded plaintext**—anyone who steals an etcd snapshot or disk backup immediately harvests every TLS private key and API token in the cluster. Worse, a single overly broad RBAC binding (`verbs: ['*']` or `resources: ['secrets']` cluster-wide) lets a compromised pod ask the API server to decrypt and hand over every secret anyway—violating **PCI DSS v4.0.1 Req 3 & 7** and **EU DORA (2022/2554)**."
+  concepts:
+    - heading: "1. Why Base64 Is Not Encryption (etcd Risk)"
+      body: "Kubernetes encodes `Secret` values in Base64 solely for YAML/JSON transport safety. Without an `EncryptionConfiguration` on `kube-apiserver`, raw `etcd` data files (`/var/lib/etcd/member/snap/db`) and unencrypted backups contain plaintext secrets readable with `strings` or `etcdctl get`."
+    - heading: "2. Envelope Encryption via Kubernetes KMS v2 Provider"
+      body: "Static local keys (`aescbc` / `secretbox` inside a file on the control plane) leave the decryption key sitting next to the encrypted database. **Kubernetes KMS v2** uses **envelope encryption**: `kube-apiserver` generates a fast AES-GCM **Data Encryption Key (DEK)** in memory, encrypts the secret, and sends only the DEK over a local Unix socket to a KMS plugin backed by a **FIPS 140-3 HSM** holding the **Key Encryption Key (KEK)**. The KEK never leaves the HSM."
+    - heading: "3. KEK Rotation & Re-Encryption of Existing Secrets"
+      body: "Updating `EncryptionConfiguration` (or rotating the HSM KEK) encrypts **new writes** immediately, but existing secrets in etcd stay wrapped under the old key until rewritten (`kubectl get secrets --all-namespaces -o json | kubectl replace -f -`). Always keep the retiring provider as a read-only fallback entry until all secrets are re-encrypted and verified."
+    - heading: "4. Kubernetes RBAC Least Privilege (Namespace `Role` over `ClusterRole`)"
+      body: "Encryption at rest protects disks and backups, **not** callers authorized by RBAC—because `kube-apiserver` automatically decrypts secrets for any subject allowed `get`/`list`/`watch` on `secrets`. Enforce least privilege: use namespace-scoped `Role` + `RoleBinding`, specify exact `resourceNames` where possible, forbid `verbs: ['*']` and `resources: ['*']`, and lock `cluster-admin` behind break-glass dual approval."
+    - heading: "5. HSM Key Custody & Four-Eyes Ceremony"
+      body: "Protect the HSM master KEK and backup key shares under **M-of-N dual custody** (e.g., 2-of-3 security officers with tamper-evident smartcards), log every key-wrap/unwrap and ceremony event to WORM audit storage, and practice restoring an etcd snapshot with the HSM KEK in an isolated DR drill."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Securing k3s Control Plane Secrets"
+    scenario: "Nordic Meridian Bank audits its k3s control plane before connecting it to the SEPA Payments gateway."
+    steps:
+      - "Step 1: Configure `kube-apiserver` with `EncryptionConfiguration` (`kms` v2 provider listed first, `identity: {}` listed last only during migration) pointing to the local HSM-backed KMS Unix socket."
+      - "Step 2: Re-encrypt all existing `Secret` objects across namespaces, then inspect raw etcd storage to confirm `k8s:enc:kms:v2:` prefixes replace plaintext."
+      - "Step 3: Run an automated RBAC audit across all `ClusterRoleBinding` and `RoleBinding` objects—removing `list`/`watch` on `secrets` from CI deployers and eliminating `verbs: ['*']`."
+      - "Step 4: Document the 2-of-3 HSM KEK backup custody ceremony and run a DR restore test proving an etcd snapshot decrypts cleanly on a recovery control plane."
+  diagram_path: "diagrams/les-303-etcd-rbac-hsm.svg"
+  diagram_caption: "Figure 1: Kubernetes KMS v2 envelope encryption (DEK wrapped by HSM KEK under 2-of-3 custody) combined with namespace-scoped RBAC least privilege."
+  common_mistakes:
+    - "Thinking Base64-encoded Kubernetes `Secret` objects are encrypted in etcd."
+    - "Placing `identity: {}` *first* in `EncryptionConfiguration.providers`, which silently leaves all newly written secrets unencrypted."
+    - "Granting a CI/CD runner or monitoring pod `ClusterRole` `get`/`list` on `secrets` cluster-wide, defeating etcd encryption via API reads."
+    - "Rotating the KEK in `EncryptionConfiguration` and deleting the old key before re-encrypting existing etcd secrets, rendering existing secrets unreadable."
+    - "Backing up etcd snapshots without testing whether the DR HSM/KEK can actually decrypt them."
+  key_terms:
+    - "TERM-ETCD-KMS"
+    - "TERM-ENVELOPE-ENCRYPTION"
+    - "TERM-K8S-RBAC"
+    - "TERM-HSM"
+    - "TERM-KEY-CUSTODY"
+  summary:
+    - "Enable **KMS v2 envelope encryption** on `kube-apiserver` so etcd stores `k8s:enc:kms:v2:` ciphertext while the root **KEK stays inside an HSM** under M-of-N dual custody."
+    - "Order `providers` with `kms` first, re-encrypt existing secrets on rotation, and never remove a retiring KEK until re-encryption completes."
+    - "Pair etcd encryption with strict **namespace-scoped RBAC** (no wildcards, no broad `secrets` list/watch, break-glass-only `cluster-admin`)."
+  sources:
+    - title: "Kubernetes Documentation — Encrypting Confidential Data at Rest & KMS v2 Provider"
+      url: "https://kubernetes.io/docs/tasks/administer-cluster/kms-provider/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Kubernetes Documentation — Using RBAC Authorization & Good Practices"
+      url: "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"
+      status: "Verified"
+      cost: "Free"
+    - title: "NIST SP 800-57 Part 1 Rev. 5 — Key Management & Dual Custody"
+      url: "https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python simulator in `/tmp/etcd_rbac_hsm_lab` demonstrating KMS v2 envelope encryption (DEK wrapped by an HSM KEK), provider-order validation, and an automated Kubernetes RBAC least-privilege auditor."
+  time_needed: "45 minutes (simulate KMS v2 DEK/KEK wrap + audit provider order + scan RBAC manifests + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/etcd_rbac_hsm_lab`)."
+    software:
+      - "Python 3.11+ standard library (`hashlib`, `hmac`, `os`, `base64`, `json`)"
+  isolation_warning: "Runs completely offline inside `/tmp/etcd_rbac_hsm_lab` using synthetic DEK/KEK bytes and JSON RBAC rules — never touches live etcd or Kubernetes clusters."
+  setup:
+    - "Create `/tmp/etcd_rbac_hsm_lab`."
+  steps:
+    - step: 1
+      title: "Simulate KMS v2 envelope encryption (DEK wraps secret; HSM KEK wraps DEK)"
+      command: |
+        mkdir -p /tmp/etcd_rbac_hsm_lab && python3 - <<'PY'
+        import base64, hashlib, hmac, os
+        HSM_KEK = {'kek-2026-q4': b'HSM_INTERNAL_KEK_NEVER_EXPORTED'}
+        def xor_stream(data: bytes, key: bytes) -> bytes:
+            stream = hashlib.sha256(key).digest()
+            return bytes(b ^ stream[i % len(stream)] for i, b in enumerate(data))
+        def kms_v2_encrypt(plaintext: bytes, kek_id: str) -> dict:
+            dek = os.urandom(32)
+            ct = xor_stream(plaintext, dek)
+            wrapped_dek = xor_stream(dek, HSM_KEK[kek_id])
+            mac = hmac.new(HSM_KEK[kek_id], wrapped_dek + ct, hashlib.sha256).hexdigest()[:16]
+            return {'prefix': 'k8s:enc:kms:v2:hsm-kms:', 'kek_id': kek_id,
+                    'wrapped_dek': base64.b64encode(wrapped_dek).decode(),
+                    'ciphertext': base64.b64encode(ct).decode(), 'mac': mac}
+        def kms_v2_decrypt(rec: dict) -> bytes:
+            kek = HSM_KEK[rec['kek_id']]
+            wdek = base64.b64decode(rec['wrapped_dek'])
+            ct = base64.b64decode(rec['ciphertext'])
+            assert hmac.new(kek, wdek + ct, hashlib.sha256).hexdigest()[:16] == rec['mac']
+            dek = xor_stream(wdek, kek)
+            return xor_stream(ct, dek)
+        rec = kms_v2_encrypt(b'sepa_api_secret=meridian-live-9981', 'kek-2026-q4')
+        print('ETCD_STORED_PREFIX:', rec['prefix'], 'CONTAINS_PLAINTEXT:', b'meridian-live' in rec['ciphertext'].encode())
+        print('DECRYPTED_MATCH:', kms_v2_decrypt(rec).decode())
+        PY
+      expected_output: "Prints 'ETCD_STORED_PREFIX: k8s:enc:kms:v2:hsm-kms: CONTAINS_PLAINTEXT: False' and 'DECRYPTED_MATCH: sepa_api_secret=meridian-live-9981' (not yet run on your host)."
+    - step: 2
+      title: "Validate `EncryptionConfiguration` provider order (catch `identity` placed first)"
+      command: |
+        python3 - <<'PY'
+        def check_enc_config(providers):
+            if not providers or providers[0] == 'identity':
+                return 'FAIL_PLAINTEXT_FIRST'
+            if providers[0].startswith('kms:'):
+                return 'PASS_KMS_FIRST'
+            return 'WARN_STATIC_LOCAL_KEY'
+        print('MISCONFIG:', check_enc_config(['identity', 'kms:v2']))
+        print('HARDENED:', check_enc_config(['kms:v2', 'identity']))
+        PY
+      expected_output: "Prints 'MISCONFIG: FAIL_PLAINTEXT_FIRST' and 'HARDENED: PASS_KMS_FIRST' (not yet run on your host)."
+    - step: 3
+      title: "Run an offline RBAC least-privilege auditor flagging wildcards and broad secret reads"
+      command: |
+        python3 - <<'PY'
+        roles = [
+            {'name': 'payments-reader', 'scope': 'Role', 'resources': ['configmaps'], 'verbs': ['get'], 'resourceNames': ['pay-cfg']},
+            {'name': 'ci-super-bot', 'scope': 'ClusterRole', 'resources': ['*'], 'verbs': ['*'], 'resourceNames': []},
+            {'name': 'metrics-scraper', 'scope': 'ClusterRole', 'resources': ['secrets'], 'verbs': ['get', 'list', 'watch'], 'resourceNames': []},
+        ]
+        def audit(r):
+            flags = []
+            if '*' in r['verbs'] or '*' in r['resources']: flags.append('WILDCARD_FORBIDDEN')
+            if r['scope'] == 'ClusterRole' and 'secrets' in r['resources']: flags.append('CLUSTER_WIDE_SECRETS_READ')
+            return 'PASS' if not flags else f"FAIL:{','.join(flags)}"
+        for r in roles:
+            print(f"{r['name']:16s} -> {audit(r)}")
+        PY
+      expected_output: "Prints PASS for payments-reader and FAIL for ci-super-bot and metrics-scraper (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/etcd_rbac_hsm_lab"
+    expected_output: "Confirms /tmp/etcd_rbac_hsm_lab exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/etcd_rbac_hsm_lab"
+    note: "Deletes only the disposable /tmp/etcd_rbac_hsm_lab directory."
+  injected_fault:
+    title: "EncryptionConfiguration Lists `identity: {}` First — Leaving All Secrets Unencrypted"
+    broken_snippet: |
+      apiVersion: apiserver.config.k8s.io/v1
+      kind: EncryptionConfiguration
+      resources:
+        - resources: ["secrets"]
+          providers:
+            - identity: {}
+            - kms:
+                apiVersion: v2
+                name: meridian-hsm-kms
+                endpoint: unix:///run/kmsplugin/socket.sock
+    symptom: "The cluster starts with zero errors, yet inspecting an etcd backup shows every newly created `Secret` is still stored in Base64 plaintext."
+    diagnosis_prompt: "Why did `kube-apiserver` write plaintext despite the `kms` v2 provider being configured, and what two steps fix existing and future secrets?"
+    fix: "Kubernetes always encrypts new writes using the **first** provider in the list. Move `kms` (v2) to the first entry (keeping `identity: {}` last only during migration), restart `kube-apiserver`, and force-rewrite all existing secrets so they are re-encrypted under KMS v2."
+
+practical:
+  title: "Control-Plane Secret Protection & RBAC Governance Spec (Nordic Meridian Bank)"
+  brief: "Design Nordic Meridian Bank's Kubernetes control-plane security specification covering (1) etcd KMS v2 envelope encryption backed by an HSM, (2) KEK rotation and DR restore custody, and (3) RBAC least-privilege guardrails for CI/CD, apps, and human operators."
+  constraints:
+    - "Root KEK material must never be stored on control-plane node disks."
+    - "No workload or CI ServiceAccount may hold `cluster-admin` or cluster-wide `secrets` list/watch."
+    - "Must include a zero-outage KEK rotation and re-encryption sequence."
+  deliverables:
+    - "KMS v2 `EncryptionConfiguration` architecture and DEK/KEK trust boundary."
+    - "KEK rotation + DR etcd snapshot decryption procedure (with 2-of-3 HSM custody)."
+    - "RBAC role matrix (App workload, CI/CD deployer, SRE human break-glass) + CI policy check."
+  rubric:
+    - criterion: "KMS v2 envelope encryption architecture (local DEK, HSM-held KEK, provider ordering)"
+      points: 25
+    - criterion: "Zero-outage KEK rotation and forced re-encryption of existing etcd secrets before retiring old KEK"
+      points: 20
+    - criterion: "HSM 2-of-3 dual custody and tested DR etcd snapshot decryption drill"
+      points: 20
+    - criterion: "Strict RBAC matrix (namespace `Role`, no wildcards, no cluster-wide `secrets` reads, break-glass `cluster-admin`)"
+      points: 25
+    - criterion: "Automated CI/admission RBAC policy check preventing regressions"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. KMS v2 Envelope Encryption**
+    - Configure `kube-apiserver` with `EncryptionConfiguration` placing `kms` (v2) **first** for `secrets` (and sensitive CRDs).
+    - `kube-apiserver` encrypts secrets with ephemeral AES-GCM DEKs and wraps/unwraps DEKs via a local Unix-socket KMS plugin connected over mTLS/PKCS#11 to the FIPS 140-3 HSM. No static KEK file sits on disk.
+
+    **2. KEK Rotation & DR Custody**
+    - Rotate KEK annually (or on incident): register new `kek_id` in HSM as active while keeping the previous `kek_id` enabled for decrypt, trigger `kubectl get secrets -A -o json | kubectl replace -f -` to re-wrap all objects, confirm zero objects reference the old `kek_id`, then retire it.
+    - Govern HSM KEK backup shares under **2-of-3 dual custody** with WORM ceremony logs. Run quarterly DR restore drills restoring an encrypted etcd snapshot onto an isolated recovery node with the HSM KEK.
+
+    **3. RBAC Least-Privilege Matrix**
+    - **App Workload:** `automountServiceAccountToken: false` by default; if needed, namespace `Role` with explicit `resourceNames`.
+    - **CI/CD Deployer:** Namespace-scoped `Role` limited to `deployments`/`services` in its target namespace — zero `secrets` `list`/`watch`, zero `*` wildcards.
+    - **Human SREs:** Read-only `view` by default; `cluster-admin` granted only via time-bound (1h) break-glass elevation with four-eyes approval and SIEM alerting. Enforce with CI policy checks (OPA/Kyverno).
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L303-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Default etcd Storage"
+      prompt: "How does Kubernetes store `Secret` objects inside etcd by default if no `EncryptionConfiguration` is configured?"
+      options:
+        - "As Base64-encoded plaintext (readable by anyone with etcd snapshot or disk access)"
+        - "Encrypted with AES-256-GCM inside an HSM"
+        - "Hashed irreversibly with SHA-256"
+        - "Stored only in browser cookies"
+      correct_index: 0
+      explanation: "Base64 is an encoding, not encryption; etcd encryption at rest must be explicitly enabled."
+    - id: "L303-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Envelope Encryption"
+      prompt: "In Kubernetes KMS v2 envelope encryption, what are the roles of the DEK and KEK?"
+      options:
+        - "Both keys are stored in a public ConfigMap"
+        - "The DEK encrypts the secret data locally in `kube-apiserver`, while the HSM-held KEK encrypts (wraps) the DEK"
+        - "The KEK encrypts TLS packets while the DEK signs DNS records"
+        - "They are identical static passwords"
+      correct_index: 1
+      explanation: "Envelope encryption keeps the root KEK inside the HSM while keeping secret encryption fast with local DEKs."
+    - id: "L303-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Provider Ordering"
+      prompt: "In `EncryptionConfiguration`, which provider in the `providers:` list is used to encrypt *newly written* secrets?"
+      options:
+        - "The last provider in the list"
+        - "A randomly chosen provider"
+        - "The first provider in the list (subsequent entries are tried in order for decryption only)"
+        - "All providers simultaneously"
+      correct_index: 2
+      explanation: "Always place the active `kms` v2 provider first; putting `identity: {}` first writes plaintext."
+    - id: "L303-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "RBAC Bypasses Disk Encryption"
+      prompt: "Nordic Meridian Bank enabled HSM-backed KMS v2 etcd encryption, yet a compromised monitoring pod still read all payment API keys via the Kubernetes API. Why?"
+      options:
+        - "HSM encryption broke"
+        - "etcd stopped using TLS"
+        - "Base64 decoded the KEK"
+        - "The monitoring pod's ServiceAccount had RBAC `list`/`get` on `secrets`, so `kube-apiserver` decrypted and returned them transparently"
+      correct_index: 3
+      explanation: "etcd encryption protects storage/backups; RBAC least privilege protects live API access."
+    - id: "L303-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Role vs ClusterRole"
+      prompt: "A payments CI/CD pipeline only needs to update `Deployments` inside the `payments` namespace. Which RBAC objects follow least privilege?"
+      options:
+        - "A namespace-scoped `Role` + `RoleBinding` in `payments` granting only required verbs on `deployments`"
+        - "A `ClusterRoleBinding` to `cluster-admin`"
+        - "A `ClusterRole` with `verbs: ['*']` and `resources: ['*']`"
+        - "Sharing the `kube-controller-manager` certificate"
+      correct_index: 0
+      explanation: "Namespace-scoped `Role` and `RoleBinding` contain blast radius to one namespace and specific resource types."
+    - id: "L303-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "KEK Rotation Step"
+      prompt: "After switching `EncryptionConfiguration` to a new HSM KEK, what must you do before deleting the old KEK?"
+      options:
+        - "Delete the old KEK immediately"
+        - "Force-rewrite all existing `Secret` objects in etcd so they are re-encrypted under the new KEK, then verify zero old-key dependencies"
+        - "Restart CoreDNS"
+        - "Disable PSA"
+      correct_index: 1
+      explanation: "Existing etcd entries remain encrypted with the old KEK until rewritten."
+    - id: "L303-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Break-Glass Admin"
+      prompt: "How should `cluster-admin` privileges be managed for human SREs in a regulated bank?"
+      options:
+        - "Permanently assigned to every developer's daily account"
+        - "Shared via one static `admin.conf` file on Slack"
+        - "Time-bound (e.g., 1-hour) break-glass elevation with four-eyes approval and full SIEM/WORM audit logging"
+        - "Disabled with no emergency recovery path"
+      correct_index: 2
+      explanation: "Just-in-time break-glass access with dual approval and audit trails prevents standing superuser risk."
+    - id: "L303-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Secrets Still Plaintext"
+      prompt: "After enabling `EncryptionConfiguration`, newly created secrets still appear in plaintext inside etcd. First thing to inspect?"
+      options:
+        - "Check whether `identity: {}` was accidentally listed first in `providers:` (or whether `kube-apiserver` received `--encryption-provider-config`)"
+        - "Check browser cookies"
+        - "Check CoreDNS UDP port 53"
+        - "Check `pg_rewind` status"
+      correct_index: 0
+      explanation: "Putting `identity: {}` first or missing the apiserver flag leaves new secrets unencrypted."
+    - id: "L303-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Unreadable Secrets After DR"
+      prompt: "An etcd snapshot restores cleanly on a DR control plane, but `kube-apiserver` fails to read every `Secret` with KMS decryption errors. Root cause?"
+      options:
+        - "The DR cluster lacks access to the matching HSM KEK (or KMS plugin socket) that wrapped the etcd DEKs"
+        - "The secrets were Base64-encoded"
+        - "NetworkPolicy blocked port 8443"
+        - "The YAML file had extra spaces"
+      correct_index: 1
+      explanation: "Encrypted etcd backups are only recoverable if the DR site has tested access to the matching HSM KEK."
+    - id: "L303-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `LES-303` offline lab workspace?"
+      options:
+        - "`rm -rf /var/lib/etcd`"
+        - "`kubectl delete secrets --all`"
+        - "`rm -rf /tmp/etcd_rbac_hsm_lab`"
+        - "`systemctl stop containerd`"
+      correct_index: 2
+      explanation: "Remove only `/tmp/etcd_rbac_hsm_lab`."
+
+    - id: "L303-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Static Local Key Flaw"
+      prompt: "Why is KMS v2 with an HSM preferred over a static `aescbc` key inside `EncryptionConfiguration` for banking clusters?"
+      options:
+        - "A static key file sits on the control-plane disk alongside etcd access, whereas KMS v2 keeps the root KEK inside a tamper-resistant HSM"
+        - "KMS v2 disables TLS"
+        - "`aescbc` cannot encrypt strings"
+        - "HSMs eliminate the need for RBAC"
+      correct_index: 0
+      explanation: "Separating the KEK into an HSM prevents a control-plane disk dump from exposing both ciphertext and key."
+    - id: "L303-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "RBAC Wildcards"
+      prompt: "Why are `verbs: ['*']` and `resources: ['*']` prohibited in hardened Kubernetes RBAC policies?"
+      options:
+        - "They break YAML syntax"
+        - "They silently grant dangerous actions (like `exec`, `escalate`, `bind`, and reading `secrets`) including on future CRDs"
+        - "They slow down container pulls"
+        - "They disable etcd snapshots"
+      correct_index: 1
+      explanation: "Wildcards violate least privilege and automatically expand access whenever new APIs are added."
+    - id: "L303-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "HSM Dual Custody"
+      prompt: "What does 2-of-3 key custody mean for an HSM KEK backup?"
+      options:
+        - "Two backups are deleted every three days"
+        - "Only 1 officer holds all keys"
+        - "At least 2 independent custodians out of 3 authorized officers must present their shares together to recover the KEK"
+        - "Three pods share one password"
+      correct_index: 2
+      explanation: "M-of-N dual custody prevents both single-person insider theft and single-person loss."
+    - id: "L303-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Secret Escalation via Pod Exec"
+      prompt: "A developer has no RBAC permission on `secrets`, but has `create` on `pods/exec` in the `payments` namespace. Can they still steal secrets?"
+      options:
+        - "Yes — they can exec into a running `payments` pod and read mounted `/run/secrets` or environment variables"
+        - "No — `pods/exec` cannot read files"
+        - "Only if etcd is unencrypted"
+        - "Only on Sundays"
+      correct_index: 0
+      explanation: "`pods/exec` is equivalent to shell access inside the namespace and must be strictly restricted."
+    - id: "L303-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "KMS Prefix Check"
+      prompt: "When inspecting a raw encrypted secret value in etcd after enabling KMS v2, what prefix confirms encryption succeeded?"
+      options:
+        - "`plain:base64:`"
+        - "`k8s:enc:kms:v2:`"
+        - "`http://secret:`"
+        - "`md5:raw:`"
+      correct_index: 1
+      explanation: "Kubernetes prepends `k8s:enc:kms:v2:<provider-name>:` to KMS v2 encrypted etcd values."
+    - id: "L303-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Narrowing Secret Reads"
+      prompt: "If a single controller pod genuinely must read one specific `Secret` named `sepa-tls` in namespace `payments`, how should its `Role` be scoped?"
+      options:
+        - "Grant `list` on all `secrets` cluster-wide"
+        - "Grant `cluster-admin`"
+        - "Use a namespace `Role` with `resources: ['secrets']`, `verbs: ['get']`, and `resourceNames: ['sepa-tls']`"
+        - "Copy the secret into a public ConfigMap"
+      correct_index: 2
+      explanation: "`resourceNames` restricts `get` strictly to the named secret rather than all secrets in the namespace."
+    - id: "L303-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "etcd Peer & Client TLS"
+      prompt: "Beyond encryption at rest, how must traffic *between* `kube-apiserver` and `etcd` nodes be secured?"
+      options:
+        - "Mutual TLS (mTLS) with dedicated internal CA certificates and restricted firewall rules blocking non-apiserver hosts"
+        - "Plain HTTP on `0.0.0.0:2379`"
+        - "Basic Auth over port 80"
+        - "Shared guest Wi-Fi"
+      correct_index: 0
+      explanation: "etcd must enforce mTLS on both client (`2379`) and peer (`2380`) ports and never be reachable from workload pods."
+    - id: "L303-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "KMS Plugin Socket Down"
+      prompt: "If the local KMS v2 plugin daemon crashes on a control-plane node, what happens to `kube-apiserver` requests for `Secret` objects?"
+      options:
+        - "`kube-apiserver` silently falls back to plaintext"
+        - "`kube-apiserver` fails closed on KMS wrap/unwrap for uncached secrets until the KMS plugin recovers (run HA control planes + health probes)"
+        - "etcd deletes all namespaces"
+        - "RBAC is disabled"
+      correct_index: 1
+      explanation: "KMS v2 fails closed for security; run multi-node control planes with monitored, auto-restarting KMS plugins."
+    - id: "L303-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Audit Who Read a Secret"
+      prompt: "An auditor asks who read the `sepa-signing-key` secret at 14:10 UTC yesterday. Which Kubernetes control provides the answer?"
+      options:
+        - "Kubernetes API Server Audit Logging (`AuditPolicy` logging `Metadata` level on `secrets`) shipped to WORM storage"
+        - "`kubectl top pods`"
+        - "CoreDNS logs"
+        - "Browser history"
+      correct_index: 0
+      explanation: "Log `Metadata` (who/when/what, never raw secret payload) on `secrets` via Kubernetes Audit Policy to WORM."
+    - id: "L303-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Audit Level Trap"
+      prompt: "Why should a Kubernetes `AuditPolicy` log `secrets` at `Metadata` level rather than `RequestResponse` level?"
+      options:
+        - "`Metadata` is slower"
+        - "`RequestResponse` does not include timestamps"
+        - "`RequestResponse` would write raw decrypted secret payloads into the audit log files, leaking the very secrets you are protecting"
+        - "Kubernetes forbids `Metadata` level"
+      correct_index: 2
+      explanation: "Logging `secrets` at `Metadata` records actor, verb, and target without leaking secret contents into logs."

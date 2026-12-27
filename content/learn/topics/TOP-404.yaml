@@ -1,0 +1,417 @@
+schema_version: "1.0"
+id: "TOP-404"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-BROWN"
+module: "Resilience"
+title: "SLOs, SLIs, Error Budgets & Change-Freeze Governance"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Define measurable **Service Level Indicators (SLIs)** and **Service Level Objectives (SLOs)** for banking APIs, calculate **Error Budgets** and **multi-window burn rates**, and enforce objective **Error-Budget Change-Freeze Governance** between product velocity and operational resilience."
+  prerequisites:
+    - "Understanding of the Four Golden Signals and p95/p99 latency histograms (TOP-306)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline SLO, burn-rate, and change-freeze calculator lab)."
+  why_bank_cares: "Without quantitative SLOs, every banking release becomes a political debate: Product wants to ship daily features while Operations demands permanent freezes after any glitch. **SLOs and Error Budgets** turn reliability into a shared engineering contract — if Nordic Meridian Bank's SEPA Payment API has a **99.95% 30-day SLO**, its allowed failure budget is **0.05%** (~21.6 minutes of equivalent outage). When that budget hits zero, non-essential feature deploys automatically freeze until reliability work restores margin, directly supporting **EU DORA (2022/2554)** ICT change governance."
+  concepts:
+    - heading: "1. SLI vs SLO vs SLA (never confuse them)"
+      body: "An **SLI (Service Level Indicator)** is the exact ratio of good events to total valid events (e.g., `valid payment calls returning 2xx in < 800 ms / total valid calls`). An **SLO (Service Level Objective)** is the internal reliability target over a rolling window (e.g., `99.95% over 30 days`). An **SLA** is the external legal/customer contract — always set your internal SLO **stricter** than the external SLA so you react before breaching contracts."
+    - heading: "2. Why 100% is the wrong target"
+      body: "Chasing 100% reliability stalls security patching, costs exponentially more, and still fails when external clearing rails or fiber cuts occur. Choosing `99.9%` (43.2 min/30d) vs `99.95%` (21.6 min/30d) vs `99.99%` (4.3 min/30d) matches business risk to engineering cost."
+    - heading: "3. Error Budgets & Burn Rates"
+      body: "**Error Budget = 100% - SLO** (for 99.95%, budget = `0.0005` or 500 failed requests per 1,000,000). **Burn Rate** measures how fast you are consuming that 30-day budget: a burn rate of `1x` exhausts the budget in 30 days; a burn rate of `14.4x` consumes **2% of the entire monthly budget in just 1 hour**, warranting an immediate P1 page!"
+    - heading: "4. Multi-Window, Multi-Burn-Rate Alerting"
+      body: "Single-window error alerts either page too slowly or flap on tiny spikes. Pair a **short confirmation window** (e.g., 5m) with a **long window** (e.g., 1h) both exceeding `14.4x` burn rate for immediate P1 pages, and a slower pair (`6h` + `30m` at `6x`) for urgent tickets."
+    - heading: "5. Error-Budget Change-Freeze Policy"
+      body: "Agree in writing with Engineering, Product, and ICT Risk BEFORE an outage: when remaining 30-day error budget drops to **0%** (or a single incident burns > 20% of monthly budget), **all non-critical feature releases freeze**. Only P0 security patches, rollback fixes, and reliability improvements may deploy until budget recovers."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — SEPA Payments 30-Day Error Budget"
+    scenario: "Nordic Meridian Bank operates its SEPA Payments API with a 30-day rolling SLO of **99.95%** across 10,000,000 monthly valid requests (error budget = **5,000 bad events**)."
+    steps:
+      - "Step 1: Define the availability + latency SLI: `good_events = HTTP 2xx/4xx_client_errors with latency < 800 ms` divided by `total_valid_requests` (excluding client 4xx syntax typos from server failure count)."
+      - "Step 2: On Day 12, a misconfigured connection pool causes 1,800 HTTP 503s in 20 minutes — consuming **36%** of the 30-day error budget (`burn rate > 14.4x` fires P1 page in 5 minutes)."
+      - "Step 3: On Day 19, a second minor deploy bug burns another 3,400 bad events, pushing total bad events to 5,200 (**-4% remaining budget**)."
+      - "Step 4: Automated CI gate triggers the agreed **Change Freeze**: feature PRs pause, the team dedicates the next sprint to connection-pool tuning and chaos re-testing, and normal feature deploys resume once rolling budget rises above 25%."
+  diagram_path: "diagrams/top-404-slo-error-budgets.svg"
+  diagram_caption: "Figure 1: Rolling 30-day Error Budget depletion from 100% to 0% showing multi-window burn-rate paging and automatic Change-Freeze governance."
+  common_mistakes:
+    - "Setting the internal SLO equal to (or looser than) the external customer/regulatory SLA, leaving zero safety margin."
+    - "Counting client-side typos (HTTP 400 Bad Request) as server reliability failures in the availability SLI."
+    - "Defining an Error Budget on paper without executive sign-off on the Change-Freeze policy — so freezes are ignored under product pressure."
+    - "Choosing 99.999% ('five nines') arbitrarily for an internal admin portal that only needs 99.5%."
+    - "Alerting on raw error counts instead of multi-window burn rates, causing noisy pages during low-traffic nights."
+  key_terms:
+    - "TERM-SLI"
+    - "TERM-SLO"
+    - "TERM-ERROR-BUDGET"
+    - "TERM-CHANGE-FREEZE"
+    - "TERM-DORA"
+  summary:
+    - "Define clear ratio-based **SLIs** (`good / valid`), set internal **SLOs** stricter than external SLAs, and calculate the resulting **Error Budget (`1 - SLO`)**."
+    - "Use **multi-window burn-rate alerts** (`14.4x` for 1h + 5m) to page rapidly on real incidents while eliminating low-signal noise."
+    - "Enforce a pre-agreed **Error-Budget Change Freeze** so depleted budgets automatically shift engineering effort from features to resilience and security."
+  sources:
+    - title: "Google SRE Workbook — Implementing SLOs & Alerting on SLOs"
+      url: "https://sre.google/workbook/implementing-slos/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Google SRE Book — Embracing Risk & Error Budget Policy"
+      url: "https://sre.google/sre-book/embracing-risk/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python offline SLO, Error Budget, and multi-window burn-rate evaluator inside `/tmp/slo_budget_lab` that computes remaining 30-day budget, detects a 14.4x burn-rate P1 page, and enforces an automated CI Change-Freeze gate."
+  time_needed: "35 minutes (calculate error budget + evaluate burn rate + simulate CI freeze gate + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/slo_budget_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs completely offline as pure Python calculations inside `/tmp/slo_budget_lab` — never touches live CI pipelines or Prometheus servers."
+  setup:
+    - "Create `/tmp/slo_budget_lab`."
+  steps:
+    - step: 1
+      title: "Compute 30-day Error Budget and remaining balance for a 99.95% Payment API SLO"
+      command: |
+        mkdir -p /tmp/slo_budget_lab && python3 - <<'PY'
+        import json, pathlib
+        slo = 0.9995
+        total_30d = 10_000_000
+        allowed_bad = int(round(total_30d * (1.0 - slo)))
+        actual_bad = 5200
+        remaining = allowed_bad - actual_bad
+        remaining_pct = round((remaining / allowed_bad) * 100.0, 1)
+        state = {'slo': slo, 'allowed_bad': allowed_bad, 'actual_bad': actual_bad, 'remaining_pct': remaining_pct}
+        pathlib.Path('/tmp/slo_budget_lab/budget.json').write_text(json.dumps(state, indent=2))
+        print(json.dumps(state))
+        PY
+      expected_output: "Prints allowed_bad 5000, actual_bad 5200, and remaining_pct -4.0 (budget exhausted) (not yet run on your host)."
+    - step: 2
+      title: "Evaluate multi-window burn rate (1h + 5m) for P1 paging"
+      command: |
+        python3 - <<'PY'
+        error_budget_rate = 1.0 - 0.9995  # 0.0005
+        err_rate_1h = 0.0080  # 0.80% errors in last hour
+        err_rate_5m = 0.0095  # 0.95% errors in last 5 min
+        burn_1h = round(err_rate_1h / error_budget_rate, 1)
+        burn_5m = round(err_rate_5m / error_budget_rate, 1)
+        page_p1 = (burn_1h >= 14.4) and (burn_5m >= 14.4)
+        print(f'BURN_1H: {burn_1h}x | BURN_5M: {burn_5m}x | PAGE_P1: {page_p1}')
+        PY
+      expected_output: "Prints 'BURN_1H: 16.0x | BURN_5M: 19.0x | PAGE_P1: True' (not yet run on your host)."
+    - step: 3
+      title: "Simulate CI/CD Change-Freeze Gate allowing only security/reliability changes when budget <= 0%"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        b = json.loads(pathlib.Path('/tmp/slo_budget_lab/budget.json').read_text())
+        def ci_gate(change_type: str) -> str:
+            if b['remaining_pct'] <= 0 and change_type not in ('security_p0', 'reliability_fix', 'rollback'):
+                return f'BLOCKED ({change_type}): 30d error budget exhausted ({b["remaining_pct"]}%)'
+            return f'ALLOWED ({change_type})'
+        for ct in ['new_ui_feature', 'security_p0', 'reliability_fix', 'rollback']:
+            print(ci_gate(ct))
+        PY
+      expected_output: "Prints BLOCKED for new_ui_feature and ALLOWED for security_p0, reliability_fix, and rollback (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/slo_budget_lab/budget.json"
+    expected_output: "Confirms /tmp/slo_budget_lab/budget.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/slo_budget_lab"
+    note: "Deletes only the disposable /tmp/slo_budget_lab directory."
+  injected_fault:
+    title: "Client 400 Validation Errors Pollute Server Availability SLI"
+    broken_snippet: |
+      # Availability SLI treats all non-200 HTTP codes as server failures:
+      SLI = sum(rate(http_requests_total{status="200"}[30d]))
+            / sum(rate(http_requests_total[30d]))
+    symptom: "A partner bank deploys a buggy client sending 8,000 malformed IBANs (`HTTP 400 Bad Request`). Nordic Meridian Bank's server is 100% healthy, yet its Error Budget hits 0% and triggers a false Change Freeze."
+    diagnosis_prompt: "Why should valid client-error responses (`400`/`422`) NOT count as server reliability failures, and how should the SLI numerator be written?"
+    fix: "Count correctly handled client rejections (`4xx` except `429` if caused by server under-provisioning) as **good** server responses (or exclude invalid syntax calls from the denominator), so the SLI measures true server/infrastructure failures (`5xx` + timeouts)."
+
+practical:
+  title: "SLO, Error Budget & Change-Freeze Policy (Nordic Meridian Bank)"
+  brief: "Draft Nordic Meridian Bank's official SLO & Error Budget Policy for the SEPA Instant Payment API (external SLA: 99.90% monthly availability, p99 < 1,000 ms). Define internal availability and latency SLIs/SLOs, exact 30-day error budget numbers, multi-window burn-rate alerting tiers, and executable Change-Freeze governance rules."
+  constraints:
+    - "Internal SLOs must provide safety buffer stricter than the external 99.90% / 1,000 ms SLA."
+    - "Must distinguish P0 security/reliability exemptions from frozen feature releases."
+    - "Must include post-incident escalation when a single incident burns > 20% of the monthly budget."
+  deliverables:
+    - "SLI/SLO specification table (availability + latency, numerator/denominator formulas)."
+    - "Multi-window burn-rate alerting table (P1 page vs P2 ticket)."
+    - "Signed Change-Freeze governance policy & thaw criteria."
+  rubric:
+    - criterion: "Sets internal SLOs stricter than external SLA (e.g., 99.95% availability, 99.0% < 800 ms) with exact good/valid SLI formulas"
+      points: 30
+    - criterion: "Accurately calculates 30-day error budget and excludes client 4xx typos from server failure numerator"
+      points: 20
+    - criterion: "Defines multi-window burn-rate thresholds (e.g., 14.4x 1h/5m P1 page, 6x 6h/30m ticket)"
+      points: 25
+    - criterion: "Clear Change-Freeze triggers, allowed exemptions (P0 security, rollback, reliability fixes), and thaw criteria"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Internal SLIs & SLOs (Stricter than 99.90% / 1,000 ms SLA)**
+    - **Availability SLI:** `(requests with HTTP 2xx or valid client 4xx) / total_valid_requests` — **SLO: 99.95%** over rolling 30 days (Error Budget = `0.05%` or ~21.6 min/30d).
+    - **Latency SLI:** `(successful 2xx payment calls <= 800 ms) / total_2xx_payment_calls` — **SLO: 99.0%** over rolling 30 days.
+
+    **2. Multi-Window Burn-Rate Alerts**
+    - **P1 Page (Fast Burn):** `burn_rate >= 14.4x` across BOTH `1h` and `5m` windows (2% monthly budget burned in 1 hour).
+    - **P2 Ticket (Slow Burn):** `burn_rate >= 6x` across BOTH `6h` and `30m` windows (5% monthly budget burned in 6 hours).
+
+    **3. Change-Freeze Governance**
+    - **Freeze Trigger:** 30-day remaining Error Budget <= `0%` (or single incident > 20% budget triggers mandatory blameless postmortem + P1 reliability action items).
+    - **During Freeze:** CI blocks feature PRs; ONLY P0 security patches, rollbacks, and reliability fixes targeting the root cause may deploy.
+    - **Thaw Criteria:** Rolling 30-day budget recovers > `20%` AND postmortem reliability fixes are verified in staging.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T404-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "SLI vs SLO vs SLA"
+      prompt: "What is the correct relationship between an **SLI**, an **SLO**, and an **SLA**?"
+      options:
+        - "SLI is the measured ratio, SLO is the stricter internal reliability target, and SLA is the external legal/customer contract"
+        - "SLA is always stricter than SLO"
+        - "SLI, SLO, and SLA are identical synonyms"
+        - "SLO is only for database backups"
+      correct_index: 0
+      explanation: "Internal SLOs give teams an early-warning buffer before external SLAs are breached."
+    - id: "T404-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Error Budget Math"
+      prompt: "For a 30-day rolling SLO of **99.9%** (43,200 minutes in 30 days), what is the approximate time-equivalent **Error Budget**?"
+      options:
+        - "4.3 minutes"
+        - "43.2 minutes"
+        - "432 minutes"
+        - "0 minutes"
+      correct_index: 1
+      explanation: "0.1% of 43,200 minutes equals 43.2 minutes."
+    - id: "T404-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Change-Freeze Exemptions"
+      prompt: "Nordic Meridian Bank's Payment API hits 0% remaining Error Budget and enters a Change Freeze. A critical zero-day OpenSSL CVE drops. Should the security patch be blocked?"
+      options:
+        - "Yes — freeze literally everything including security"
+        - "Wait 30 days until budget resets"
+        - "No — Error-Budget Change Freezes explicitly exempt P0 security patches, rollbacks, and reliability fixes"
+        - "Turn off TLS until the freeze ends"
+      correct_index: 2
+      explanation: "Freezes halt non-essential feature churn, never critical security or reliability remediation."
+    - id: "T404-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Multi-Window Burn Rate"
+      prompt: "Why does Google SRE recommend checking BOTH a `1h` window and a `5m` short window in a `14.4x` burn-rate alert?"
+      options:
+        - "To double CPU usage"
+        - "Because Prometheus cannot read 1h windows alone"
+        - "To delay pages by 24 hours"
+        - "The `1h` window confirms real sustained budget burn while the `5m` window ensures the alert stops firing promptly once the incident is fixed"
+      correct_index: 3
+      explanation: "Pairing long and short windows gives fast detection AND fast alert reset."
+    - id: "T404-P05"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "4xx in Availability SLI"
+      prompt: "A broken partner integration sends thousands of malformed JSON payloads returning `HTTP 400`, exhausting your Payment API's Error Budget. What is wrong with the SLI?"
+      options:
+        - "The SLI erroneously counts valid client `400` rejections as server failures instead of measuring only server-side `5xx`/timeouts"
+        - "The API should return HTTP 200 for malformed JSON"
+        - "The database is corrupted"
+        - "The SLO should be lowered to 50%"
+      correct_index: 0
+      explanation: "Availability SLIs must reflect server health, not client typos."
+    - id: "T404-P06"
+      pool: "primary"
+      kind: "recall"
+      topic: "Why Not 100% SLO"
+      prompt: "Why is setting a **100% SLO** harmful for almost every banking software service?"
+      options:
+        - "100% is impossible to display on a dashboard"
+        - "It leaves zero error budget for safe deployments, upgrades, or unavoidable upstream blips, driving astronomical cost with diminishing user benefit"
+        - "EU DORA forbids 99.9%"
+        - "It disables backups"
+      correct_index: 1
+      explanation: "A realistic error budget balances innovation velocity against acceptable risk."
+    - id: "T404-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Burn Rate Calculation"
+      prompt: "Your 30-day SLO is `99.9%` (error budget rate = `0.001`). Over the last hour, your service suffered a `1.5%` (`0.015`) error rate. What is the current **burn rate**?"
+      options:
+        - "1.5x"
+        - "0.15x"
+        - "15x (consuming the 30-day budget 15 times faster than sustainable)"
+        - "150x"
+      correct_index: 2
+      explanation: "`0.015 / 0.001 = 15x` burn rate."
+    - id: "T404-P08"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Executive Alignment"
+      prompt: "When should an Error-Budget Change-Freeze policy be agreed upon by Product, Engineering, and Risk?"
+      options:
+        - "During the middle of a heated P1 outage"
+        - "Never — keep it informal"
+        - "Only after regulators fine the bank"
+        - "In advance during calm operations, with written executive sign-off so enforcement is objective and frictionless"
+      correct_index: 3
+      explanation: "Pre-agreed written policies prevent emotional overrides when budgets run dry."
+    - id: "T404-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Single Large Outage"
+      prompt: "A single database bug burns 45% of the monthly error budget in 15 minutes, leaving 55% remaining. Should the team ignore it until budget hits 0%?"
+      options:
+        - "No — any single incident burning >= 20% of monthly budget should trigger a mandatory blameless postmortem and P1 reliability action item"
+        - "Yes — 55% is plenty"
+        - "Reset the rolling window manually"
+        - "Delete the metrics"
+      correct_index: 0
+      explanation: "Large single-incident burns require immediate postmortem learning even before full budget exhaustion."
+    - id: "T404-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-404` SLO and error-budget lab workspace?"
+      options:
+        - "rm -rf /etc/grafana"
+        - "rm -rf /tmp/slo_budget_lab"
+        - "rm -rf /var/lib/prometheus"
+        - "systemctl stop cron"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/slo_budget_lab`."
+
+    - id: "T404-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Error Budget Formula"
+      prompt: "How is an **Error Budget** derived from an SLO?"
+      options:
+        - "`100% - SLO` (for example, 99.95% SLO yields a 0.05% error budget)"
+        - "`SLO * 2`"
+        - "`p99 / p50`"
+        - "`RTO + RPO`"
+      correct_index: 0
+      explanation: "The error budget is the permitted unreliability margin complement of the SLO."
+    - id: "T404-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "SLI Ratio Form"
+      prompt: "What is the standard mathematical form of a well-designed **SLI**?"
+      options:
+        - "Raw CPU megahertz"
+        - "`(Good events / Total valid events) * 100%`"
+        - "Number of engineers on call"
+        - "Total gigabytes of logs"
+      correct_index: 1
+      explanation: "Ratio-based SLIs (`good / valid`) stay bounded between 0% and 100% and aggregate cleanly."
+    - id: "T404-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "SLA Buffer"
+      prompt: "Nordic Meridian Bank signs a partner Open Banking SLA guaranteeing `99.9%` availability. What is a smart internal SLO target?"
+      options:
+        - "99.5% (looser than SLA)"
+        - "99.9% (zero buffer)"
+        - "99.95% (stricter internal target providing a 2x warning buffer before SLA breach)"
+        - "100.0%"
+      correct_index: 2
+      explanation: "A stricter internal SLO gives engineering time to intervene before contractual penalties hit."
+    - id: "T404-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Rolling vs Calendar Window"
+      prompt: "Why do SRE teams prefer a **rolling 30-day window** over a calendar month that resets abruptly on the 1st?"
+      options:
+        - "Calendar months have 40 days"
+        - "Rolling windows disable alerts"
+        - "Prometheus cannot read dates"
+        - "Rolling windows prevent a reckless 'cliff reset' on the 1st of the month right after a major outage on the 30th"
+      correct_index: 3
+      explanation: "Rolling windows reflect continuous recent reliability rather than calendar artifacts."
+    - id: "T404-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Under-Consumed Budget"
+      prompt: "A service runs at `99.999%` for 6 months while its SLO is `99.9%`, because releases are manually gated and take 3 weeks. What does the unspent error budget signal?"
+      options:
+        - "The team has room to ship safely faster (smaller automated releases, chaos testing) rather than over-constraining velocity"
+        - "The team should intentionally break production"
+        - "The SLO is broken"
+        - "Monitoring is offline"
+      correct_index: 0
+      explanation: "Healthy surplus error budget enables safe velocity, upgrades, and controlled chaos experiments."
+    - id: "T404-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "Latency SLO"
+      prompt: "Which statement is a properly formed **Latency SLO**?"
+      options:
+        - "API should feel snappy"
+        - "99.0% of valid `POST /sepa-transfers` requests complete in <= 800 ms over a rolling 30-day window"
+        - "Average latency < 5 seconds"
+        - "Zero timeouts forever"
+      correct_index: 1
+      explanation: "A complete SLO specifies proportion, threshold, event scope, and rolling window."
+    - id: "T404-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Dependency SLO Math"
+      prompt: "A Payment API depends serially on 3 independent microservices, each with a `99.9%` SLO (no fallback). What is the approximate composite availability?"
+      options:
+        - "99.999%"
+        - "99.9%"
+        - "~99.7% (`0.999^3`), meaning serial dependencies multiply failure risk unless isolated with fallbacks or higher tier SLOs"
+        - "100%"
+      correct_index: 2
+      explanation: "Serial dependencies compound error budgets (`0.999 * 0.999 * 0.999 ≈ 0.997`)."
+    - id: "T404-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Burn Rate 1x"
+      prompt: "If a service sustains an exact `1x` error-budget burn rate continuously, when will its 30-day Error Budget hit 0%?"
+      options:
+        - "In 1 hour"
+        - "In 1 day"
+        - "Never"
+        - "At the exact end of the 30-day window"
+      correct_index: 3
+      explanation: "By definition, `1x` burn rate consumes 100% of the budget over the full window."
+    - id: "T404-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DORA Governance Fit"
+      prompt: "How does an automated Error-Budget Change Freeze align with EU DORA (2022/2554) ICT change management?"
+      options:
+        - "It enforces objective, auditable risk-based gating of production changes when operational stability degrades"
+        - "It replaces incident reporting"
+        - "It waives third-party risk checks"
+        - "It eliminates DR drills"
+      correct_index: 0
+      explanation: "Objective CI/CD change-freeze gates provide measurable governance over ICT change risk."
+    - id: "T404-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Too Many SLOs"
+      prompt: "A team creates 45 separate SLOs for one small microservice, and nobody looks at the dashboard anymore. Best fix?"
+      options:
+        - "Add 20 more SLOs"
+        - "Consolidate down to 2–4 high-value user-journey SLIs (Availability, Tail Latency, Correctness/Freshness) that directly reflect customer impact"
+        - "Delete all monitoring"
+        - "Switch to average CPU"
+      correct_index: 1
+      explanation: "A small set of user-centric SLOs keeps governance clear and actionable."

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t510-title t510-desc">
+  <title id="t510-title">Anti-Corruption Layer (ACL) and Single-Writer Cohort Routing Architecture</title>
+  <desc id="t510-desc">Architecture diagram showing a Strangler Fig Cohort Router enforcing single-writer ownership with epoch fencing, routing unmigrated cohorts through an Anti-Corruption Layer to the Legacy Core and migrated cohorts directly to the Modern PostgreSQL Ledger, connected via a zero-sum Bridge Clearing Saga.</desc>
+  <defs>
+    <marker id="arr510-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr510-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arr510-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Anti-Corruption Layer (ACL) &amp; Single-Writer Cohort Routing</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Every account has exactly ONE authoritative writer at any moment — fenced by monotonic epochs, never bi-directional dual-write.</text>
+
+  <!-- Channels / Clients -->
+  <rect x="24" y="132" width="110" height="72" rx="6" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="79" y="156" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0b3b66">Banking APIs</text>
+  <text x="79" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#475569">Mobile, Web,</text>
+  <text x="79" y="185" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#475569">SEPA / TIPS</text>
+
+  <line x1="134" y1="168" x2="168" y2="168" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr510-navy)"/>
+
+  <!-- Strangler Fig Cohort Router -->
+  <rect x="172" y="96" width="166" height="146" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="255" y="116" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" font-weight="bold" fill="#0b3b66">Strangler Fig Router</text>
+  <text x="255" y="130" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#334155">Cohort Registry + Epoch</text>
+  <line x1="184" y1="139" x2="326" y2="139" stroke="#cbd5e1"/>
+  <text x="184" y="156" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#047857">R-01 → MODERN (ep=3)</text>
+  <text x="184" y="173" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#0b3b66">R-02 → LEGACY (ep=1)</text>
+  <text x="184" y="190" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#991b1b">R-03 → FREEZE (503)</text>
+  <rect x="184" y="202" width="142" height="28" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="255" y="219" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" font-weight="bold" fill="#0f172a">1 Account = 1 Writer</text>
+
+  <!-- Top Path: Modern Core -->
+  <line x1="338" y1="128" x2="554" y2="128" stroke="#047857" stroke-width="2" marker-end="url(#arr510-grn)"/>
+  <text x="446" y="120" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#047857">Cohort R-01 (Canonical JSON, ep=3)</text>
+
+  <rect x="558" y="84" width="238" height="84" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="677" y="104" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#047857">Modern Core (PostgreSQL 17)</text>
+  <text x="677" y="120" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.9" fill="#064e3b">UUID + BIGINT cents + ISO 20022</text>
+  <text x="677" y="136" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#065f46">Server-side fence: rejects stale epoch</text>
+  <text x="677" y="152" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" font-weight="bold" fill="#047857">Bridge_Mod (-500) + Cust_B (+500)</text>
+
+  <!-- Bottom Path: ACL -> Legacy Core -->
+  <line x1="338" y1="210" x2="394" y2="210" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr510-navy)"/>
+
+  <rect x="398" y="182" width="124" height="72" rx="6" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="460" y="201" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0b3b66">ACL Adapter</text>
+  <text x="460" y="216" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#334155">Translates COBOL</text>
+  <text x="460" y="229" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#334155">fixed-width &amp; codes</text>
+  <text x="460" y="242" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#475569">Isolates new domain</text>
+
+  <line x1="522" y1="218" x2="554" y2="218" stroke="#0b3b66" stroke-width="2" marker-end="url(#arr510-navy)"/>
+
+  <rect x="558" y="182" width="238" height="84" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="677" y="202" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#991b1b">Legacy Core (COBOL / Mainframe)</text>
+  <text x="677" y="218" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.9" fill="#7f1d1d">Fixed-width EBCDIC + Packed Dec</text>
+  <text x="677" y="234" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#991b1b">Fence: R-01 stale write → 409 REJECT</text>
+  <text x="677" y="250" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" font-weight="bold" fill="#7f1d1d">Cust_A (-500) + Bridge_Leg (+500)</text>
+
+  <!-- Bridge Saga Arrow -->
+  <line x1="774" y1="168" x2="774" y2="182" stroke="#0b3b66" stroke-width="1.8" stroke-dasharray="3,2"/>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Rule of thumb: migrate cohort-by-cohort with server-side epoch fencing; cross-cohort payments settle via zero-sum Bridge accounts.</text>
+</svg>

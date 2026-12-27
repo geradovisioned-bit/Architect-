@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+data/
+offline_mentor/data/
+**/__pycache__/
+*.pyc
+*.db-wal
+*.db-shm
+

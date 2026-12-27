@@ -1,0 +1,432 @@
+schema_version: "1.0"
+id: "LES-403"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-BROWN"
+module: "EU DORA"
+title: "EU DORA Operational Resilience Testing & Timed DR Failover Report"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design an audit-ready **EU DORA (Regulation (EU) 2022/2554) Chapter IV** operational resilience testing program and produce a **Timed DR Failover Evidence Report** proving actual **RTO**, **RPO**, data integrity, and third-party exit readiness."
+  prerequisites:
+    - "Understanding of PostgreSQL failover/switchover (TOP-208), PITR verification (LES-202, TOP-209), and Chaos Game Days (LES-402)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline timed DR evidence report & SHA-256 tamper-seal lab)."
+  why_bank_cares: "Under **EU DORA (2022/2554)** (applicable from January 2025), European financial entities can no longer hand regulators an untested PDF disaster-recovery plan. DORA Chapter IV requires proportionate, **at-least-annual resilience testing** of all critical/important ICT systems, **Threat-Led Penetration Testing (TLPT)** every 3 years for significant entities, and verifiable evidence of **timed DR failover**, **RPO/RTO compliance**, and **ICT third-party concentration/exit drills**."
+  concepts:
+    - heading: "1. DORA Chapter IV — Operational Resilience Testing Pillars"
+      body: "DORA Articles 24–27 mandate a risk-based testing programme covering vulnerability scans, open-source/supply-chain reviews, network security assessments, scenario-based **DR failover tests**, and for designated significant banks, **TLPT (TIBER-EU aligned)** every 3 years using independent red teams."
+    - heading: "2. Timed DR Failover Report — Proving Actual RTO & RPO"
+      body: "An audit-grade DR report records exact **UTC timestamps** for every milestone: `T0` (fault declared), `T1` (fencing confirmed), `T2` (standby promoted), `T3` (ledger canary + `SUM(amount)=0` verified), and `T4` (traffic restored). **Measured RTO = T4 - T0** and **Measured RPO** is proven by matching acknowledged canary transactions."
+    - heading: "3. Tamper-evident evidence package"
+      body: "Regulators and internal auditors expect raw machine evidence — not hand-typed claims. Bundle `patronictl list` output, PostgreSQL timeline jump logs, canary query counts, and UTC timelines into a timestamped report sealed with a **SHA-256 manifest** and archived to **WORM** storage."
+    - heading: "4. ICT Third-Party Concentration Risk & Exit Testing"
+      body: "DORA Chapter V requires banks to identify critical ICT third-party providers (cloud, clearing gateways, HSM/KMS vendors), avoid single-vendor lock-in where feasible, and **test exit/failover plans** so Nordic Meridian Bank can survive a critical provider outage or termination."
+    - heading: "5. Remediation tracking & governance sign-off"
+      body: "A DR drill that uncovers a 4-minute DNS TTL bottleneck is a success ONLY if the finding is logged with an owner, target fix date, and re-test date, then signed off by the ICT Risk Officer and Engineering Lead."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Annual DORA Timed DR Failover Drill"
+    scenario: "Nordic Meridian Bank conducts its annual DORA Chapter IV DR failover test for the Core SEPA Ledger (Target RTO <= 120 s, Target RPO = 0 s) by failing over from Stockholm (DC-A) to Helsinki (DC-B)."
+    steps:
+      - "Step 1: Canary writer commits 50 sequential EUR 100 test postings (`canary_id 1..50`) with external UTC receipts before `T0 = 10:00:00Z`."
+      - "Step 2: Fault triggered at `10:00:00Z`; DC-A primary fences at `10:00:12Z`; Helsinki standby promotes to Timeline 4 at `10:00:28Z`."
+      - "Step 3: Automated verifier confirms all 50/50 canary IDs exist (`RPO = 0`), `SUM(amount_cents) = 0` (BCBS 239 balance invariant), and API health returns `200 OK` at `10:01:05Z` (`Measured RTO = 65 s <= 120 s`)."
+      - "Step 4: Drill harness generates `dora-dr-report-2026-12-27.json` + SHA-256 digest, archives it to WORM storage, and logs one minor finding (stale DNS cache on batch worker) with a 14-day remediation SLA."
+  diagram_path: "diagrams/les-403-dora-dr-testing.svg"
+  diagram_caption: "Figure 1: EU DORA Chapter IV Timed DR Failover timeline proving Measured RTO (T4 - T0) and RPO = 0 via canary verification, sealed into an immutable WORM evidence package."
+  common_mistakes:
+    - "Running 'paper-only' tabletop walkthroughs and claiming they satisfy DORA technical failover testing."
+    - "Recording vague durations ('took about two minutes') instead of synchronized UTC timestamps (`T0..T4`)."
+    - "Declaring DR success when PostgreSQL boots without verifying RPO = 0 canary rows and `SUM(amount) = 0` ledger invariants."
+    - "Forgetting to test failback / rejoining the former primary (`pg_rewind`) after the drill."
+    - "Leaving findings in a slide deck with no remediation owner, deadline, or re-test verification."
+  key_terms:
+    - "TERM-DORA-TESTING"
+    - "TERM-TLPT"
+    - "TERM-DR-EVIDENCE"
+    - "TERM-ICT-CONCENTRATION"
+    - "TERM-DORA"
+  summary:
+    - "EU DORA Chapter IV requires repeatable technical resilience testing (at least annually for critical ICT systems, plus TLPT every 3 years for designated entities)."
+    - "Prove **Measured RTO** (`T4 - T0` in UTC) and **RPO = 0** using external canary commit receipts and double-entry invariant checks."
+    - "Seal DR evidence bundles with SHA-256 checksums in WORM storage and track every discovered gap to verified remediation."
+  sources:
+    - title: "EU Regulation (EU) 2022/2554 (DORA) — Full Official Text"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+    - title: "European Central Bank — TIBER-EU Framework for Threat Intelligence-Based Ethical Red Teaming"
+      url: "https://www.ecb.europa.eu/paym/cyber-resilience/tiber-eu/html/index.en.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "ESA Joint Technical Standards on DORA TLPT (RTS)"
+      url: "https://www.eba.europa.eu/"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python offline DORA Timed DR Failover Report generator inside `/tmp/dora_dr_lab` that computes Measured RTO (`T4 - T0`), verifies 50/50 canary rows (`RPO = 0`) and `SUM(amount) = 0`, evaluates pass/fail against banking targets, and seals the evidence bundle with a SHA-256 manifest."
+  time_needed: "40 minutes (compute RTO/RPO + verify ledger invariant + generate SHA-256 sealed report + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/dora_dr_lab`)."
+    software:
+      - "Python 3.11+ standard library (`datetime`, `hashlib`, `json`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic drill timestamps and canary records inside `/tmp/dora_dr_lab` — never touches production databases or compliance vaults."
+  setup:
+    - "Create `/tmp/dora_dr_lab`."
+  steps:
+    - step: 1
+      title: "Compute Measured RTO and verify RPO = 0 canary + ledger invariant checks"
+      command: |
+        mkdir -p /tmp/dora_dr_lab && python3 - <<'PY'
+        import datetime, json, pathlib
+        t0 = datetime.datetime.fromisoformat('2026-12-27T10:00:00+00:00')
+        t4 = datetime.datetime.fromisoformat('2026-12-27T10:01:05+00:00')
+        rto_sec = int((t4 - t0).total_seconds())
+        target_rto_sec = 120
+        canary_acked = set(range(1, 51))
+        canary_recovered = set(range(1, 51))
+        missing = sorted(canary_acked - canary_recovered)
+        ledger_net_cents = 0
+        report = {
+            'drill_id': 'DORA-DR-2026-Q4-01',
+            'system': 'Nordic Meridian Core SEPA Ledger',
+            't0_fault_utc': t0.isoformat(),
+            't4_restored_utc': t4.isoformat(),
+            'measured_rto_sec': rto_sec,
+            'target_rto_sec': target_rto_sec,
+            'rto_pass': rto_sec <= target_rto_sec,
+            'missing_canary_ids': missing,
+            'rpo_zero_pass': len(missing) == 0,
+            'ledger_sum_zero_pass': ledger_net_cents == 0,
+            'findings': [{'id': 'F-01', 'issue': 'Batch worker DNS TTL 300s', 'owner': 'Platform-SRE', 'due': '2027-01-10'}]
+        }
+        p = pathlib.Path('/tmp/dora_dr_lab/dora-dr-report.json')
+        p.write_text(json.dumps(report, indent=2))
+        print('MEASURED_RTO_SEC:', rto_sec, 'PASS:', report['rto_pass'])
+        print('RPO_ZERO_PASS:', report['rpo_zero_pass'], 'LEDGER_ZERO_PASS:', report['ledger_sum_zero_pass'])
+        PY
+      expected_output: "Prints 'MEASURED_RTO_SEC: 65 PASS: True' and 'RPO_ZERO_PASS: True LEDGER_ZERO_PASS: True' (not yet run on your host)."
+    - step: 2
+      title: "Seal the DR evidence bundle with a SHA-256 tamper-evident manifest"
+      command: |
+        python3 - <<'PY'
+        import hashlib, pathlib
+        rpt = pathlib.Path('/tmp/dora_dr_lab/dora-dr-report.json')
+        digest = hashlib.sha256(rpt.read_bytes()).hexdigest()
+        manifest = pathlib.Path('/tmp/dora_dr_lab/SHA256SUMS')
+        manifest.write_text(f'{digest}  dora-dr-report.json\n')
+        print('SEALED_SHA256:', digest)
+        PY
+      expected_output: "Writes SHA256SUMS and prints the 64-character SHA-256 digest of dora-dr-report.json (not yet run on your host)."
+    - step: 3
+      title: "Verify the evidence seal catches tampering if someone alters the RTO after the drill"
+      command: |
+        python3 - <<'PY'
+        import hashlib, pathlib
+        rpt = pathlib.Path('/tmp/dora_dr_lab/dora-dr-report.json')
+        expected = pathlib.Path('/tmp/dora_dr_lab/SHA256SUMS').read_text().split()[0]
+        print('UNMODIFIED_CHECK:', hashlib.sha256(rpt.read_bytes()).hexdigest() == expected)
+        tampered = rpt.read_text().replace('65', '15').encode()
+        print('TAMPERED_CHECK:', hashlib.sha256(tampered).hexdigest() == expected)
+        PY
+      expected_output: "Prints 'UNMODIFIED_CHECK: True' and 'TAMPERED_CHECK: False' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/dora_dr_lab/dora-dr-report.json /tmp/dora_dr_lab/SHA256SUMS"
+    expected_output: "Confirms both dora-dr-report.json and SHA256SUMS exist (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/dora_dr_lab"
+    note: "Removes only the disposable /tmp/dora_dr_lab directory."
+  injected_fault:
+    title: "DR Drill Declared 'Passed' Without Checking RPO or Ledger Balance"
+    broken_snippet: |
+      # DR verification script only checks TCP port 5432:
+      nc -z db-dr.meridian.internal 5432 && echo "DORA DR PASSED"
+    symptom: "During an audit, regulators reject the DR report because `nc -z` only proved the TCP socket opened — it never verified whether committed transactions survived (`RPO = 0`), whether the ledger summed to zero, or what the exact UTC RTO was."
+    diagnosis_prompt: "Why is a port check insufficient for EU DORA DR evidence, and what four proofs must the automated verifier capture?"
+    fix: "Capture (1) synchronized UTC timestamps `T0..T4` (`Measured RTO <= Target`), (2) 100% presence of externally logged canary commit IDs (`RPO = 0`), (3) `SUM(amount_cents) = 0` ledger integrity + `data_checksums` health, and (4) a SHA-256 sealed evidence bundle stored in WORM."
+
+practical:
+  title: "EU DORA Chapter IV Annual Testing & Timed DR Evidence Template (Nordic Meridian Bank)"
+  brief: "Create Nordic Meridian Bank's DORA operational resilience testing plan and Timed DR Failover Report specification for its Core SEPA Payments platform (Target RTO <= 120 s, Target RPO = 0). Address annual testing scope, 3-year TLPT cadence, timed DR evidence milestones, ICT third-party exit testing, and remediation governance."
+  constraints:
+    - "Must align explicitly with EU DORA (2022/2554) Chapter IV (testing) and Chapter V (third-party exit/concentration)."
+    - "Every DR pass/fail decision must rely on automated UTC timestamps and canary/invariant proofs — no manual estimates."
+    - "Evidence bundles must be tamper-evident (SHA-256 + WORM) with sign-off and remediation tracking."
+  deliverables:
+    - "Annual DORA testing calendar (including TLPT 3-year cycle)."
+    - "Timed DR Failover milestone table (`T0..T4`) and automated pass/fail criteria."
+    - "ICT third-party exit drill & remediation sign-off governance."
+  rubric:
+    - criterion: "Accurately covers DORA Chapter IV annual resilience testing and 3-year TLPT (TIBER-EU) requirements"
+      points: 25
+    - criterion: "Defines precise `T0..T4` UTC milestones, `Measured RTO = T4 - T0`, and canary-based `RPO = 0` + `SUM(amount)=0` proofs"
+      points: 30
+    - criterion: "Specifies tamper-evident SHA-256 + WORM evidence archival and failback verification"
+      points: 20
+    - criterion: "Addresses ICT third-party concentration risk, exit testing, and tracked remediation with owners/deadlines"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. DORA Chapter IV Testing Cadence**
+    - **Continuous / Quarterly:** Vulnerability & SBOM scans, backup `pgbackrest verify`, staging Chaos Game Days.
+    - **Annual (Mandatory):** Live/isolated Timed DR Failover + Failback for all critical/important ICT systems, plus ICT third-party exit/fallback drill (e.g., secondary HSM/clearing link).
+    - **Every 3 Years (Significant Entities):** Threat-Led Penetration Testing (**TLPT**, TIBER-EU aligned) using independent external red teams.
+
+    **2. Timed DR Failover Evidence (`T0..T4` UTC)**
+    - `T0`: Fault injected/declared; `T1`: Old primary fenced; `T2`: Standby promoted (new PostgreSQL timeline); `T3`: Canary check (100% committed IDs present -> `RPO = 0`) & `SUM(amount_cents) = 0`; `T4`: Payment API `200 OK` serving traffic.
+    - **Pass Gate:** `(T4 - T0) <= 120s` AND `missing_canaries == 0` AND `ledger_sum == 0` AND clean `pg_rewind` failback verified.
+
+    **3. Tamper-Evident Archive & Governance**
+    Hash all raw logs, `patronictl` outputs, and JSON summary into `SHA256SUMS`, archive to WORM storage, assign owners and due dates to every gap (e.g., stale DNS TTL), and obtain dual sign-off from Engineering Lead and ICT Risk Officer.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L403-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "DORA Testing Cadence"
+      prompt: "Under EU DORA (2022/2554) Chapter IV, how often must financial entities test their critical or important ICT systems as a baseline?"
+      options:
+        - "At least annually (with TLPT at least every 3 years for designated significant entities)"
+        - "Once every 10 years"
+        - "Only after a ransomware attack"
+        - "Never, if they use a cloud provider"
+      correct_index: 0
+      explanation: "DORA requires at-least-annual resilience testing of critical ICT systems and 3-year TLPT cycles for significant entities."
+    - id: "L403-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "TLPT Meaning"
+      prompt: "What does **TLPT** stand for in EU DORA?"
+      options:
+        - "Transport Layer Packet Tracing"
+        - "Threat-Led Penetration Testing"
+        - "Transactional Ledger Partitioning Tool"
+        - "Timed Log Persistence Tier"
+      correct_index: 1
+      explanation: "TLPT (aligned with TIBER-EU) tests live critical functions against realistic threat intelligence."
+    - id: "L403-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Measuring RTO"
+      prompt: "A DR drill starts at `10:00:00Z` (`T0`), database promotes at `10:00:30Z` (`T2`), and end-to-end payment API traffic is verified healthy at `10:01:45Z` (`T4`). What is the **Measured RTO**?"
+      options:
+        - "30 seconds"
+        - "45 seconds"
+        - "105 seconds (1m 45s — from fault declaration `T0` to verified service restoration `T4`)"
+        - "0 seconds"
+      correct_index: 2
+      explanation: "RTO is measured end-to-end until the business service is verified healthy, not just when the DB starts."
+    - id: "L403-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Proving RPO = 0"
+      prompt: "How does a Timed DR Failover Report objectively prove **RPO = 0** to a DORA auditor?"
+      options:
+        - "By showing a PowerPoint slide"
+        - "By checking `nc -z` on port 5432"
+        - "By turning off logging"
+        - "By matching 100% of externally recorded pre-failover canary commit IDs on the promoted standby plus verifying `SUM(amount) = 0`"
+      correct_index: 3
+      explanation: "External canary receipts prove no acknowledged commit vanished during failover."
+    - id: "L403-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Evidence Integrity"
+      prompt: "Why should Nordic Meridian Bank hash its DR report and raw command outputs into `SHA256SUMS` and store them in WORM?"
+      options:
+        - "To provide tamper-evident, non-repudiable audit evidence that timestamps and results were not altered after the drill"
+        - "To compress the JSON file by 50%"
+        - "To speed up PostgreSQL queries"
+        - "To bypass ICT Risk review"
+      correct_index: 0
+      explanation: "SHA-256 + WORM guarantees evidence integrity for regulatory inspection."
+    - id: "L403-P06"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Failed RTO Target"
+      prompt: "During an annual drill, Measured RTO is 210 s against a 120 s target because a batch service cached old DNS for 5 minutes. What is the right governance action?"
+      options:
+        - "Edit the report to say 115 s"
+        - "Record the honest 210 s result, log a tracked remediation item to lower DNS TTL / add dynamic service discovery, and schedule a verified re-test"
+        - "Raise the RTO target without Risk approval"
+        - "Delete the batch service from scope"
+      correct_index: 1
+      explanation: "Honest reporting plus tracked remediation and re-testing is what DORA expects."
+    - id: "L403-P07"
+      pool: "primary"
+      kind: "recall"
+      topic: "ICT Concentration Risk"
+      prompt: "What is **ICT third-party concentration risk** under EU DORA?"
+      options:
+        - "Having too many SQL tables in one database"
+        - "Using two different monitoring tools"
+        - "Over-reliance on a single critical ICT provider or subcontracting chain where one provider outage disrupts critical banking functions"
+        - "Running 3 etcd nodes"
+      correct_index: 2
+      explanation: "DORA Chapter V requires managing concentration risk and testing exit strategies."
+    - id: "L403-P08"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Failback Verification"
+      prompt: "After failing over to Helsinki (DC-B) during a scheduled DR drill, why must the team also verify **failback** (rejoining Stockholm DC-A via `pg_rewind` or rebuild)?"
+      options:
+        - "Failback is purely optional"
+        - "Because Helsinki cannot run for more than 1 hour"
+        - "To erase the DR logs"
+        - "Because running long-term on a single remaining site without restoring redundancy leaves the bank exposed to a second failure"
+      correct_index: 3
+      explanation: "A complete DR cycle proves both failover AND safe restoration of full HA redundancy."
+    - id: "L403-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Clock Skew in DR Report"
+      prompt: "DC-A logs show `T0 = 10:00:00Z` while DC-B logs show `T2 = 09:59:55Z` (5 seconds earlier!). Root cause?"
+      options:
+        - "Unsynchronized NTP/`chrony` clocks between sites — invalidating precise RTO calculations until fixed"
+        - "Time travel"
+        - "PostgreSQL WAL corruption"
+        - "TCP packet loss"
+      correct_index: 0
+      explanation: "Accurate UTC synchronization across all sites is essential for valid DR timelines."
+    - id: "L403-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `LES-403` DORA DR evidence lab directory?"
+      options:
+        - "rm -rf /var/backups"
+        - "rm -rf /tmp/dora_dr_lab"
+        - "rm -rf /etc/chrony"
+        - "systemctl stop patroni"
+      correct_index: 1
+      explanation: "Remove only `/tmp/dora_dr_lab`."
+
+    - id: "L403-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "DORA Regulation Number"
+      prompt: "Which EU Regulation number formally identifies the Digital Operational Resilience Act (DORA)?"
+      options:
+        - "Regulation (EU) 2022/2554"
+        - "RFC 8705"
+        - "ISO 20022"
+        - "PCI DSS v4.0.1"
+      correct_index: 0
+      explanation: "DORA is Regulation (EU) 2022/2554."
+    - id: "L403-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "TIBER-EU Alignment"
+      prompt: "Which European Central Bank framework is DORA's Threat-Led Penetration Testing (TLPT) closely aligned with?"
+      options:
+        - "SEPA Direct Debit"
+        - "TIBER-EU (Threat Intelligence-Based Ethical Red Teaming)"
+        - "HTTP/3"
+        - "RAFT-EU"
+      correct_index: 1
+      explanation: "TIBER-EU provides the operational methodology underlying DORA TLPT."
+    - id: "L403-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Paper vs Technical Drill"
+      prompt: "An executive asks to skip technical DR failover this year and submit last year's tabletop discussion notes to auditors. How should the EA respond?"
+      options:
+        - "Approve it to save budget"
+        - "Change the dates on last year's PDF"
+        - "Explain that DORA requires actual, repeatable operational resilience testing of critical ICT systems with fresh verifiable evidence"
+        - "Disable DR altogether"
+      correct_index: 2
+      explanation: "Tabletop exercises complement but never replace actual technical failover tests."
+    - id: "L403-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Third-Party Exit Strategy"
+      prompt: "Nordic Meridian Bank relies on a single external cloud HSM provider for SEPA message signing. What does DORA Chapter V expect?"
+      options:
+        - "Never document the vendor"
+        - "Ignore vendor outages"
+        - "Share the private key over email"
+        - "Maintain a documented, periodically tested exit/contingency plan (e.g., secondary on-prem HSM or alternate provider) to mitigate concentration risk"
+      correct_index: 3
+      explanation: "Critical ICT third-party dependencies must have tested exit and continuity plans."
+    - id: "L403-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Canary Row"
+      prompt: "After an unplanned failover test, 49 of 50 externally acknowledged canary commits are present on the promoted standby. What does this prove?"
+      options:
+        - "RPO = 0 FAILED (1 committed transaction was lost), likely because synchronous replication was misconfigured or bypassed"
+        - "RPO = 0 passed because 98% is close enough"
+        - "The canary script was too fast"
+        - "RTO was zero"
+      correct_index: 0
+      explanation: "Even a single missing acknowledged commit violates RPO = 0 and must be investigated."
+    - id: "L403-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "Milestone T1"
+      prompt: "Why does a Timed DR Failover Report record `T1` (fencing confirmation of the old primary) separately from `T2` (standby promotion)?"
+      options:
+        - "To make the table longer"
+        - "To prove the old primary was safely fenced BEFORE the standby promoted, ruling out split-brain"
+        - "To measure CSS load time"
+        - "To calculate disk IOPS"
+      correct_index: 1
+      explanation: "Proving fencing preceded promotion demonstrates split-brain safety."
+    - id: "L403-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Independent Red Team"
+      prompt: "Under DORA TLPT rules, why must external independent testers be involved rather than only the internal team that built the system?"
+      options:
+        - "Internal engineers do not know Linux"
+        - "External teams are cheaper"
+        - "Independent testers provide unbiased adversarial realism and regulatory credibility without blind spots"
+        - "Internal teams cannot read logs"
+      correct_index: 2
+      explanation: "Independence is a core pillar of credible TLPT."
+    - id: "L403-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Evidence Bundle Tampering"
+      prompt: "During an audit, `sha256sum -c SHA256SUMS` fails on `dora-dr-report.json`. What does this indicate?"
+      options:
+        - "The drill passed twice"
+        - "Disk space is low"
+        - "NTP drifted"
+        - "The report file was modified or corrupted after sealing — triggering an immediate integrity investigation and retrieval of the immutable WORM copy"
+      correct_index: 3
+      explanation: "Hash verification detects post-hoc tampering or corruption immediately."
+    - id: "L403-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "BCBS 239 Invariant in DR"
+      prompt: "Why include `SELECT SUM(amount_cents) FROM ledger_postings` (`= 0`) inside the automated DR post-failover verification?"
+      options:
+        - "It proves the recovered financial ledger remains mathematically balanced and free of partial/corrupt journal entries"
+        - "It measures network latency"
+        - "It compacts etcd"
+        - "It rotates TLS certs"
+      correct_index: 0
+      explanation: "Accounting invariant checks prove business-level data integrity after recovery."
+    - id: "L403-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Remediation Closure"
+      prompt: "When can a DR drill finding (e.g., 'runbook step 4 failed') be formally marked **Closed** in DORA governance?"
+      options:
+        - "As soon as someone comments 'will fix later'"
+        - "Only after the fix is deployed AND verified by a documented re-test with fresh evidence"
+        - "After 30 days automatically"
+        - "When the ticket is assigned"
+      correct_index: 1
+      explanation: "Findings close only upon verified re-test evidence."
