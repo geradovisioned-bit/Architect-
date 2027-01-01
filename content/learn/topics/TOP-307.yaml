@@ -1,0 +1,429 @@
+schema_version: "1.0"
+id: "TOP-307"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Storage & HA"
+title: "VM/Container Storage Sizing, etcd Disk I/O & Snapshots"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Size VM and container storage accurately for banking databases and **etcd Raft clusters**, benchmark **`fsync` latency (`wal_fsync_duration_seconds`)** with `fio`, isolate noisy neighbors, and automate verified **etcd snapshots and defragmentation**."
+  prerequisites:
+    - "Understanding of Raft consensus, leader leases, and Patroni DCS quorum (TOP-207)."
+    - "Ubuntu 24.04 LTS with Python 3.11+ and `dd`/`fio` concepts (for offline `/tmp` fsync & snapshot lab)."
+  why_bank_cares: "Both Kubernetes control planes and Patroni's **etcd** Distributed Configuration Store rely on Raft heartbeats persisted via `fdatasync`/`fsync` to disk. If a noisy batch job or shared slow NAS spikes etcd's p99 `wal_fsync` latency above 25 ms, etcd misses leader heartbeats, triggers spurious leader elections, and can cause Patroni to fence a healthy PostgreSQL primary — halting Nordic Meridian Bank's live payments! Under **EU DORA (2022/2554)** ICT capacity and availability rules, storage I/O isolation and tested etcd snapshots are non-negotiable."
+  concepts:
+    - heading: "1. Why etcd cares about `fsync` latency, not raw throughput"
+      body: "etcd writes small sequential WAL entries (often 2–8 KB) and calls `fdatasync()` before acknowledging a Raft commit. Even a 10 GB/s shared SAN can destroy etcd if its **p99 `fsync` latency** exceeds **10 ms** (etcd's official threshold for stable production clusters)."
+    - heading: "2. Dedicated NVMe & noisy-neighbor isolation"
+      body: "Never co-locate etcd WAL directories on the same physical disk as PostgreSQL data, container image layers, or log aggregation. Give etcd a **dedicated local NVMe/SSD mount** (or strict QoS-reserved NVMe-backed volume) and separate PostgreSQL `pg_wal` from `PGDATA` to avoid write-amplification contention."
+    - heading: "3. Sizing VM/container storage (IOPS, capacity headroom, WAL retention)"
+      body: "Keep banking storage volumes below **70% capacity** (SSDs suffer severe garbage-collection write amplification near full). Budget headroom for PostgreSQL WAL spikes (`max_slot_wal_keep_size`), container ephemeral logs, and etcd's default 2 GB–8 GB backend quota (`--quota-backend-bytes`)."
+    - heading: "4. Benchmarking with `fio` before production go-live"
+      body: "Validate every new storage tier using `fio --rw=write --ioengine=sync --fdatasync=1 --size=22m --bs=2300` (the standard etcd benchmark profile) and verify that the **99th percentile `fdatasync` duration is < 10 ms** under realistic host load."
+    - heading: "5. etcd snapshots, compaction & defragmentation"
+      body: "An **etcd snapshot** (`etcdctl snapshot save`) captures a consistent point-in-time Raft state that must be verified (`etcdctl snapshot status`) and encrypted off-host. Because etcd's MVCC keyspace grows until compacted and defragmented, schedule regular compaction and rolling one-node-at-a-time `etcdctl defrag` so the cluster never hits `mvcc: database space exceeded`."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Fixing Random Patroni Leader Elections"
+    scenario: "Nordic Meridian Bank's 3-node etcd cluster experiences 4 unexpected leader elections during every nightly ETL batch, causing brief payment gateway stalls."
+    steps:
+      - "Step 1: SRE inspects Prometheus metric `etcd_disk_wal_fsync_duration_seconds` and sees `p99 = 142 ms` during the 01:00 UTC ETL window (far above the 10 ms target)."
+      - "Step 2: Host inspection reveals the VM hypervisor placed `/var/lib/etcd` on the same shared SATA-backed datastore as the nightly analytics dump."
+      - "Step 3: Infrastructure team moves `/var/lib/etcd` onto a dedicated local NVMe slice and runs the `fio` fdatasync profile — p99 drops to `1.8 ms`."
+      - "Step 4: Team enables hourly encrypted `etcdctl snapshot save` + `snapshot status` verification to off-host WORM storage and adds a `wal_fsync p99 > 10 ms` saturation alert."
+  diagram_path: "diagrams/top-307-storage-etcd-io.svg"
+  diagram_caption: "Figure 1: Shared noisy storage spikes etcd fsync latency and triggers Raft election storms, whereas dedicated NVMe + verified snapshots keep p99 fsync under 10 ms."
+  common_mistakes:
+    - "Running etcd on network-attached NFS/SMB shares or overcommitted HDD datastores shared with heavy batch jobs."
+    - "Testing storage only with large sequential `dd` throughput instead of small-block `fdatasync` p99 latency."
+    - "Forgetting to compact and defragment etcd until it hits the 2 GB quota and goes read-only (`NOSPACE` alarm)."
+    - "Running `etcdctl defrag` on all 3 etcd members simultaneously instead of rolling one node at a time."
+    - "Taking etcd snapshots onto the same local disk without off-host copy or `snapshot status` integrity verification."
+  key_terms:
+    - "TERM-FSYNC-LATENCY"
+    - "TERM-IOPS"
+    - "TERM-ETCD-SNAPSHOT"
+    - "TERM-WRITE-AMPLIFICATION"
+    - "TERM-RAFT"
+  summary:
+    - "etcd stability depends on **p99 `fdatasync` latency < 10 ms** — isolate `/var/lib/etcd` onto dedicated NVMe/SSD storage away from noisy neighbors."
+    - "Benchmark storage with small-block `fdatasync` tests before go-live and keep SSD volumes under 70% utilization to prevent write amplification."
+    - "Automate off-host encrypted etcd snapshots with integrity checks and perform rolling one-node-at-a-time defragmentation."
+  sources:
+    - title: "etcd Official Documentation — Hardware Recommendations & Disk Benchmark"
+      url: "https://etcd.io/docs/v3.5/op-guide/hardware/"
+      status: "Verified"
+      cost: "Free"
+    - title: "etcd Official Documentation — Maintenance (Compaction, Defrag, Snapshots)"
+      url: "https://etcd.io/docs/v3.5/op-guide/maintenance/"
+      status: "Verified"
+      cost: "Free"
+    - title: "PostgreSQL Documentation — WAL Configuration & Reliability"
+      url: "https://www.postgresql.org/docs/current/wal-reliability.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Run a safe offline storage & etcd I/O simulator inside `/tmp/storage_etcd_lab` that measures real `os.fdatasync()` p99 latency on small 2,300-byte WAL writes, simulates an etcd `NOSPACE` quota threshold check, and creates + verifies a SHA-256 checksummed mock snapshot."
+  time_needed: "40 minutes (run fdatasync micro-benchmark + quota check + snapshot verify + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/storage_etcd_lab`)."
+    software:
+      - "Python 3.11+ standard library (`os`, `time`, `math`, `hashlib`, `json`, `pathlib`)"
+  isolation_warning: "Writes only small temporary test files (~1 MB total) inside `/tmp/storage_etcd_lab` — never touches `/var/lib/etcd`, block devices, or live databases."
+  setup:
+    - "Create `/tmp/storage_etcd_lab`."
+  steps:
+    - step: 1
+      title: "Measure 200 small-block `os.fdatasync()` WAL writes and compute p50/p99 latency"
+      command: |
+        mkdir -p /tmp/storage_etcd_lab && python3 - <<'PY'
+        import os, time, math
+        path = '/tmp/storage_etcd_lab/mock_etcd.wal'
+        payload = b'R' * 2300
+        lat_ms = []
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        try:
+            for _ in range(200):
+                t0 = time.perf_counter()
+                os.write(fd, payload)
+                os.fdatasync(fd)
+                lat_ms.append((time.perf_counter() - t0) * 1000.0)
+        finally:
+            os.close(fd)
+        lat_ms.sort()
+        p50 = lat_ms[math.ceil(0.50 * len(lat_ms)) - 1]
+        p99 = lat_ms[math.ceil(0.99 * len(lat_ms)) - 1]
+        print(f'WAL_FSYNC_P50_MS: {p50:.2f}')
+        print(f'WAL_FSYNC_P99_MS: {p99:.2f}')
+        print('ETCD_SLO_PASS (<10ms):', p99 < 10.0)
+        PY
+      expected_output: "Prints WAL_FSYNC_P50_MS, WAL_FSYNC_P99_MS, and whether p99 meets the <10 ms etcd threshold (not yet run on your host)."
+    - step: 2
+      title: "Simulate etcd backend quota check and rolling defragmentation policy"
+      command: |
+        python3 - <<'PY'
+        quota_mb = 2048
+        used_mb = 1780
+        pct = round((used_mb / quota_mb) * 100, 1)
+        print(f'ETCD_DB_USAGE: {used_mb}MB / {quota_mb}MB ({pct}%)')
+        if pct >= 80.0:
+            print('ACTION: Compact old revisions, then defrag ONE member at a time (etcd-01 -> etcd-02 -> etcd-03)')
+        PY
+      expected_output: "Prints 'ETCD_DB_USAGE: 1780MB / 2048MB (86.9%)' and the rolling one-node-at-a-time defrag action (not yet run on your host)."
+    - step: 3
+      title: "Create and integrity-verify a checksummed mock etcd snapshot"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path('/tmp/storage_etcd_lab')
+        snap_data = json.dumps({'revision': 48291, 'cluster': 'meridian-dcs', 'keys': ['patroni/leader', 'patroni/config']}).encode()
+        snap_file = root / 'etcd-snap-20261227.db'
+        snap_file.write_bytes(snap_data)
+        sha = hashlib.sha256(snap_data).hexdigest()
+        (root / 'etcd-snap-20261227.sha256').write_text(sha + '\n')
+        verified = hashlib.sha256(snap_file.read_bytes()).hexdigest() == (root / 'etcd-snap-20261227.sha256').read_text().strip()
+        print('SNAPSHOT_SHA256:', sha[:16] + '...')
+        print('SNAPSHOT_VERIFIED:', verified)
+        PY
+      expected_output: "Prints SNAPSHOT_SHA256 prefix and 'SNAPSHOT_VERIFIED: True' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/storage_etcd_lab"
+    expected_output: "Lists mock_etcd.wal, etcd-snap-20261227.db, and etcd-snap-20261227.sha256 (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/storage_etcd_lab"
+    note: "Removes only the disposable /tmp/storage_etcd_lab directory."
+  injected_fault:
+    title: "Simultaneous Defragmentation Causes Quorum Outage"
+    broken_snippet: |
+      # Nightly cron job run on all 3 etcd nodes at 02:00 UTC simultaneously:
+      0 2 * * * root etcdctl defrag --endpoints=https://127.0.0.1:2379
+    symptom: "Every night at 02:00 UTC, all 3 etcd nodes block reads and writes simultaneously during defragmentation, causing Patroni leader lease expiry and an unnecessary PostgreSQL primary failover."
+    diagnosis_prompt: "Why does running `etcdctl defrag` concurrently on all 3 nodes break Raft quorum, and how must defragmentation be scheduled?"
+    fix: "Run `etcdctl defrag` **serially, one member at a time** (followers first, leader last), verifying `endpoint health` after each node before proceeding so 2 of 3 members always remain online."
+
+practical:
+  title: "Storage Sizing & etcd Disk I/O Architecture Spec (Nordic Meridian Bank)"
+  brief: "Produce a storage sizing and etcd operations specification for Nordic Meridian Bank's 3-node Patroni/etcd + PostgreSQL 17 Core Ledger cluster. Define disk separation, `fio` acceptance gates, capacity headroom rules, snapshot retention/verification, and rolling defragmentation."
+  constraints:
+    - "etcd p99 `wal_fsync` latency must stay strictly below 10 ms under peak load."
+    - "No single disk failure or batch ETL job may stall both `pg_wal` and etcd."
+    - "Snapshots must be encrypted, stored off-host, and automatically verified."
+  deliverables:
+    - "Volume layout & IOPS/latency sizing table (etcd, PGDATA, pg_wal, logs)."
+    - "Pre-production `fio` benchmark command and pass/fail thresholds."
+    - "Snapshot, compaction, and rolling defragmentation runbook."
+  rubric:
+    - criterion: "Separates `/var/lib/etcd`, `PGDATA`, `pg_wal`, and OS/logs onto isolated NVMe/SSD volumes with <70% utilization cap"
+      points: 30
+    - criterion: "Specifies accurate `fio` small-block `fdatasync` benchmark and <10 ms p99 gate"
+      points: 25
+    - criterion: "Covers etcd backend quota sizing, compaction, and serial one-node-at-a-time defragmentation"
+      points: 25
+    - criterion: "Defines encrypted off-host etcd snapshot schedule with automated `snapshot status` integrity checks"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Storage Isolation & Sizing Table**
+    - **`/var/lib/etcd`:** Dedicated local NVMe slice (50 GB, max 70% used, 8 GB `--quota-backend-bytes`), isolated from all app/ETL I/O; target p99 `fdatasync` < 5 ms (hard gate < 10 ms).
+    - **`pg_wal`:** Dedicated low-latency NVMe volume sized for 3x peak hourly WAL + `max_slot_wal_keep_size` buffer.
+    - **`PGDATA`:** High-IOPS NVMe RAID-10 / replicated block tier kept < 70% full to avoid SSD garbage-collection write amplification.
+    - **`/var/log`:** Separate volume with `logrotate` caps so log bursts never fill DB or etcd disks.
+
+    **2. Pre-Production `fio` Acceptance Gate**
+    Run `fio --rw=write --ioengine=sync --fdatasync=1 --directory=/var/lib/etcd/test --size=22m --bs=2300 --name=etcd_fsync` during synthetic host load. Pass ONLY if `fsync` 99th percentile < 10 ms.
+
+    **3. Snapshots & Rolling Maintenance**
+    Run hourly `etcdctl snapshot save`, verify with `etcdctl snapshot status`, encrypt, and ship to off-host WORM storage. Enable auto-compaction (`--auto-compaction-retention=1h`) and execute rolling defragmentation (follower 1 -> health check -> follower 2 -> health check -> step-down & defrag leader) to preserve 2-of-3 quorum continuously.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T307-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "etcd fsync Threshold"
+      prompt: "What is the widely recommended maximum p99 `wal_fsync` latency for a stable production etcd cluster?"
+      options:
+        - "10 milliseconds (10 ms)"
+        - "500 milliseconds"
+        - "2 seconds"
+        - "10 seconds"
+      correct_index: 0
+      explanation: "etcd requires p99 `wal_fsync_duration_seconds` below 10 ms to avoid missed Raft heartbeats."
+    - id: "T307-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "fio Benchmark Mode"
+      prompt: "Which `fio` parameter is essential when benchmarking disk suitability for etcd WAL writes?"
+      options:
+        - "Large 1 GB sequential read-only blocks"
+        - "Small-block synchronous writes with `--fdatasync=1` (e.g., `--bs=2300 --ioengine=sync`)"
+        - "Network TCP throughput"
+        - "RAM-only tmpfs writes"
+      correct_index: 1
+      explanation: "etcd's bottleneck is small-block synchronous `fdatasync` latency, not large sequential reads."
+    - id: "T307-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Noisy Neighbor Impact"
+      prompt: "A bank places `/var/lib/etcd` on the same physical disk as nightly CSV exports. Every night at 01:00 UTC, Patroni triggers unexpected failovers. Root cause?"
+      options:
+        - "CSV files contain SQL injection"
+        - "TCP ports close at 01:00 UTC"
+        - "Noisy-neighbor I/O contention spikes etcd's `fsync` latency, causing missed Raft heartbeats and leader-lease expiry"
+        - "PostgreSQL switches to read-only at midnight"
+      correct_index: 2
+      explanation: "Isolating etcd on dedicated NVMe prevents batch I/O from starving Raft commits."
+    - id: "T307-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "SSD Capacity Headroom"
+      prompt: "Why should enterprise SSD/NVMe volumes for databases and etcd be kept below ~70%–75% full?"
+      options:
+        - "Linux cannot mount disks over 75% full"
+        - "TLS certificates stop working"
+        - "SHA-256 hashes grow larger"
+        - "Near-full SSDs suffer severe garbage-collection write amplification, spiking tail `fsync` latency"
+      correct_index: 3
+      explanation: "Free space headroom preserves consistent low-latency SSD writes."
+    - id: "T307-P05"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "etcd NOSPACE Alarm"
+      prompt: "An etcd cluster rejects all writes with `mvcc: database space exceeded` (`NOSPACE` alarm). What is the proper recovery sequence?"
+      options:
+        - "Compact old revisions, run rolling `etcdctl defrag` one node at a time, and disarm the `NOSPACE` alarm"
+        - "Reboot all three nodes simultaneously"
+        - "Delete `/var/lib/etcd/member/wal`"
+        - "Disable Raft consensus"
+      correct_index: 0
+      explanation: "Compaction frees logical revisions, defragmentation reclaims disk space, and `alarm disarm` re-enables writes."
+    - id: "T307-P06"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Rolling Defrag"
+      prompt: "Why must `etcdctl defrag` be executed on ONE cluster member at a time?"
+      options:
+        - "Defrag deletes all keys on the cluster"
+        - "Defrag blocks the target member from serving Raft traffic; running it on >=2 of 3 nodes at once breaks quorum"
+        - "Defrag only works on Tuesdays"
+        - "Defrag requires stopping PostgreSQL first"
+      correct_index: 1
+      explanation: "Serial defragmentation keeps 2 of 3 members available to maintain quorum."
+    - id: "T307-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Snapshot Verification"
+      prompt: "An automated job runs `etcdctl snapshot save /backup/snap.db` every hour. What crucial second step ensures the snapshot is actually restorable?"
+      options:
+        - "Rename the file to `.txt`"
+        - "Leave it only on the etcd node's local root disk"
+        - "Verify integrity with `etcdctl snapshot status`, encrypt it, and copy it to off-host storage"
+        - "Delete all previous snapshots before saving the new one"
+      correct_index: 2
+      explanation: "Unverified local-only snapshots fail when the node itself is lost."
+    - id: "T307-P08"
+      pool: "primary"
+      kind: "recall"
+      topic: "Separate pg_wal"
+      prompt: "Why do banking PostgreSQL deployments separate `pg_wal` onto its own low-latency storage volume apart from `PGDATA`?"
+      options:
+        - "PostgreSQL requires FAT32 for WAL"
+        - "It removes the need for backups"
+        - "It allows disabling ACID transactions"
+        - "Sequential WAL `fsync` commits are shielded from random checkpoint/table-scan I/O bursts on `PGDATA`"
+      correct_index: 3
+      explanation: "Dedicated WAL storage keeps commit latency predictable during heavy queries or checkpoints."
+    - id: "T307-P09"
+      pool: "primary"
+      kind: "scenario"
+      topic: "NFS for etcd"
+      prompt: "A vendor suggests storing `/var/lib/etcd` on a shared office NFS share to simplify backups. Should you approve?"
+      options:
+        - "No — network filesystem jitter violates etcd's <10 ms `fsync` requirement and creates a single point of failure across all 3 nodes"
+        - "Yes — NFS is faster than local NVMe"
+        - "Yes — if using NFSv3 over Wi-Fi"
+        - "Only for the Raft leader"
+      correct_index: 0
+      explanation: "Shared network storage breaks both etcd latency guarantees and failure-domain independence."
+    - id: "T307-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-307` storage and etcd I/O lab directory?"
+      options:
+        - "rm -rf /var/lib/etcd"
+        - "rm -rf /tmp/storage_etcd_lab"
+        - "rm -rf /var/lib/postgresql"
+        - "dd if=/dev/zero of=/dev/nvme0n1"
+      correct_index: 1
+      explanation: "Remove only `/tmp/storage_etcd_lab`."
+
+    - id: "T307-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Prometheus etcd Metric"
+      prompt: "Which Prometheus histogram metric directly tracks etcd's disk WAL sync latency?"
+      options:
+        - "`etcd_disk_wal_fsync_duration_seconds_bucket`"
+        - "`node_network_receive_bytes_total`"
+        - "`http_requests_total`"
+        - "`pg_stat_database_blks_hit`"
+      correct_index: 0
+      explanation: "Monitoring `etcd_disk_wal_fsync_duration_seconds` exposes disk stalls before Raft fails."
+    - id: "T307-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Write Amplification"
+      prompt: "What is storage write amplification?"
+      options:
+        - "Increasing font size in logs"
+        - "When a storage device must perform significantly more physical flash writes than the logical data written by the application"
+        - "Compressing database tables"
+        - "Adding more read replicas"
+      correct_index: 1
+      explanation: "Write amplification spikes on near-full SSDs and degrades `fsync` latency."
+    - id: "T307-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "3-Node Failure Domain Storage"
+      prompt: "All 3 etcd VMs run on separate hypervisors, but all 3 virtual disks live on the same single SAN array. What happens during a SAN controller failover?"
+      options:
+        - "Zero impact because there are 3 VMs"
+        - "Only 1 etcd node slows down"
+        - "All 3 etcd nodes experience synchronized `fsync` stalls simultaneously, breaking Raft quorum"
+        - "PostgreSQL switches to SQLite"
+      correct_index: 2
+      explanation: "Shared underlying storage collapses 3 VMs into a single storage failure domain."
+    - id: "T307-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Compaction vs Defrag"
+      prompt: "After running `etcdctl compact`, why does the `db` file size on disk NOT shrink immediately?"
+      options:
+        - "Compaction only deletes logs"
+        - "etcd never frees disk space"
+        - "Linux caches the file forever"
+        - "Compaction marks old MVCC revisions free internally inside BoltDB; `etcdctl defrag` is required to return freed pages to the OS filesystem"
+      correct_index: 3
+      explanation: "Compaction frees internal pages; defragmentation shrinks the physical file."
+    - id: "T307-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Default Quota Limit"
+      prompt: "What is etcd's default backend storage quota if `--quota-backend-bytes` is not configured?"
+      options:
+        - "2 GB (can be raised up to ~8 GB when needed)"
+        - "10 TB"
+        - "64 KB"
+        - "Unlimited"
+      correct_index: 0
+      explanation: "etcd defaults to a 2 GB backend quota to prevent unbounded memory/disk growth."
+    - id: "T307-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "IOPS Meaning"
+      prompt: "What does IOPS measure?"
+      options:
+        - "Internet Outbound Packets per Second"
+        - "Input/Output Operations Per Second handled by a storage device"
+        - "Internal OAuth Policies per Service"
+        - "ISO Payment Orders per Second"
+      correct_index: 1
+      explanation: "IOPS measures random read/write operation capacity alongside latency."
+    - id: "T307-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Log Disk Exhaustion"
+      prompt: "A chatty debug logger fills `/` (root filesystem) to 100% on a VM that also stores `/var/lib/etcd` on `/`. Result?"
+      options:
+        - "etcd ignores full disks"
+        - "Logs automatically truncate themselves"
+        - "etcd cannot write WAL entries and crashes, risking cluster quorum loss"
+        - "The VM doubles its RAM"
+      correct_index: 2
+      explanation: "Always mount `/var/log` and `/var/lib/etcd` on separate volumes."
+    - id: "T307-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Snapshotting Quorum"
+      prompt: "When restoring a 3-node etcd cluster from a snapshot after catastrophic loss, what must you verify after restore?"
+      options:
+        - "Only that 1 node boots"
+        - "That `fsync` is disabled"
+        - "That all old WAL files are mixed in"
+        - "All 3 members initialize cleanly from the exact same verified snapshot with matching initial-cluster tokens and healthy quorum"
+      correct_index: 3
+      explanation: "Consistent cluster re-initialization from one verified snapshot prevents split state."
+    - id: "T307-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "High-Throughput vs Low-Latency"
+      prompt: "Disk A delivers 4,000 MB/s sequential throughput with 35 ms p99 `fdatasync`. Disk B delivers 1,500 MB/s with 1.5 ms p99 `fdatasync`. Which is better for etcd?"
+      options:
+        - "Disk B — etcd needs ultra-low `fdatasync` latency (<10 ms), not massive sequential bandwidth"
+        - "Disk A — higher MB/s always wins"
+        - "Either one is identical"
+        - "Neither — use RAM disk without persistence"
+      correct_index: 0
+      explanation: "Low tail `fdatasync` latency is the single most critical storage metric for etcd."
+    - id: "T307-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "etcd Election Storm Clue"
+      prompt: "You see frequent `apply request took too long` and `failed to send out heartbeat on time` warnings in etcd logs. First subsystem to inspect?"
+      options:
+        - "Browser CSS"
+        - "Disk `wal_fsync` latency (`iostat`, `etcd_disk_wal_fsync_duration_seconds`) and CPU/network contention"
+        - "DNS MX records"
+        - "Git branch names"
+      correct_index: 1
+      explanation: "Missed heartbeats and slow applies are classic signatures of disk `fsync` starvation."

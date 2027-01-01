@@ -1,0 +1,404 @@
+schema_version: "1.0"
+id: "LES-402"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-BROWN"
+module: "Chaos Engineering"
+title: "Controlled Chaos Game Days with tc-netem Inside Netns"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design and execute **Controlled Chaos Game Days** using Linux **`tc qdisc netem`** strictly inside isolated **`ip netns`** namespaces to inject deterministic latency, jitter, and packet loss, validate **steady-state hypotheses**, and enforce **blast-radius caps and automatic abort triggers**."
+  prerequisites:
+    - "Understanding of Linux network namespaces (`ip netns`) and `veth` pairs (LES-103, TOP-108)."
+    - "Understanding of tail-latency observability (TOP-306) and quorum/failover behavior (LES-401)."
+    - "Ubuntu 24.04 LTS with `iproute2` (`ip`, `tc`) — or isolated netns lab inside a KVM guest."
+  why_bank_cares: "A resilience control you have never tested under realistic network degradation is only a theory. In real banking outages, links rarely fail cleanly — they brown out with **250 ms jitter** and **5% packet loss**, causing payment retries to pile up and thread pools to exhaust. Under **EU DORA (2022/2554)** Chapter IV operational resilience testing, Nordic Meridian Bank must proactively prove its payment services survive degraded dependencies through controlled, reversible experiments — never reckless 'break production' stunts."
+  concepts:
+    - heading: "1. Steady-state hypothesis first (scientific method)"
+      body: "Never inject a fault without first measuring a **steady-state hypothesis** in business terms — for example, *'SEPA payment success rate stays >= 99.9% and p99 stays < 800 ms while 150 ms delay is injected on the FX pricing link.'* If steady state is already unhealthy, do NOT start the Game Day."
+    - heading: "2. Blast-radius containment & automatic abort criteria"
+      body: "Define exact **blast-radius limits** (single isolated namespace, staging enclave, or 1% canary cell) and **hard abort triggers** (e.g., error rate > 1% or p99 > 1,500 ms for 60 s) with a one-command rollback (`tc qdisc del dev <if> root`) tested BEFORE injecting any fault."
+    - heading: "3. Linux `tc-netem` fault injection primitives"
+      body: "Linux Traffic Control (`tc qdisc add dev veth0 root netem ...`) injects kernel-level network impairments without changing application code: **`delay 120ms 30ms distribution normal`** (latency + jitter), **`loss 5%`** (packet drops), **`duplicate 2%`**, and **`corrupt 1%`**."
+    - heading: "4. Strict isolation inside `ip netns`"
+      body: "Running `tc netem` on a host's physical NIC (`eth0`/`ens3`) can sever SSH or disrupt real banking traffic. Always execute `ip netns exec chaos-app tc qdisc ...` on a disposable `veth` interface inside a dedicated lab namespace so your host OS stays 100% untouched."
+    - heading: "5. Game Day roles, evidence & remediation backlog"
+      body: "A banking Game Day has four explicit roles: **Incident Commander**, **Fault Injector**, **Observer/Scribe** (capturing UTC timestamps, metrics, and alert firings), and **Safety Officer** (authorized to pull the abort cord at any moment). Every discovered gap enters a tracked remediation backlog."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Brownout Game Day on Payment-to-Sanctions Link"
+    scenario: "Nordic Meridian Bank runs a scheduled 45-minute Game Day in its isolated staging `netns` topology to test how `pay-api` behaves when the Sanctions Screening service degrades to 200 ms ± 40 ms latency with 3% packet loss."
+    steps:
+      - "Step 1: Verify steady state (`p99 = 45 ms`, `0%` errors) and confirm the one-line rollback command (`ip netns exec ns-pay tc qdisc del dev veth-pay root`) works."
+      - "Step 2: Fault Injector runs `ip netns exec ns-pay tc qdisc add dev veth-pay root netem delay 200ms 40ms loss 3%` while synthetic payment traffic runs."
+      - "Step 3: Observer records that `pay-api` p99 spikes to 1,900 ms because a hidden 10-second HTTP client timeout allowed threads to queue; Safety Officer triggers abort at T+4m and clears `netem` in < 1 second."
+      - "Step 4: Team files a high-priority ticket to tighten the Sanctions HTTP timeout to 500 ms with circuit-breaking, and schedules a re-test next sprint."
+  diagram_path: "diagrams/les-402-chaos-tc-netem.svg"
+  diagram_caption: "Figure 1: Controlled Chaos Game Day lifecycle — verify steady state, inject bounded tc-netem latency/loss strictly inside an isolated ip netns veth link, observe signals, and execute one-command rollback."
+  common_mistakes:
+    - "Running `tc qdisc add` directly on the host's primary interface (`eth0`) instead of an isolated `netns` `veth` interface."
+    - "Injecting faults without pre-defined steady-state metrics or hard abort thresholds."
+    - "Testing only clean 'power-off' failures while ignoring gray failures (high jitter + 3% packet loss)."
+    - "Forgetting to remove `tc netem` rules after the Game Day, leaving phantom latency in staging."
+    - "Skipping the post-Game-Day blameless review and remediation tracking, so findings are never fixed."
+  key_terms:
+    - "TERM-CHAOS-GAME-DAY"
+    - "TERM-TC-NETEM"
+    - "TERM-BLAST-RADIUS"
+    - "TERM-STEADY-STATE"
+    - "TERM-IP-NETNS"
+  summary:
+    - "Controlled Chaos Game Days test a clear **steady-state hypothesis** with bounded blast radius and a pre-tested one-command rollback."
+    - "Use **`tc qdisc netem`** strictly inside isolated **`ip netns`** namespaces to reproduce realistic gray failures (latency, jitter, packet loss) safely."
+    - "Capture UTC-timestamped observability evidence and convert every discovered weakness into tracked resilience fixes."
+  sources:
+    - title: "Principles of Chaos Engineering"
+      url: "https://principlesofchaos.org/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Linux Foundation — tc-netem(8) Network Emulator Manual"
+      url: "https://man7.org/linux/man-pages/man8/tc-netem.8.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "EU Regulation (EU) 2022/2554 (DORA) — Chapter IV Operational Resilience Testing"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a disposable 2-namespace `veth` topology (`chaos-cli` <-> `chaos-srv`) inside an isolated lab environment (or KVM guest), measure baseline RTT, inject `tc-netem` delay + packet loss, verify steady-state breach & instant rollback, and tear down both namespaces cleanly."
+  time_needed: "45 minutes (create netns pair + baseline ping + inject tc-netem + rollback + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS KVM lab VM (root/CAP_NET_ADMIN strictly inside disposable `chaos-*` namespaces)."
+    software:
+      - "`iproute2` (`ip netns`, `tc`)"
+      - "`ping` (`iputils-ping`)"
+  isolation_warning: "Applies `tc netem` ONLY to `veth-cli` inside `ip netns exec chaos-cli` — NEVER run `tc` on host `eth0`/`ens*` interfaces."
+  setup:
+    - "Verify `ip` and `tc` are installed (`which ip tc`)."
+  steps:
+    - step: 1
+      title: "Create isolated `chaos-cli` and `chaos-srv` namespaces linked by a `veth` pair and measure steady-state RTT"
+      command: |
+        sudo ip netns add chaos-cli && sudo ip netns add chaos-srv
+        sudo ip link add veth-cli type veth peer name veth-srv
+        sudo ip link set veth-cli netns chaos-cli && sudo ip link set veth-srv netns chaos-srv
+        sudo ip netns exec chaos-cli ip addr add 10.99.1.1/24 dev veth-cli
+        sudo ip netns exec chaos-srv ip addr add 10.99.1.2/24 dev veth-srv
+        sudo ip netns exec chaos-cli ip link set lo up && sudo ip netns exec chaos-cli ip link set veth-cli up
+        sudo ip netns exec chaos-srv ip link set lo up && sudo ip netns exec chaos-srv ip link set veth-srv up
+        sudo ip netns exec chaos-cli ping -c 4 -i 0.2 10.99.1.2
+      expected_output: "4/4 ICMP replies with sub-millisecond baseline RTT (~0.05 ms) and 0% packet loss (not yet run on your host)."
+    - step: 2
+      title: "Inject 120 ms ± 20 ms latency and 10% packet loss with `tc-netem` inside `chaos-cli`"
+      command: |
+        sudo ip netns exec chaos-cli tc qdisc add dev veth-cli root netem delay 120ms 20ms loss 10%
+        sudo ip netns exec chaos-cli tc qdisc show dev veth-cli
+        sudo ip netns exec chaos-cli ping -c 10 -i 0.2 10.99.1.2
+      expected_output: "Shows netem qdisc active on veth-cli; ping RTT jumps to ~120 ms with ~10% packet loss (not yet run on your host)."
+    - step: 3
+      title: "Execute one-command abort/rollback of `tc-netem` and verify instant steady-state recovery"
+      command: |
+        sudo ip netns exec chaos-cli tc qdisc del dev veth-cli root
+        sudo ip netns exec chaos-cli ping -c 4 -i 0.2 10.99.1.2
+      expected_output: "Ping RTT immediately returns to sub-millisecond baseline with 0% packet loss (not yet run on your host)."
+  verification:
+    command: "sudo ip netns exec chaos-cli tc qdisc show dev veth-cli"
+    expected_output: "Confirms netem qdisc is removed and default noqueue/fq_codel is restored (not yet run on your host)."
+  rollback:
+    command: "sudo ip netns del chaos-cli && sudo ip netns del chaos-srv"
+    note: "Deletes both disposable namespaces and automatically destroys their veth pair."
+  injected_fault:
+    title: "Unbounded Chaos Command Applied to Wrong Interface Without Abort Rule"
+    broken_snippet: |
+      # Operator runs tc directly on the host without ip netns exec:
+      sudo tc qdisc add dev ens3 root netem loss 50% delay 800ms
+    symptom: "SSH session freezes immediately, monitoring scrapes time out across all VMs on the host, and the operator loses remote access needed to remove the rule."
+    diagnosis_prompt: "Why did this mistake create a host-wide outage, and what two guardrails prevent it during Chaos Game Days?"
+    fix: "Always scope `tc netem` strictly inside an isolated `ip netns exec <lab-ns>` targeting a disposable `veth` interface, and schedule an automatic dead-man's-switch timer (`at` / `systemd-run --on-active=5m tc qdisc del ...`) so faults self-heal even if control access drops."
+
+practical:
+  title: "Controlled Chaos Game Day Charter (Nordic Meridian Bank)"
+  brief: "Author a formal 1-page Chaos Game Day Charter for testing Nordic Meridian Bank's `sepa-router` -> `sanctions-api` dependency under a 180 ms ± 30 ms + 5% packet loss brownout inside an isolated staging namespace. Include steady-state hypothesis, roles, blast-radius controls, exact `tc-netem` inject/abort commands, and evidence capture."
+  constraints:
+    - "Must run strictly inside an isolated staging network namespace (zero production impact)."
+    - "Must include quantitative steady-state and hard abort thresholds."
+    - "Must include a dead-man's-switch auto-rollback so impairments cannot linger."
+  deliverables:
+    - "Steady-state hypothesis & quantitative abort criteria table."
+    - "Game Day roles & exact `tc-netem` inject/verify/rollback runbook."
+    - "Post-Game-Day evidence & remediation template."
+  rubric:
+    - criterion: "Clear, measurable steady-state hypothesis (TPS, success rate, p99 latency) verified before fault injection"
+      points: 25
+    - criterion: "Explicit blast-radius containment (`ip netns`, staging enclave) and quantitative abort triggers"
+      points: 25
+    - criterion: "Accurate `tc qdisc` inject, inspect, and one-command rollback commands plus auto-expiry dead-man's-switch"
+      points: 25
+    - criterion: "Defined Game Day roles (Commander, Injector, Observer, Safety Officer) and structured remediation output"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Steady-State Hypothesis & Abort Criteria**
+    - **Steady State:** At 50 synthetic TPS, `sepa-router` maintains >= 99.9% valid responses, `p99 < 600 ms`, and zero duplicate postings.
+    - **Hypothesis:** Under `180ms 30ms loss 5%` on `veth-sanc`, `sepa-router` degrades gracefully via circuit-breaker fallback to `PENDING_REVIEW` without thread-pool exhaustion.
+    - **Hard Abort:** Abort immediately if `5xx > 2%` for 30s, `p99 > 2,000 ms`, or memory > 85%.
+
+    **2. Scoped Commands & Dead-Man's-Switch**
+    - **Auto-rollback safety:** `systemd-run --on-active=5m ip netns exec stg-sanc tc qdisc del dev veth-sanc root`
+    - **Inject:** `ip netns exec stg-sanc tc qdisc add dev veth-sanc root netem delay 180ms 30ms loss 5%`
+    - **Immediate Abort:** `ip netns exec stg-sanc tc qdisc del dev veth-sanc root`
+
+    **3. Roles & Evidence**
+    Incident Commander leads timeline; Fault Injector executes commands; Safety Officer monitors abort metrics; Observer records UTC start/end timestamps, Prometheus p99 snapshots, and UETR logs into a DORA-auditable Game Day report with tracked Jira/Git remediation items.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L402-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Steady-State Hypothesis"
+      prompt: "What must be established and verified BEFORE injecting any fault in a Chaos Game Day?"
+      options:
+        - "A measurable steady-state hypothesis (normal business/SLO baseline) proving the system is healthy before the experiment"
+        - "Disabling all monitoring alerts"
+        - "Deleting backups"
+        - "Turning off TLS"
+      correct_index: 0
+      explanation: "Without a verified steady state, you cannot tell whether observed failures came from your experiment."
+    - id: "L402-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "tc-netem Command"
+      prompt: "Which Linux utility injects artificial network delay, jitter, and packet loss at the kernel queuing discipline layer?"
+      options:
+        - "`pg_rewind`"
+        - "`tc` with the `netem` qdisc (`tc qdisc add ... netem`)"
+        - "`openssl`"
+        - "`sha256sum`"
+      correct_index: 1
+      explanation: "`tc-netem` emulates WAN latency, jitter, packet loss, and corruption in the Linux kernel."
+    - id: "L402-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Gray Failures"
+      prompt: "Why should banking Chaos Game Days test 200 ms jitter + 5% packet loss instead of ONLY pulling power cables?"
+      options:
+        - "Power cables cannot fail"
+        - "Packet loss makes databases faster"
+        - "Gray failures (slow/lossy links) often cause worse cascading thread-pool exhaustion and retry storms than clean instant crashes"
+        - "Linux cannot simulate crashes"
+      correct_index: 2
+      explanation: "Slow brownouts hold connections open and trigger retry storms that clean crashes avoid."
+    - id: "L402-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Blast Radius Isolation"
+      prompt: "Where should an engineer run `tc qdisc add ... netem` during an offline learning lab or staging Game Day?"
+      options:
+        - "On the host's primary `eth0` interface"
+        - "On the corporate VPN gateway"
+        - "On the production PostgreSQL primary NIC"
+        - "Strictly on a disposable `veth` interface inside an isolated `ip netns` namespace"
+      correct_index: 3
+      explanation: "Namespace scoping guarantees host SSH and unrelated services remain untouched."
+    - id: "L402-P05"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Removing netem"
+      prompt: "Which command immediately removes an active root `netem` impairment from `veth-cli` inside `chaos-cli`?"
+      options:
+        - "`sudo ip netns exec chaos-cli tc qdisc del dev veth-cli root`"
+        - "`sudo rm -rf /etc/network`"
+        - "`sudo kill -9 1`"
+        - "`sudo ip link set lo down`"
+      correct_index: 0
+      explanation: "`tc qdisc del dev <if> root` instantly restores default packet queuing."
+    - id: "L402-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Safety Officer Role"
+      prompt: "During a Game Day, the error rate crosses the pre-agreed 2% abort threshold. What must the Safety Officer do?"
+      options:
+        - "Wait 30 more minutes to see what happens"
+        - "Immediately halt the experiment and execute the pre-tested rollback command"
+        - "Mute the alerts"
+        - "Increase packet loss to 50%"
+      correct_index: 1
+      explanation: "Hard abort thresholds protect systems and enforce disciplined safety."
+    - id: "L402-P07"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Dead-Man's-Switch"
+      prompt: "Why schedule an automatic 5-minute expiry timer (`systemd-run --on-active=5m ... tc qdisc del`) before injecting a network fault?"
+      options:
+        - "To make latency higher"
+        - "To prevent logs from writing"
+        - "So the impairment automatically rolls back even if the operator loses network control or forgets to clean up"
+        - "To disable `ip netns`"
+      correct_index: 2
+      explanation: "Auto-rollback guarantees bounded duration even under operator disconnect."
+    - id: "L402-P08"
+      pool: "primary"
+      kind: "recall"
+      topic: "Jitter Syntax"
+      prompt: "In `tc qdisc add dev veth0 root netem delay 120ms 20ms`, what does `20ms` specify?"
+      options:
+        - "Maximum TCP window size"
+        - "Packet loss percentage"
+        - "Interface MTU"
+        - "Random latency variation (jitter) of ±20 ms around the 120 ms base delay"
+      correct_index: 3
+      explanation: "The second time argument in `netem delay` configures jitter."
+    - id: "L402-P09"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Unhealthy Pre-Check"
+      prompt: "Five minutes before a scheduled Game Day, the staging cluster already has a 4% 5xx error rate from an unrelated deploy. What should you do?"
+      options:
+        - "Postpone the Game Day until steady state is restored"
+        - "Proceed anyway and inject 10% packet loss"
+        - "Ignore the baseline"
+        - "Lower the SLO to 90%"
+      correct_index: 0
+      explanation: "Never inject chaos into an already degraded system."
+    - id: "L402-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command tears down the `LES-402` isolated namespaces and `veth` pair?"
+      options:
+        - "`sudo ip link del eth0`"
+        - "`sudo ip netns del chaos-cli && sudo ip netns del chaos-srv`"
+        - "`sudo rm -rf /var/run`"
+        - "`sudo reboot`"
+      correct_index: 1
+      explanation: "Deleting both lab namespaces cleanly destroys the `veth` interfaces."
+
+    - id: "L402-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Blast Radius"
+      prompt: "What does **blast radius** mean in Chaos Engineering?"
+      options:
+        - "The maximum scope of users, services, or environments that could be affected if an experiment exposes a bug"
+        - "The physical size of a server rack"
+        - "The bandwidth of a fiber cable"
+        - "The number of log lines per second"
+      correct_index: 0
+      explanation: "Minimize blast radius by starting in isolated namespaces or single canary cells."
+    - id: "L402-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "qdisc Meaning"
+      prompt: "In Linux `tc`, what does `qdisc` stand for?"
+      options:
+        - "Query Disk Cache"
+        - "Queuing Discipline — the kernel scheduler controlling how packets are queued, delayed, or dropped on an interface"
+        - "Quick Disconnect"
+        - "Quorum Discovery"
+      correct_index: 1
+      explanation: "`netem` attaches as a queuing discipline on a network interface."
+    - id: "L402-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Observing Alert Firing"
+      prompt: "During a Game Day, `p99` latency spikes to 2,200 ms, yet zero monitoring alerts fire. What valuable finding did the Game Day uncover?"
+      options:
+        - "The system is perfectly resilient"
+        - "Latency does not matter"
+        - "An observability/alerting blind spot that must be fixed so real customer outages trigger timely pages"
+        - "The database needs more RAM"
+      correct_index: 2
+      explanation: "Chaos Game Days validate both application resilience AND monitoring/alerting effectiveness."
+    - id: "L402-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Bidirectional vs Unidirectional Delay"
+      prompt: "You add `netem delay 100ms` ONLY on `veth-cli` egress (not on `veth-srv`). What approximate ICMP ping RTT will `chaos-cli` measure?"
+      options:
+        - "0 ms"
+        - "50 ms"
+        - "400 ms"
+        - "~100 ms (100 ms on outbound request + ~0 ms on return reply)"
+      correct_index: 3
+      explanation: "`tc qdisc` on root applies to egress packets on that interface."
+    - id: "L402-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "tc Change vs Add"
+      prompt: "You already have a `netem` qdisc attached to `veth-cli` and want to update delay from 100 ms to 250 ms. Running `tc qdisc add` fails with `File exists`. Fix?"
+      options:
+        - "Use `tc qdisc change dev veth-cli root netem delay 250ms` (or `replace`)"
+        - "Reboot the Linux host"
+        - "Delete `/sbin/tc`"
+        - "Add a second physical NIC"
+      correct_index: 0
+      explanation: "`tc qdisc change` or `replace` updates an existing root qdisc cleanly."
+    - id: "L402-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "Blameless Culture"
+      prompt: "When a Game Day exposes a missing timeout that causes a staging service to stall, how should the team treat the finding?"
+      options:
+        - "Punish the developer who wrote the service"
+        - "Celebrate finding a latent weakness safely before customers hit it, document it blamelessly, and prioritize the fix"
+        - "Hide the report from leadership"
+        - "Cancel all future Game Days"
+      correct_index: 1
+      explanation: "Finding weaknesses in controlled drills is the exact goal of Chaos Engineering."
+    - id: "L402-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DORA Evidence"
+      prompt: "How does a documented Chaos Game Day contribute to EU DORA (2022/2554) compliance?"
+      options:
+        - "It replaces financial audits"
+        - "It waives PCI DSS encryption"
+        - "It provides repeatable, timestamped evidence of ICT operational resilience testing and remediation tracking"
+        - "It eliminates the need for backups"
+      correct_index: 2
+      explanation: "DORA Chapter IV emphasizes systematic resilience testing and verified remediation of gaps."
+    - id: "L402-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Forgotten netem Rule"
+      prompt: "After a Game Day, QA complains staging API calls are still 150 ms slower than usual. Which command checks whether a `netem` rule was left behind?"
+      options:
+        - "`ls -la /tmp`"
+        - "`df -h`"
+        - "`free -m`"
+        - "`sudo ip netns exec <ns> tc qdisc show`"
+      correct_index: 3
+      explanation: "`tc qdisc show` lists all active queuing disciplines on namespace interfaces."
+    - id: "L402-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Packet Duplication Test"
+      prompt: "Injecting `tc ... netem duplicate 5%` on an internal payment queue link tests which critical banking property?"
+      options:
+        - "End-to-end idempotency and duplicate-payment rejection"
+        - "Disk encryption speed"
+        - "X.509 certificate expiry"
+        - "Font rendering"
+      correct_index: 0
+      explanation: "Packet duplication verifies that idempotency keys prevent double-charging."
+    - id: "L402-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "No Root on Production Host"
+      prompt: "Why should Chaos Game Day scripts run with least-privilege scoping rather than unrestricted root SSH across production?"
+      options:
+        - "Root cannot run `tc`"
+        - "Scoping permissions to specific namespaces/staging targets prevents accidental host-wide outages or unauthorized production tampering"
+        - "SSH blocks `netem`"
+        - "Linux forbids `ip netns` for admins"
+      correct_index: 1
+      explanation: "Least privilege enforces technical blast-radius boundaries."

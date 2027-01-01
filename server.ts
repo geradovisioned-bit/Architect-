@@ -12,6 +12,7 @@ import {
   type PreparedQuizSession,
   type QuizPoolName,
   selectNextPool,
+  shuffleArray,
 } from './server/engine.ts';
 import { checkOllamaStatus, isLocalhostEndpoint, requestAdvisoryFeedback } from './server/ollamaClient.ts';
 import { loadAndValidateLearnContent } from './server/learnLoader.ts';
@@ -31,13 +32,37 @@ const OFFLINE_DIR = path.join(ROOT_DIR, 'offline_mentor');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const ALLOWED_UPLOAD_EXTS = new Set(['.md', '.txt', '.log', '.yaml', '.json', '.svg', '.png']);
+const TEXT_VIEW_EXTS = new Set(['.md', '.txt', '.log', '.yaml', '.yml', '.json', '.svg', '.sql', '.sh', '.py', '.ts', '.tsx', '.js', '.css', '.html', '.cfg', '.ini', '.toml']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB strict cap
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const MAX_ACTIVE_SESSIONS = 200;
+
+function pruneSessions<T extends { createdAt: number }>(map: Map<string, T>) {
+  const cutoff = Date.now() - SESSION_TTL_MS;
+  for (const [id, sess] of map) {
+    if (sess.createdAt < cutoff) map.delete(id);
+  }
+  while (map.size > MAX_ACTIVE_SESSIONS) {
+    const oldestKey = map.keys().next().value;
+    if (!oldestKey) break;
+    map.delete(oldestKey);
+  }
+}
+
+function safeParseJsonArray<T>(raw: string): T[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 async function bootstrap() {
   const db = new MentorDB(DATA_DIR);
   const curriculum = loadAndValidateCurriculum(CONTENT_DIR);
   const learnContent = loadAndValidateLearnContent(CONTENT_DIR);
-  const activeQuizSessions = new Map<string, PreparedQuizSession>();
+  const activeQuizSessions = new Map<string, PreparedQuizSession & { createdAt: number }>();
   const activeLearnSessions = new Map<
     string,
     {
@@ -45,6 +70,7 @@ async function bootstrap() {
       topicId: string;
       pool: 'primary' | 'retest';
       passMarkPct: number;
+      createdAt: number;
       questions: Array<{
         id: string;
         topic: string;
@@ -59,6 +85,12 @@ async function bootstrap() {
 
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   app.use(express.json({ limit: '8mb' }));
 
   const getOllamaSettings = () => ({
@@ -138,17 +170,24 @@ async function bootstrap() {
     };
     walkPortfolio(PORTFOLIO_DIR, '');
 
-    // Scan offline deliverable scripts safely
+    // Scan offline deliverable scripts safely (text deliverables only, skip binary fonts & runtime data)
     const offlineFiles: Array<{ relPath: string; sizeBytes: number }> = [];
     const walkOffline = (dir: string, relPrefix: string) => {
       if (!fs.existsSync(dir)) return;
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue;
+        if (
+          entry.name === '__pycache__' ||
+          entry.name === 'fonts' ||
+          entry.name === 'data' ||
+          entry.name.endsWith('.pyc')
+        ) {
+          continue;
+        }
         const full = path.join(dir, entry.name);
         const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
           walkOffline(full, rel);
-        } else {
+        } else if (TEXT_VIEW_EXTS.has(path.extname(entry.name).toLowerCase())) {
           const stat = fs.statSync(full);
           offlineFiles.push({ relPath: rel, sizeBytes: stat.size });
         }
@@ -302,7 +341,7 @@ async function bootstrap() {
     if (lastAttempt && lastAttempt.passed === 0) {
       const elapsedSec = Math.floor((Date.now() - Date.parse(lastAttempt.created_at)) / 1000);
       const remainingCooldown = Math.max(0, quizDef.cooldown_seconds - elapsedSec);
-      const missedTopics = JSON.parse(lastAttempt.missed_topics_json) as string[];
+      const missedTopics = safeParseJsonArray<string>(lastAttempt.missed_topics_json);
       const ackRows = db.db
         .prepare('SELECT topic FROM remediation_acks WHERE quiz_id = ?')
         .all(quizId) as Array<{ topic: string }>;
@@ -325,7 +364,8 @@ async function bootstrap() {
 
     const nextPool = selectNextPool(lastAttempt?.pool_used ?? null);
     const session = buildQuizSession(quizId, quizDef.draw_count, quizDef.questions, nextPool);
-    activeQuizSessions.set(session.sessionId, session);
+    pruneSessions(activeQuizSessions);
+    activeQuizSessions.set(session.sessionId, { ...session, createdAt: Date.now() });
 
     res.json({
       sessionId: session.sessionId,
@@ -628,6 +668,11 @@ async function bootstrap() {
       res.status(403).json({ error: `Tier ${scenario.tier} is locked. Pass Tier ${currentTier} first.` });
       return;
     }
+    const alreadyPassed = Boolean(
+      db.db
+        .prepare('SELECT 1 FROM rpg_attempts WHERE scenario_id = ? AND passed = 1 LIMIT 1')
+        .get(scenario.id)
+    );
     const passed = selectedIndex === scenario.correct_index;
     const attemptId = `RPG-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     db.db
@@ -639,8 +684,10 @@ async function bootstrap() {
     let newScore = Number(db.getSetting('rpg_score')) || 0;
     let newTier = currentTier;
     if (passed) {
-      newScore += 100 * scenario.tier;
-      db.setSetting('rpg_score', String(newScore));
+      if (!alreadyPassed) {
+        newScore += 100 * scenario.tier;
+        db.setSetting('rpg_score', String(newScore));
+      }
       const maxTier = Math.max(...curriculum.extras.rpg_scenarios.map((s) => s.tier));
       if (scenario.tier >= currentTier && currentTier < maxTier) {
         newTier = currentTier + 1;
@@ -708,7 +755,7 @@ async function bootstrap() {
       return;
     }
 
-    const history = JSON.parse(row.history_json) as Array<{ role: 'mentor' | 'learner'; text: string }>;
+    const history = safeParseJsonArray<{ role: 'mentor' | 'learner'; text: string }>(row.history_json);
     const step = topic.steps[row.step_index];
     if (!step || row.completed === 1) {
       res.json({
@@ -890,6 +937,7 @@ async function bootstrap() {
     }
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
     res.sendFile(resolved);
   });
 
@@ -1108,18 +1156,9 @@ async function bootstrap() {
     const requestedPool = req.body?.pool === 'retest' ? 'retest' : 'primary';
     const poolQuestions = topic.practice.questions.filter((q) => q.pool === requestedPool);
 
-    const shuffle = <T>(arr: T[]): T[] => {
-      const out = [...arr];
-      for (let i = out.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(0, i + 1);
-        [out[i], out[j]] = [out[j], out[i]];
-      }
-      return out;
-    };
-
-    const drawn = shuffle(poolQuestions).slice(0, topic.practice.draw_count);
+    const drawn = shuffleArray(poolQuestions).slice(0, topic.practice.draw_count);
     const prepared = drawn.map((q) => {
-      const indices = shuffle(q.options.map((_, idx) => idx));
+      const indices = shuffleArray(q.options.map((_, idx) => idx));
       return {
         id: q.id,
         topic: q.topic,
@@ -1132,11 +1171,13 @@ async function bootstrap() {
     });
 
     const sessionId = `LSES-${crypto.randomUUID()}`;
+    pruneSessions(activeLearnSessions);
     activeLearnSessions.set(sessionId, {
       sessionId,
       topicId,
       pool: requestedPool,
       passMarkPct: topic.practice.pass_mark_pct,
+      createdAt: Date.now(),
       questions: prepared,
     });
 
@@ -1166,12 +1207,12 @@ async function bootstrap() {
       return;
     }
 
-    let scoreCorrect = 0;
+    let rawCorrect = 0;
     const missedTopicsSet = new Set<string>();
     const breakdown = session.questions.map((q) => {
       const chosen = typeof answers[q.id] === 'number' ? answers[q.id] : -1;
       const isCorrect = chosen === q.correctIndex;
-      if (isCorrect) scoreCorrect += 1;
+      if (isCorrect) rawCorrect += 1;
       else missedTopicsSet.add(q.topic);
       return {
         id: q.id,
@@ -1184,9 +1225,11 @@ async function bootstrap() {
       };
     });
 
-    const scoreTotal = session.questions.length;
-    const passed = scoreTotal > 0 && scoreCorrect * 100 >= scoreTotal * session.passMarkPct;
-    const scorePct = scoreTotal > 0 ? Number(((scoreCorrect / scoreTotal) * 100).toFixed(2)) : 0;
+    const { scoreCorrect, scoreTotal, scorePct, passed } = gradeDeterministically(
+      rawCorrect,
+      session.questions.length,
+      session.passMarkPct
+    );
     const missedTopics = [...missedTopicsSet];
     const attemptId = `LATT-${crypto.randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
@@ -1280,6 +1323,11 @@ async function bootstrap() {
       res.status(404).json({ error: 'Portfolio file not found.' });
       return;
     }
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile() || !TEXT_VIEW_EXTS.has(path.extname(resolved).toLowerCase())) {
+      res.status(400).json({ error: 'Only text-readable portfolio files can be viewed.' });
+      return;
+    }
     const content = fs.readFileSync(resolved, 'utf-8');
     res.json({ relPath: rel, content });
   });
@@ -1288,8 +1336,18 @@ async function bootstrap() {
   app.get('/api/offline/file', (req, res) => {
     const rel = String(req.query.path ?? '').replace(/^\/+/, '');
     const resolved = path.resolve(OFFLINE_DIR, rel);
-    if (!resolved.startsWith(OFFLINE_DIR + path.sep) || !fs.existsSync(resolved)) {
+    const offlineDataDir = path.join(OFFLINE_DIR, 'data');
+    if (
+      !resolved.startsWith(OFFLINE_DIR + path.sep) ||
+      resolved.startsWith(offlineDataDir + path.sep) ||
+      !fs.existsSync(resolved)
+    ) {
       res.status(404).json({ error: 'Offline deliverable file not found.' });
+      return;
+    }
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile() || !TEXT_VIEW_EXTS.has(path.extname(resolved).toLowerCase())) {
+      res.status(400).json({ error: 'Only text-readable offline deliverable files can be viewed.' });
       return;
     }
     const content = fs.readFileSync(resolved, 'utf-8');
@@ -1316,6 +1374,14 @@ async function bootstrap() {
     res.send(buf);
   });
 
+  // --- Global API Error Handler ---
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled request error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  });
+
   // --- Mount Vite in dev, dist in prod ---
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -1332,9 +1398,24 @@ async function bootstrap() {
   }
 
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Meridian Mentor server listening on port ${port} (SQLite: ${db.dbPath})`);
+  const host = process.env.HOST || '127.0.0.1';
+  const server = app.listen(port, host, () => {
+    console.log(`Meridian Mentor server listening on http://${host}:${port} (SQLite: ${db.dbPath})`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, closing Meridian Mentor server and SQLite cleanly...`);
+    server.close(() => {
+      try {
+        db.db.close();
+      } catch {
+        // ignore if already closed
+      }
+      process.exit(0);
+    });
+  };
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 bootstrap().catch((err) => {

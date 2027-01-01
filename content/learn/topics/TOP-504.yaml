@@ -1,0 +1,425 @@
+schema_version: "1.0"
+id: "TOP-504"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Regulation"
+title: "BCBS 239 Automated Risk Data Lineage Pipelines"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Architect an **automated BCBS 239 risk data lineage pipeline** using **OpenLineage** events, column-level DAG tracking, and automated reconciliation gates so every number on Nordic Meridian Bank's regulatory risk reports traces back to immutable `ledger_postings` without manual spreadsheet manipulation."
+  prerequisites:
+    - "Understanding of double-entry ledgers (LES-101), end-of-day reconciliation (TOP-205), and unified regulatory control mapping (LES-501)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline OpenLineage event emission and DAG validation lab)."
+  why_bank_cares: "During the 2008 financial crisis, global banks could not aggregate counterparty exposures accurately or quickly because risk figures passed through hundreds of undocumented Excel macros. **BCBS 239** (Principles 2–6: Data Architecture, Accuracy & Integrity, Completeness, Timeliness, Adaptability) mandates that Nordic Meridian Bank prove *exact provenance* for every **Critical Data Element (CDE)** from source transaction to board risk report — especially under stress."
+  concepts:
+    - heading: "1. BCBS 239 Principles 2–5 translated into engineering"
+      body: "**Principle 2 (Data Architecture)** requires integrated taxonomies and metadata; **Principle 3 (Accuracy & Integrity)** demands automated aggregation with minimal manual workarounds and strict reconciliation; **Principle 4 (Completeness)** requires capturing all material risk exposures across legal entities; and **Principle 5 (Timeliness)** requires delivering reliable risk figures fast enough during market stress."
+    - heading: "2. Critical Data Elements (CDEs) & golden sources"
+      body: "Not every database column needs forensic tracking, but every **Critical Data Element (CDE)** feeding liquidity, credit, or market risk reports (such as `exposure_eur_cents`, `counterparty_lei`, `currency_code`, `value_date_utc`) must have a single designated **Authoritative Golden Source** (e.g., PostgreSQL 17 Core Ledger) and explicit data-quality rules."
+    - heading: "3. OpenLineage: runtime metadata emitted as a DAG"
+      body: "**OpenLineage** is an open standard where ETL/ELT jobs (Airflow, Spark, dbt, Python workers) automatically emit structured JSON events (`START`, `COMPLETE`, `FAIL`) listing exact **input datasets**, **output datasets**, **column-level transformations**, and **git commit SHAs** — forming a verifiable **Lineage DAG (Directed Acyclic Graph)**."
+    - heading: "4. Eliminating 'Excel glue' & shadow spreadsheets"
+      body: "Every manual CSV export or Excel adjustment inserted between the Risk Data Warehouse and a regulatory report breaks automated lineage and violates BCBS 239 Principle 3. If a legitimate manual risk overlay is ever required, it must be booked as a versioned, four-eyes-approved adjustment record inside the pipeline with a reason code and audit hash."
+    - heading: "5. Automated balance-conservation & completeness gates"
+      body: "At every hop in the Lineage DAG (Core Ledger -> Staging -> Curated Risk Mart -> Regulatory Report), automated control totals verify **row count completeness** and **exact `BIGINT` sum conservation** (`SUM_in == SUM_out` down to the cent). Any discrepancy halts publication instead of silently shipping corrupted risk numbers."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Tracing a Liquidity Coverage Ratio (LCR) Figure End-to-End"
+    scenario: "A supervisor asks Nordic Meridian Bank to prove where the EUR 412,500,000 retail-deposit balance in Friday's LCR report came from."
+    steps:
+      - "Step 1 (Golden Source): Core PostgreSQL ledger (`ledger_postings`) exports an immutable snapshot tagged with `snapshot_lsn` and `row_count`."
+      - "Step 2 (OpenLineage Hop 1 — Extract & Tokenize): The ETL job strips PII/PANs, maps `account_id` + `amount_cents` to `risk_staging.deposits`, and emits an OpenLineage `COMPLETE` event recording input LSN, output table, and git SHA."
+      - "Step 3 (OpenLineage Hop 2 — Aggregate & Gate): The Risk Mart job aggregates by counterparty/product bucket into `lcr_report_20261227` and verifies `SUM(staging.amount_cents) == SUM(lcr_report.amount_cents)` with zero orphaned rows."
+      - "Step 4 (Instant Supervisor Query): Querying the Lineage DAG for `lcr_report_20261227.retail_deposits_eur` returns the full chain of datasets, SQL commit hashes, and passed conservation checks in seconds."
+  diagram_path: "diagrams/top-504-bcbs239-data-lineage.svg"
+  diagram_caption: "Figure 1: Automated BCBS 239 risk data lineage pipeline using OpenLineage runtime events, column-level DAG tracking, and cent-exact conservation gates."
+  common_mistakes:
+    - "Documenting data lineage manually in static Visio/Confluence pages that drift out of date on the very next deployment."
+    - "Allowing analysts to download CSVs and apply unlogged Excel adjustments before submitting regulatory risk reports."
+    - "Tracking only table-level lineage while ignoring column-level transformations and Critical Data Element (CDE) formulas."
+    - "Skipping balance-conservation (`SUM_in == SUM_out`) checks between pipeline hops, letting dropped partitions corrupt risk totals."
+    - "Using floating-point aggregation in ETL jobs, introducing rounding drift against the `BIGINT` Core Ledger."
+  key_terms:
+    - "TERM-BCBS-239"
+    - "TERM-CRITICAL-DATA-ELEMENT"
+    - "TERM-DATA-LINEAGE"
+    - "TERM-LINEAGE-DAG"
+    - "TERM-OPENLINEAGE"
+  summary:
+    - "Automate BCBS 239 lineage with **OpenLineage** runtime events so the **Lineage DAG** updates automatically on every job run."
+    - "Bind every **Critical Data Element (CDE)** to a single golden source and ban unlogged manual Excel workarounds."
+    - "Enforce **cent-exact sum conservation** and completeness gates at every pipeline hop, failing closed on drift."
+  sources:
+    - title: "BCBS 239 — Principles for Effective Risk Data Aggregation and Risk Reporting (BIS)"
+      url: "https://www.bis.org/publ/bcbs239.htm"
+      status: "Verified"
+      cost: "Free"
+    - title: "OpenLineage — Open Standard for Metadata and Lineage Collection"
+      url: "https://openlineage.io/docs/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python BCBS 239 lineage simulator inside `/tmp/bcbs239_lineage_lab` that emits OpenLineage-style JSON events across 3 pipeline hops, validates DAG acyclicity and golden-source ancestry, and fails closed when a hop drops rows or drifts by 1 cent."
+  time_needed: "45 minutes (emit lineage events + verify DAG ancestry + run conservation gate + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/bcbs239_lineage_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`, `datetime`)"
+  isolation_warning: "Runs completely offline with synthetic ledger/risk JSON files in `/tmp/bcbs239_lineage_lab` — never touches production warehouses."
+  setup:
+    - "Create `/tmp/bcbs239_lineage_lab`."
+  steps:
+    - step: 1
+      title: "Emit OpenLineage-style events for a 2-hop ledger-to-LCR pipeline"
+      command: |
+        mkdir -p /tmp/bcbs239_lineage_lab && python3 - <<'PY'
+        import json, pathlib
+        events = [
+            {'eventType': 'COMPLETE', 'job': 'etl_ledger_to_staging', 'git_sha': 'a1b2c3d',
+             'inputs': [{'name': 'core.ledger_postings', 'sum_cents': 41250000000, 'rows': 1000}],
+             'outputs': [{'name': 'risk.staging_deposits', 'sum_cents': 41250000000, 'rows': 1000}]},
+            {'eventType': 'COMPLETE', 'job': 'agg_staging_to_lcr', 'git_sha': 'e4f5a6b',
+             'inputs': [{'name': 'risk.staging_deposits', 'sum_cents': 41250000000, 'rows': 1000}],
+             'outputs': [{'name': 'reg.lcr_report_20261227', 'sum_cents': 41250000000, 'rows': 12}]},
+        ]
+        pathlib.Path('/tmp/bcbs239_lineage_lab/openlineage_events.json').write_text(json.dumps(events, indent=2))
+        print('EMITTED_EVENTS:', len(events))
+        PY
+      expected_output: "Prints 'EMITTED_EVENTS: 2' and writes openlineage_events.json (not yet run on your host)."
+    - step: 2
+      title: "Verify cent-exact sum conservation and trace backward ancestry to golden source"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        events = json.loads(pathlib.Path('/tmp/bcbs239_lineage_lab/openlineage_events.json').read_text())
+        parent_of = {}
+        for ev in events:
+            in_sum = sum(i['sum_cents'] for i in ev['inputs'])
+            out_sum = sum(o['sum_cents'] for o in ev['outputs'])
+            assert in_sum == out_sum, f"Conservation drift in {ev['job']}: {in_sum} != {out_sum}"
+            for o in ev['outputs']:
+                parent_of[o['name']] = [i['name'] for i in ev['inputs']]
+        cur, chain = 'reg.lcr_report_20261227', ['reg.lcr_report_20261227']
+        while cur in parent_of:
+            cur = parent_of[cur][0]
+            chain.append(cur)
+        print('LINEAGE_CHAIN:', ' <- '.join(chain))
+        print('CONSERVATION_CHECK: PASS')
+        PY
+      expected_output: "Prints 'LINEAGE_CHAIN: reg.lcr_report_20261227 <- risk.staging_deposits <- core.ledger_postings' and 'CONSERVATION_CHECK: PASS' (not yet run on your host)."
+    - step: 3
+      title: "Simulate an unlogged manual CSV adjustment and confirm the conservation gate blocks publication"
+      command: |
+        python3 - <<'PY'
+        in_cents = 41250000000
+        manual_excel_out_cents = 41249999999  # 1-cent silent drift
+        gate_pass = (in_cents == manual_excel_out_cents)
+        print('PUBLICATION_GATE:', 'ALLOW' if gate_pass else 'BLOCK_DRIFT_DETECTED')
+        PY
+      expected_output: "Prints 'PUBLICATION_GATE: BLOCK_DRIFT_DETECTED' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/bcbs239_lineage_lab/openlineage_events.json"
+    expected_output: "Confirms /tmp/bcbs239_lineage_lab/openlineage_events.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/bcbs239_lineage_lab"
+    note: "Deletes only the disposable /tmp/bcbs239_lineage_lab directory."
+  injected_fault:
+    title: "Silent Unlogged Excel Adjustment Breaks BCBS 239 Lineage"
+    broken_snippet: |
+      # Broken risk reporting workflow:
+      export_to_csv("lcr_draft.csv")
+      # Analyst edits cell D14 manually in Excel and uploads lcr_final.csv
+      publish_regulatory_report("lcr_final.csv")  # No lineage event, no conservation check!
+    symptom: "Supervisors ask why the LCR report differs from the Core Ledger by EUR 1.2M; nobody knows who edited `lcr_draft.csv`, when, or why."
+    diagnosis_prompt: "Which BCBS 239 principles are violated by manual Excel edits, and how should legitimate risk overlays be engineered?"
+    fix: "Ban direct CSV/Excel edits before publication; record any legitimate risk overlay as an **immutable, four-eyes-approved adjustment table row** with reason code and actor ID, ingested into the OpenLineage DAG and verified by `SUM(ledger) + SUM(approved_overlays) == SUM(report)`."
+
+practical:
+  title: "BCBS 239 Automated Risk Data Lineage Architecture (Nordic Meridian Bank)"
+  brief: "Design an automated **BCBS 239 Risk Data Lineage Pipeline** for Nordic Meridian Bank's daily Liquidity Coverage Ratio (LCR) and Credit Exposure reports. Specify the Golden Source, 4 Critical Data Elements (CDEs), OpenLineage event schema, cent-exact conservation gates, and the governed workflow for rare manual risk overlays."
+  constraints:
+    - "Zero unlogged Excel/CSV transformations between Core Ledger and regulatory output."
+    - "All monetary aggregations must preserve `BIGINT` minor-unit precision (no IEEE-754 floats)."
+    - "Lineage metadata must update automatically at runtime on every pipeline execution."
+  deliverables:
+    - "End-to-end Lineage DAG design (Golden Source -> Staging -> Risk Mart -> Regulatory Report)."
+    - "4 Critical Data Elements (CDEs) table with golden source and validation rules."
+    - "Conservation gate & governed four-eyes manual-overlay specification."
+  rubric:
+    - criterion: "Clear automated OpenLineage DAG linking Golden Source to final regulatory report with git SHA & dataset provenance"
+      points: 30
+    - criterion: "Well-defined Critical Data Elements (CDEs) using BIGINT minor units and zero raw PAN leakage"
+      points: 25
+    - criterion: "Fail-closed sum-conservation and row-completeness gates at every hop"
+      points: 25
+    - criterion: "Elimination of shadow Excel workarounds via governed, four-eyes-approved immutable overlay records"
+      points: 20
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Automated Lineage DAG (OpenLineage)**
+    - **Hop 0 (Golden Source):** PostgreSQL 17 `core.ledger_postings` (immutable `BIGINT` minor units, snapshot LSN).
+    - **Hop 1 (Extract/Clean):** Emits OpenLineage `COMPLETE` event with `inputs`, `outputs`, `git_sha`, `row_count`, and `sum_cents` into `risk.staging_exposures` (tokenized IDs only, zero raw PANs).
+    - **Hop 2 (Aggregate):** Joins governed `risk.approved_overlays` and writes `reg.lcr_report_<date>`, emitting column-level OpenLineage facets.
+
+    **2. Critical Data Elements (CDEs)**
+    - `amount_cents` (`BIGINT`, non-null, golden source `core.ledger_postings`)
+    - `currency_code` (ISO 4217 3-char, golden source `core.accounts`)
+    - `counterparty_lei` (20-char ISO 17442 LEI, golden source `crm.legal_entities`)
+    - `value_date_utc` (ISO-8601 UTC date, golden source `core.journal_entries`)
+
+    **3. Conservation Gates & Governed Overlays**
+    - Every hop enforces `SUM(inputs.amount_cents) + SUM(approved_overlays.amount_cents) == SUM(outputs.amount_cents)`. Any non-zero diff fails the pipeline and blocks report publication.
+    - Rare manual risk overlays require four-eyes approval (`prepared_by != approved_by`), a mandatory reason code, and immutable insertion into `risk.approved_overlays` so they appear explicitly inside the Lineage DAG.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T504-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "OpenLineage Role"
+      prompt: "What is **OpenLineage** in a modern banking data platform?"
+      options:
+        - "A spreadsheet macro plugin"
+        - "An open standard for automatically collecting runtime data-lineage metadata (inputs, outputs, jobs, versions) across pipelines"
+        - "A network firewall protocol"
+        - "A PostgreSQL backup tool"
+      correct_index: 1
+      explanation: "OpenLineage standardizes runtime lineage events so the Lineage DAG stays accurate automatically."
+    - id: "T504-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Critical Data Element"
+      prompt: "In BCBS 239, what is a **Critical Data Element (CDE)**?"
+      options:
+        - "A Cardholder Data Environment subnet"
+        - "Any temporary debug log"
+        - "A key business/risk field (such as exposure amount or counterparty LEI) essential to regulatory reporting accuracy"
+        - "A Kubernetes pod name"
+      correct_index: 2
+      explanation: "CDEs receive strict golden-source ownership, quality rules, and column-level lineage tracking."
+    - id: "T504-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "BCBS 239 Principle 3"
+      prompt: "What does **BCBS 239 Principle 3 (Accuracy and Integrity)** require?"
+      options:
+        - "Manual Excel spreadsheets for all risk reports"
+        - "Using floating-point averages"
+        - "Deleting historical ledger postings"
+        - "Largely automated risk data aggregation minimizing manual workarounds and backed by strict reconciliation"
+      correct_index: 3
+      explanation: "Automation and reconciliation eliminate manual transcription errors."
+    - id: "T504-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Static Diagram Drift"
+      prompt: "A bank documents its BCBS 239 lineage once a year in a static Visio diagram. Why will supervisors flag this?"
+      options:
+        - "Static diagrams immediately drift from real ETL code and cannot prove provenance for yesterday's risk report"
+        - "Visio files are too small"
+        - "Supervisors only accept PNGs"
+        - "Lineage never changes"
+      correct_index: 0
+      explanation: "Runtime-emitted OpenLineage metadata proves what actually ran for a specific report date."
+    - id: "T504-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Governed Risk Overlay"
+      prompt: "During extreme market volatility, the Chief Risk Officer approves a legitimate EUR 5M liquidity buffer overlay. How should it enter the BCBS 239 report?"
+      options:
+        - "Type it directly into the final PDF"
+        - "Insert an immutable, four-eyes-approved record with reason code into `risk.approved_overlays` tracked inside the Lineage DAG"
+        - "Edit `ledger_postings` in place with SQL UPDATE"
+        - "Email a revised CSV to the regulator"
+      correct_index: 1
+      explanation: "Governed overlay tables preserve full auditability and conservation math."
+    - id: "T504-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Conservation Gate"
+      prompt: "Between `core.ledger_postings` and `risk.staging_deposits`, a broken partition filter silently drops 140 rows (EUR 1.8M). What control catches this automatically?"
+      options:
+        - "TLS 1.3"
+        - "mTLS thumbprints"
+        - "A hop-level balance-conservation and row-count gate verifying `SUM_in == SUM_out` before advancing"
+        - "Manual annual review"
+      correct_index: 2
+      explanation: "Automated conservation gates fail closed the moment rows or cents disappear."
+    - id: "T504-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Precision Loss"
+      prompt: "An ETL developer casts `amount_cents` (`BIGINT`) to Python `float` euros before summing 10 million rows, producing a EUR 0.14 rounding error. How do you fix it?"
+      options:
+        - "Ignore EUR 0.14"
+        - "Round randomly"
+        - "Disable the conservation gate"
+        - "Keep all pipeline arithmetic in exact `BIGINT` minor units (or fixed-scale `DECIMAL`) end-to-end"
+      correct_index: 3
+      explanation: "Exact integer minor-unit math guarantees zero IEEE-754 rounding drift."
+    - id: "T504-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Git SHA Provenance"
+      prompt: "Why include `git_sha` inside every OpenLineage job completion event?"
+      options:
+        - "So auditors can inspect the exact SQL/code version that produced a historical regulatory report"
+        - "To speed up network routing"
+        - "To replace primary keys"
+        - "To encrypt disk blocks"
+      correct_index: 0
+      explanation: "Binding runtime lineage to exact Git commit SHAs makes historical calculations reproducible."
+    - id: "T504-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Broken Excel Step"
+      prompt: "In the injected fault, why did `lcr_final.csv` fail supervisory inspection?"
+      options:
+        - "CSV files cannot hold numbers"
+        - "An unlogged manual Excel edit severed the automated lineage chain and broke sum conservation against the Core Ledger"
+        - "OpenLineage does not support EUR"
+        - "PostgreSQL was offline"
+      correct_index: 1
+      explanation: "Manual off-pipeline edits destroy BCBS 239 traceability and integrity."
+    - id: "T504-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-504` offline lineage lab workspace?"
+      options:
+        - "rm -rf /var/lib/postgresql"
+        - "rm -rf /etc/ssl"
+        - "rm -rf /tmp/bcbs239_lineage_lab"
+        - "systemctl stop cron"
+      correct_index: 2
+      explanation: "Remove only `/tmp/bcbs239_lineage_lab`."
+
+    - id: "T504-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Lineage DAG"
+      prompt: "Why is a data lineage graph modeled as a **DAG (Directed Acyclic Graph)**?"
+      options:
+        - "Because tables must loop infinitely"
+        - "Because DAGs cannot store metadata"
+        - "Because SQL forbids joins"
+        - "Because data flows directionally from golden sources through transformations to reports without circular dependencies"
+      correct_index: 3
+      explanation: "A DAG gives clear upstream provenance and downstream impact analysis."
+    - id: "T504-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Golden Source"
+      prompt: "What is an **Authoritative Golden Source** in BCBS 239 data architecture?"
+      options:
+        - "The single designated system of record from which downstream risk and finance pipelines draw a given Critical Data Element"
+        - "A backup tape"
+        - "Any analyst's local spreadsheet"
+        - "A marketing landing page"
+      correct_index: 0
+      explanation: "Designating golden sources prevents conflicting definitions of exposure or balance across departments."
+    - id: "T504-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "BCBS 239 Timeliness"
+      prompt: "What does **BCBS 239 Principle 5 (Timeliness)** require of risk data pipelines?"
+      options:
+        - "Generating reports once every two years"
+        - "Delivering accurate, up-to-date risk reports quickly — including on-demand under market stress conditions"
+        - "Skipping completeness checks to go faster"
+        - "Turning off audit logging"
+      correct_index: 1
+      explanation: "Automated pipelines deliver both speed and accuracy during crises."
+    - id: "T504-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Downstream Impact Analysis"
+      prompt: "Core Banking plans to rename the `counterparty_lei` column in `crm.legal_entities`. How does the Lineage DAG help before deployment?"
+      options:
+        - "It automatically rewrites COBOL"
+        - "It disables firewalls"
+        - "It identifies every downstream risk mart and regulatory report consuming `counterparty_lei` so breaking changes are caught in CI"
+        - "It deletes the column"
+      correct_index: 2
+      explanation: "Column-level lineage powers proactive schema-change impact analysis."
+    - id: "T504-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Completeness Across Entities"
+      prompt: "Nordic Meridian Bank acquires a small Swedish leasing subsidiary, but its exposures are omitted from the daily Risk Mart. Which BCBS 239 principle is breached?"
+      options:
+        - "PCI DSS Req. 1"
+        - "RFC 8705"
+        - "OAuth PKCE"
+        - "BCBS 239 Principle 4 (Completeness — capturing all material risks across the banking group)"
+      correct_index: 3
+      explanation: "Incomplete entity coverage hides group-wide concentration and credit risk."
+    - id: "T504-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Snapshot Consistency"
+      prompt: "Why tag the Core Ledger extract with a consistent PostgreSQL `snapshot_lsn` (or repeatable-read snapshot)?"
+      options:
+        - "So all tables extracted for the daily risk run reflect the exact same point-in-time balance state with zero mid-run skew"
+        - "To disable MVCC"
+        - "To allow dirty reads"
+        - "To compress JSON"
+      correct_index: 0
+      explanation: "Point-in-time snapshot consistency prevents debit/credit legs from splitting across reporting days."
+    - id: "T504-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "CDE vs PCI CDE"
+      prompt: "Why must Nordic Meridian Bank architects disambiguate the acronym **CDE** in cross-team specs?"
+      options:
+        - "They mean the exact same thing"
+        - "In PCI DSS, CDE means Cardholder Data Environment; in BCBS 239, CDE means Critical Data Element"
+        - "Neither acronym is used in banking"
+        - "CDE only refers to Linux kernels"
+      correct_index: 1
+      explanation: "Clarifying domain acronyms prevents costly misunderstandings between Security and Risk Data teams."
+    - id: "T504-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Orphaned Report Node"
+      prompt: "A Lineage DAG check discovers a published regulatory table with zero upstream `inputs` recorded. What does this indicate?"
+      options:
+        - "Perfect compliance"
+        - "Fast SQL indexing"
+        - "A broken OpenLineage emitter or an unmonitored manual upload — fail the governance check and investigate immediately"
+        - "Normal weekend behavior"
+      correct_index: 2
+      explanation: "Every regulatory report node must trace cleanly back to golden-source inputs."
+    - id: "T504-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Conservation Formula With Overlays"
+      prompt: "When a governed manual risk overlay is booked into `risk.approved_overlays`, how must the conservation gate verify the final report?"
+      options:
+        - "Disable the gate whenever overlays exist"
+        - "Subtract random noise"
+        - "Only check row counts"
+        - "Verify `SUM(ledger_inputs) + SUM(approved_overlays) == SUM(report_outputs)` down to exact minor units"
+      correct_index: 3
+      explanation: "Including approved overlays in the conservation equation preserves 100% mathematical reconciliation."
+    - id: "T504-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Column-Level vs Table-Level"
+      prompt: "Table-level lineage shows `lcr_report` reads `staging_deposits`, but auditors want to know how `weighted_outflow_cents` was computed. What is missing?"
+      options:
+        - "Column-level lineage facets and transformation SQL/expression metadata"
+        - "More CPU cores"
+        - "A second firewall"
+        - "A longer password"
+      correct_index: 0
+      explanation: "Column-level lineage maps exact source columns and transformation formulas to every reported metric."

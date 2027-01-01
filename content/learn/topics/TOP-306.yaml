@@ -1,0 +1,430 @@
+schema_version: "1.0"
+id: "TOP-306"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Observability"
+title: "Metrics, Logs, Alerts & Tail-Latency (p95/p99) Signals"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design banking observability pipelines around the **Four Golden Signals**, **tail-latency percentiles (p95/p99)**, **structured JSON logs with correlation IDs (UETR)**, and **low-noise symptom-based alerts** so incidents are detected before payment SLAs breach."
+  prerequisites:
+    - "Understanding of ISO 20022 payment flows and UETR tracing (TOP-106) and PostgreSQL locking/indexing (TOP-105)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline tail-latency & structured-log lab)."
+  why_bank_cares: "Averages lie in payment systems. If 98% of Nordic Meridian Bank's instant SEPA transfers finish in 40 ms while 2% stall at 9.5 seconds because of a database lock or GC pause, the mean latency looks healthy (~230 ms) even though hundreds of customers hit the TIPS timeout! Under **EU DORA (2022/2554)** ICT incident detection rules and **BCBS 239** operational timeliness, banks must detect tail-latency spikes and correlate them to exact failing transactions in seconds."
+  concepts:
+    - heading: "1. Why averages hide outages — p50 vs p95 vs p99"
+      body: "The **mean** is easily masked by fast healthy requests, and the **median (p50)** ignores the slowest half of traffic. **Tail latency (`p95`, `p99`)** measures the experience of the slowest 5% and 1% of requests — which in high-volume banking represents thousands of high-value transfers per hour."
+    - heading: "2. The Four Golden Signals (Latency, Traffic, Errors, Saturation)"
+      body: "Track **Latency** (split by success vs error — a fast 500 error must not make latency look better), **Traffic** (TPS / payments per second), **Errors** (HTTP 5xx, ISO `RJCT`, serialization failures), and **Saturation** (DB connection pool usage, disk queue depth, CPU run queue)."
+    - heading: "3. Histograms vs pre-aggregated averages"
+      body: "You cannot average percentiles across nodes (the average of two p99 values is mathematically wrong). Emit **Prometheus-style latency histograms** (bucketed counters) so dashboards can aggregate `histogram_quantile(0.99, ...)` accurately across all payment replicas."
+    - heading: "4. Structured JSON logs with UETR correlation (and PCI redaction)"
+      body: "Replace unstructured `printf` text lines with **structured JSON logs** carrying `timestamp_utc`, `service`, `uetr`, `trace_id`, `status`, and `latency_ms`. Never log raw PANs, PINs, or OAuth tokens — redact sensitive fields at the logger boundary to comply with **PCI DSS v4.0.1** (Req 3 & 10)."
+    - heading: "5. Symptom-based alerting vs alert fatigue"
+      body: "Page on-call engineers on **customer-facing symptoms** (e.g., `p99 > 800 ms` or error-budget burn rate > 14x) rather than noisy host causes (`CPU > 70%`). Every paging alert must link to a concrete runbook and have a clear auto-clear threshold."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Catching a Hidden Lock-Contention Spike"
+    scenario: "At 08:55 UTC, Nordic Meridian Bank's retail transfer API shows an average latency of 65 ms, yet customer support reports intermittent SEPA Instant timeouts."
+    steps:
+      - "Step 1: Dashboard checks the **p99 latency histogram** (filtered to HTTP 200/202) and immediately reveals `p99 = 4,800 ms` while `p50 = 32 ms` — classic tail-latency bifurcation."
+      - "Step 2: Saturation metrics show the PostgreSQL connection pool is at 94% utilization and `pg_stat_activity` wait events spike on `Lock:tuple`."
+      - "Step 3: On-call filters structured JSON logs for `latency_ms > 2000`, extracts a failing `uetr`, and traces the exact call to a hot-row fee account update."
+      - "Step 4: Team adds a symptom-based alert on `p99_payment_ms > 1000 for 3m` and removes three noisy CPU-70% pages that had caused alert fatigue."
+  diagram_path: "diagrams/top-306-observability-tail-latency.svg"
+  diagram_caption: "Figure 1: Mean latency hides severe tail spikes, whereas histogram-based p95/p99 metrics paired with UETR-correlated JSON logs and symptom-based alerts pinpoint banking incidents fast."
+  common_mistakes:
+    - "Alerting on average (mean) latency instead of p95/p99 percentiles from histograms."
+    - "Averaging per-pod p99 values together instead of aggregating raw histogram buckets first."
+    - "Mixing fast HTTP 500 error responses into the same latency series as successful 200 responses."
+    - "Logging raw card numbers (PAN), CVVs, or Authorization headers in application JSON logs."
+    - "Paging on-call for every brief CPU spike, causing severe alert fatigue so real payment outages get ignored."
+  key_terms:
+    - "TERM-TAIL-LATENCY"
+    - "TERM-GOLDEN-SIGNALS"
+    - "TERM-STRUCTURED-LOGGING"
+    - "TERM-ALERT-FATIGUE"
+    - "TERM-UETR"
+  summary:
+    - "Measure the Four Golden Signals using aggregatable latency histograms so p95/p99 tail spikes are never hidden by averages."
+    - "Emit PCI-redacted structured JSON logs tagged with `uetr` and `trace_id` to jump directly from a metric spike to the failing transaction."
+    - "Page on-call only on actionable customer-facing symptoms with runbooks, eliminating low-signal cause-based alert noise."
+  sources:
+    - title: "Google SRE Book — Monitoring Distributed Systems (Four Golden Signals)"
+      url: "https://sre.google/sre-book/monitoring-distributed-systems/"
+      status: "Verified"
+      cost: "Free"
+    - title: "Prometheus Documentation — Histograms and Summaries"
+      url: "https://prometheus.io/docs/practices/histograms/"
+      status: "Verified"
+      cost: "Free"
+    - title: "OpenTelemetry Specification — Logs & Trace Correlation"
+      url: "https://opentelemetry.io/docs/specs/otel/logs/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python offline observability simulator in `/tmp/obs_tail_lab` that generates synthetic payment latency samples with a 2% tail spike, contrasts mean vs p50/p95/p99, emits PCI-redacted structured JSON logs with `uetr`, and evaluates a symptom-based alert rule."
+  time_needed: "40 minutes (generate traffic + compute percentiles + redact JSON logs + test alert rule + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/obs_tail_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `math`, `statistics`, `uuid`, `pathlib`)"
+  isolation_warning: "Runs completely offline using synthetic latency numbers and fake UETRs inside `/tmp/obs_tail_lab` — never touches live logs or monitoring agents."
+  setup:
+    - "Create `/tmp/obs_tail_lab`."
+  steps:
+    - step: 1
+      title: "Generate 1,000 synthetic payment latencies with a 2% tail spike and compare mean vs p50/p95/p99"
+      command: |
+        mkdir -p /tmp/obs_tail_lab && python3 - <<'PY'
+        import json, math, statistics, pathlib
+        samples = [35 + (i % 20) for i in range(980)] + [4200 + (i * 50) for i in range(20)]
+        samples.sort()
+        def pct(data, p):
+            idx = max(0, math.ceil((p / 100.0) * len(data)) - 1)
+            return data[idx]
+        summary = {
+            'count': len(samples),
+            'mean_ms': round(statistics.mean(samples), 1),
+            'p50_ms': pct(samples, 50),
+            'p95_ms': pct(samples, 95),
+            'p99_ms': pct(samples, 99),
+        }
+        pathlib.Path('/tmp/obs_tail_lab/metrics.json').write_text(json.dumps(summary, indent=2))
+        print(json.dumps(summary))
+        PY
+      expected_output: "Prints mean_ms around ~138 ms while p99_ms jumps above 4600 ms, proving the mean hides the tail outage (not yet run on your host)."
+    - step: 2
+      title: "Emit PCI-redacted structured JSON logs correlated by UETR"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib, re
+        PAN_RE = re.compile(r'\b\d{13,19}\b')
+        def redact(text: str) -> str:
+            return PAN_RE.sub('[REDACTED_PAN]', text)
+        raw_event = {
+            'ts': '2026-12-27T08:55:12Z',
+            'service': 'sepa-pay-api',
+            'uetr': '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+            'latency_ms': 4650,
+            'status': 504,
+            'msg': redact('Timeout debiting card 4532015112830366 on lock wait')
+        }
+        pathlib.Path('/tmp/obs_tail_lab/payments.jsonl').write_text(json.dumps(raw_event) + '\n')
+        print(json.dumps(raw_event))
+        PY
+      expected_output: "Prints a single-line JSON log with uetr, latency_ms 4650, and [REDACTED_PAN] replacing the card number (not yet run on your host)."
+    - step: 3
+      title: "Evaluate symptom-based alert rule vs noisy mean-based rule"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        m = json.loads(pathlib.Path('/tmp/obs_tail_lab/metrics.json').read_text())
+        mean_alert = m['mean_ms'] > 500
+        p99_alert = m['p99_ms'] > 1000
+        print('MEAN_ALERT_FIRED:', mean_alert)
+        print('P99_SYMPTOM_ALERT_FIRED:', p99_alert)
+        PY
+      expected_output: "Prints 'MEAN_ALERT_FIRED: False' and 'P99_SYMPTOM_ALERT_FIRED: True' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/obs_tail_lab/metrics.json /tmp/obs_tail_lab/payments.jsonl"
+    expected_output: "Confirms both metrics.json and payments.jsonl exist in /tmp/obs_tail_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/obs_tail_lab"
+    note: "Deletes only the disposable /tmp/obs_tail_lab directory."
+  injected_fault:
+    title: "Fast 500 Errors Mask Real Latency Spike"
+    broken_snippet: |
+      # PromQL alert combining all HTTP statuses into one histogram:
+      histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 1.0
+    symptom: "A broken database credential causes 40% of payment calls to fail in 3 ms with HTTP 500. The combined p99 drops from 1.2 s to 0.4 s, silencing the latency alert during a major outage."
+    diagnosis_prompt: "Why did combining 2xx and 5xx responses into one latency quantile hide the incident, and how should the Golden Signals be separated?"
+    fix: "Filter latency histograms strictly to successful responses (`status=~\"2..\"`) and pair them with a dedicated error-rate alert (`rate(http_requests_total{status=~\"5..\"}[5m]) / rate(http_requests_total[5m]) > 0.01`)."
+
+practical:
+  title: "Observability & Alerting Standard for SEPA Instant Payments (Nordic Meridian Bank)"
+  brief: "Define the metrics, structured log schema, and paging alert policy for Nordic Meridian Bank's SEPA Instant Payments API (SLA target: 99.9% success, p99 < 800 ms). Address histogram bucket design, PCI DSS redaction, UETR correlation, and alert-fatigue prevention."
+  constraints:
+    - "No averaging of per-pod percentiles; must aggregate cleanly across 6 API replicas."
+    - "Zero raw PANs, IBAN secrets, or Bearer/DPoP tokens may appear in logs."
+    - "Paging alerts must be strictly symptom-based and linked to runbooks."
+  deliverables:
+    - "Four Golden Signals metric specification (names, labels, histogram buckets)."
+    - "Structured JSON log schema with mandatory correlation and redaction rules."
+    - "Paging vs ticket-only alert matrix."
+  rubric:
+    - criterion: "Defines all Four Golden Signals with separate success/error latency histograms and appropriate buckets"
+      points: 30
+    - criterion: "Explains mathematically valid cross-replica p95/p99 aggregation using histogram buckets"
+      points: 20
+    - criterion: "Structured JSON log schema with `uetr`, `trace_id`, UTC timestamp, and automated PCI DSS redaction"
+      points: 25
+    - criterion: "Clear separation of symptom-based paging alerts vs informational/ticket alerts with runbooks"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Four Golden Signals (Prometheus Histograms & Counters)**
+    - **Latency:** `meridian_pay_duration_seconds_bucket{route,status_class}` with buckets `[0.025, 0.05, 0.1, 0.25, 0.5, 0.8, 1.5, 3.0, 5.0]`, aggregated across all 6 replicas via `histogram_quantile(0.99, sum by (le) (rate(...{status_class="2xx"}[5m])))`.
+    - **Traffic:** `meridian_pay_requests_total{route,rail}` (TPS).
+    - **Errors:** `meridian_pay_errors_total{route,code}` (HTTP 5xx, ISO `RJCT`, SQLSTATE 40001/40P01).
+    - **Saturation:** `pg_pool_active_conns / pg_pool_max_conns` and `outbox_pending_age_seconds`.
+
+    **2. Structured JSON Log Schema (PCI-Safe)**
+    Mandatory fields: `ts_utc`, `level`, `service`, `env`, `uetr`, `trace_id`, `http_status`, `latency_ms`, `err_code`. Middleware strips `Authorization`/`DPoP` headers and regex-redacts PANs before serialization.
+
+    **3. Alerting Matrix**
+    - **Page (P1):** `p99_2xx_latency > 0.8s for 5m` OR `5xx_error_rate > 0.5% for 2m` OR `outbox_oldest_pending > 30s` (each linked to an actionable runbook).
+    - **Ticket / Dashboard Only:** `node_cpu > 75%`, `disk_usage > 75%` — prevents alert fatigue while guiding capacity planning.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T306-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Four Golden Signals"
+      prompt: "What are the Four Golden Signals of SRE monitoring?"
+      options:
+        - "Latency, Traffic, Errors, and Saturation"
+        - "CPU, RAM, Disk, and Swap"
+        - "TCP, UDP, ICMP, and ARP"
+        - "Backup, Restore, Patch, and Reboot"
+      correct_index: 0
+      explanation: "Latency, Traffic, Errors, and Saturation capture service health and capacity pressure."
+    - id: "T306-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Tail Latency"
+      prompt: "What does `p99 = 1,200 ms` mean for a payment API?"
+      options:
+        - "Every request takes 1,200 ms"
+        - "99% of requests finish in 1,200 ms or less, while the slowest 1% take 1,200 ms or longer"
+        - "The average latency is 1,200 ms"
+        - "99% of requests failed"
+      correct_index: 1
+      explanation: "Percentiles show the upper latency bound for the given fraction of requests."
+    - id: "T306-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Percentile Aggregation"
+      prompt: "Six API pods each report a local `p99` gauge. An engineer averages those six numbers to get the cluster p99. Why is this wrong?"
+      options:
+        - "Prometheus cannot divide by six"
+        - "Gauges only work for disk space"
+        - "Averages of percentiles are mathematically invalid; you must sum raw histogram buckets across pods and then compute `histogram_quantile`"
+        - "Six pods is too few for p99"
+      correct_index: 2
+      explanation: "Only raw bucket counts (histograms) can be accurately aggregated across instances."
+    - id: "T306-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Fast Errors Distortion"
+      prompt: "Why should latency dashboards separate successful (`2xx`) requests from error (`5xx`) requests?"
+      options:
+        - "5xx responses use more bandwidth"
+        - "2xx responses cannot be timed"
+        - "It reduces JSON log size"
+        - "Fast 500 errors (e.g., 2 ms DB connection refused) can artificially pull down overall latency and hide a severe outage"
+      correct_index: 3
+      explanation: "Measuring success latency and error rate separately prevents fast failures from masking slowness."
+    - id: "T306-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Log Correlation"
+      prompt: "Which field should be included in every structured JSON log line across Nordic Meridian Bank's payment microservices to trace one transfer end to end?"
+      options:
+        - "The payment `uetr` (and distributed `trace_id`)"
+        - "The customer's raw card PAN"
+        - "The database superuser password"
+        - "A random string per log line"
+      correct_index: 0
+      explanation: "Correlating logs by `uetr` and `trace_id` links every hop of a payment instantly."
+    - id: "T306-P06"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Alert Fatigue"
+      prompt: "On-call engineers receive 180 pages per week for `CPU > 70%` that self-resolve in 20 seconds, and start muting alerts. Best fix?"
+      options:
+        - "Hire more people to acknowledge CPU alerts"
+        - "Replace noisy cause-based CPU pages with symptom-based alerts (tail latency, error rate, queue lag) tied to user impact and runbooks"
+        - "Raise CPU alert to 71%"
+        - "Turn off all monitoring"
+      correct_index: 1
+      explanation: "Symptom-based alerting restores high signal-to-noise ratio for on-call responders."
+    - id: "T306-P07"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "PCI Log Leak"
+      prompt: "An audit discovers raw 16-digit card numbers inside `payments.jsonl`. What is the required architectural remediation?"
+      options:
+        - "Compress the log files with gzip"
+        - "Move the logs to a public S3 bucket"
+        - "Enforce redaction/tokenization in the shared logging library before emission, purge/rotate exposed logs, and add CI regex tests"
+        - "Only log card numbers on errors"
+      correct_index: 2
+      explanation: "PCI DSS v4.0.1 forbids unmasked PANs in application logs."
+    - id: "T306-P08"
+      pool: "primary"
+      kind: "recall"
+      topic: "Saturation Signal"
+      prompt: "Which metric best represents **Saturation** for a PostgreSQL-backed payment service?"
+      options:
+        - "Total lifetime HTTP 200 count"
+        - "Git commit SHA"
+        - "TLS certificate expiry date"
+        - "Active database connection pool utilization (%) and disk I/O queue depth"
+      correct_index: 3
+      explanation: "Saturation measures how full a constrained resource is before queuing explodes."
+    - id: "T306-P09"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Histogram Bucket Choice"
+      prompt: "Your SEPA Instant SLA is `p99 < 800 ms`, but your Prometheus histogram only has buckets at `0.1s` and `10.0s`. What goes wrong?"
+      options:
+        - "Linear interpolation between `0.1s` and `10.0s` produces wildly inaccurate p99 estimates around the `0.8s` SLA boundary"
+        - "Prometheus crashes"
+        - "Latency drops to zero"
+        - "Buckets are only used for counters"
+      correct_index: 0
+      explanation: "Place dense histogram bucket boundaries around your target SLA thresholds (e.g., 0.5s, 0.8s, 1.0s)."
+    - id: "T306-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-306` offline observability lab workspace?"
+      options:
+        - "rm -rf /var/log"
+        - "rm -rf /tmp/obs_tail_lab"
+        - "systemctl stop systemd-journald"
+        - "rm -rf /etc/prometheus"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/obs_tail_lab`."
+
+    - id: "T306-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Mean vs Percentile"
+      prompt: "Why is arithmetic mean latency dangerous as a sole banking SLA metric?"
+      options:
+        - "A large volume of fast requests masks severe multi-second stalls affecting 1%–5% of customers"
+        - "Means cannot be computed in Python"
+        - "Means always overestimate latency"
+        - "Means require distributed tracing"
+      correct_index: 0
+      explanation: "Tail latency (`p95`/`p99`) exposes minority slowness that averages smooth away."
+    - id: "T306-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Structured Logging"
+      prompt: "Why prefer structured JSON logs over free-form plaintext log strings?"
+      options:
+        - "JSON logs are smaller than binary"
+        - "Machine-parseable key-value fields (`uetr`, `latency_ms`, `status`) allow exact, fast filtering and aggregation without fragile regexes"
+        - "JSON logs automatically encrypt disks"
+        - "Plaintext logs cannot contain timestamps"
+      correct_index: 1
+      explanation: "Structured logs turn log search into reliable typed queries during incidents."
+    - id: "T306-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "High-Cardinality Labels"
+      prompt: "A developer proposes adding `uetr` as a Prometheus metric label on `meridian_pay_duration_seconds`. Why should you reject this?"
+      options:
+        - "Prometheus forbids UUID strings"
+        - "UETR is only for camt.053"
+        - "Unbounded unique IDs cause cardinality explosion, exhausting time-series DB memory; keep `uetr` in structured logs and traces instead"
+        - "It slows down TLS handshakes"
+      correct_index: 2
+      explanation: "Keep metric labels low-cardinality; put high-cardinality IDs like `uetr` in logs and traces."
+    - id: "T306-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Symptom vs Cause"
+      prompt: "Which of the following is a **symptom-based** paging alert?"
+      options:
+        - "Worker node swap usage > 10%"
+        - "Kernel dmesg printed a USB warning"
+        - "Memory cache reached 60%"
+        - "Payment API `p99` latency > 800 ms for 5 minutes with > 50 TPS"
+      correct_index: 3
+      explanation: "It directly reflects customer-visible degradation."
+    - id: "T306-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Runbook"
+      prompt: "An alert fires at 02:30 UTC saying `OutboxLagHigh`, with no link, no threshold context, and no recovery steps. What is missing?"
+      options:
+        - "An actionable runbook URL, clear impact summary, and diagnostic query attached to the alert annotation"
+        - "More CPU cores"
+        - "A louder ringtone"
+        - "A second duplicate alert"
+      correct_index: 0
+      explanation: "Every paging alert needs a concise runbook so any on-call engineer can respond deterministically."
+    - id: "T306-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "UTC Timestamps"
+      prompt: "Which timezone format should all banking structured logs use?"
+      options:
+        - "Local workstation timezone without offset"
+        - "ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`) synchronized via NTP/chrony"
+        - "Unix 12-hour AM/PM strings"
+        - "Omit timestamps to save space"
+      correct_index: 1
+      explanation: "UTC ISO-8601 prevents daylight-saving ambiguity during cross-border incident timelines."
+    - id: "T306-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Queue Saturation Leading Indicator"
+      prompt: "Payment API p50 is still 40 ms, but `pg_pool_active_conns` just hit 95% of max. What does this saturation signal warn of?"
+      options:
+        - "The database is completely idle"
+        - "Disks have unlimited IOPS"
+        - "Imminent queuing collapse where p99 latency and timeouts will spike sharply as soon as traffic edges higher"
+        - "A successful backup completed"
+      correct_index: 2
+      explanation: "Saturation is the leading indicator that predicts imminent tail-latency collapse."
+    - id: "T306-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Bifurcated Latency"
+      prompt: "A service shows `p50 = 25 ms`, `p95 = 60 ms`, and `p99 = 5,100 ms`. Where should you look first?"
+      options:
+        - "Global average CPU"
+        - "HTML CSS stylesheets"
+        - "Static DNS records"
+        - "Rare blocking events affecting ~1% of calls — such as DB lock waits, GC stop-the-world pauses, or upstream retries"
+      correct_index: 3
+      explanation: "Sharp jumps between p95 and p99 point to intermittent contention, pauses, or timeout retries."
+    - id: "T306-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "DORA Incident Detection"
+      prompt: "How do Golden Signals and UETR-correlated logs support EU DORA (2022/2554)?"
+      options:
+        - "They enable rapid anomaly detection, accurate root-cause classification, and timely regulatory incident reporting"
+        - "They replace disaster recovery drills"
+        - "They waive encryption requirements"
+        - "They eliminate the need for backups"
+      correct_index: 0
+      explanation: "DORA requires prompt detection, classification, and evidence-backed reporting of major ICT incidents."
+    - id: "T306-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Alert Flapping"
+      prompt: "A p99 latency alert fires and resolves 14 times in one hour around the 800 ms threshold. How do you stop alert flapping?"
+      options:
+        - "Delete the alert completely"
+        - "Add a sustained evaluation window (`for: 5m`) or hysteresis/burn-rate logic so transient blips do not repeatedly page"
+        - "Lower the threshold to 100 ms"
+        - "Switch to mean latency"
+      correct_index: 1
+      explanation: "Sustained windows and multi-window burn rates prevent noisy flapping."

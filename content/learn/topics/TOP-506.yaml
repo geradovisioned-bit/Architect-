@@ -1,0 +1,422 @@
+schema_version: "1.0"
+id: "TOP-506"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Regulation"
+title: "DORA Register of Information & ICT Concentration Risk"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design an automated **EU DORA Chapter V Register of Information (RoI)** linking critical banking functions to direct and sub-contracted ICT third-party service providers, quantify **ICT concentration risk** (including hidden 4th-party dependencies), and engineer tested **exit strategies**."
+  prerequisites:
+    - "Understanding of EU DORA control mapping (LES-501), C4 dependency mapping (TOP-113), and Strangler-Fig modernization (LES-503)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline DORA RoI graph & concentration-risk analyzer lab)."
+  why_bank_cares: "A bank may contract with five seemingly independent SaaS fintechs for Payments, Fraud, KYC, Cards, and Treasury — only to discover during a regional cloud outage that **all five run on the exact same hyperscaler region** (hidden 4th-party concentration). **EU DORA Chapter V (Articles 28–44)** requires Nordic Meridian Bank to maintain a structured **Register of Information (RoI)** for its NCA, assess ICT concentration risk before signing contracts, and maintain realistic, tested **exit plans** for every Critical or Important Function (CIF)."
+  concepts:
+    - heading: "1. The DORA Register of Information (Article 28(3))"
+      body: "DORA requires every financial entity to maintain and update a relational **Register of Information (RoI)** covering all contractual arrangements for ICT services — clearly distinguishing services supporting **Critical or Important Functions (CIFs)** from non-critical ones. Each record links legal entity identifiers (**LEIs**), contract IDs, service types, data locations, **sub-contractors (supply chain)**, and exit-plan readiness."
+    - heading: "2. Hidden 4th-party & sub-contractor ICT concentration risk"
+      body: "Concentration risk is not only having one direct vendor; it includes **indirect (nth-party) concentration** where multiple direct vendors rely on the same underlying hyperscaler, DNS provider, or clearing-network switch. Modeling the RoI as a **dependency graph** exposes single points of failure across the entire supply chain."
+    - heading: "3. Critical ICT Third-Party Service Providers (CTPPs) & ESAs Oversight"
+      body: "Under DORA Articles 31–44, the European Supervisory Authorities (**ESAs**: EBA, EIOPA, ESMA) designate systemic vendors as **Critical ICT Third-Party Service Providers (CTPPs)** subject to direct Lead Overseer supervision. Financial entities' annual RoI submissions feed the ESAs' CTPP designation and sector-wide concentration monitoring."
+    - heading: "4. Mandatory contractual provisions (DORA Article 30)"
+      body: "Contracts supporting Critical or Important Functions must include mandatory clauses: clear SLAs, unrestricted **audit and inspection rights** for the bank and its NCA, **incident reporting assistance**, **sub-contracting approval/notification** rules, data return/deletion guarantees, and **mandatory transition/exit assistance** upon termination."
+    - heading: "5. Engineered exit strategies vs 'paper exit plans'"
+      body: "Writing *'We will migrate to Provider B in 30 days'* in a PDF is not a DORA exit strategy. Real exit readiness requires **portable architectures** (standard SQL/PostgreSQL, open containers, PKCS#11 HSM abstraction, Terraform/IaC, vendor-neutral OpenLineage/Prometheus), **data-export drills**, and periodic tabletop or live **exit rehearsals** with realistic transition timelines."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Uncovering 4th-Party Cloud Concentration via the RoI Graph"
+    scenario: "Before signing a new Fraud Scoring SaaS vendor for SEPA Instant (a Critical or Important Function), Nordic Meridian Bank runs its DORA RoI concentration analyzer."
+    steps:
+      - "Step 1 (Ingest RoI Graph): Map `CIF-SEPA-INSTANT` -> direct vendors (`Vendor-PayGW`, `Vendor-FraudSaaS`, `Vendor-KMS-Relay`) and their declared 4th-party sub-contractors."
+      - "Step 2 (Detect Hidden Concentration): The graph traversal reveals that 3 of 3 direct vendors host their primary active workloads in `Cloud-Alpha / eu-north-1` — creating a **100% single-region 4th-party concentration**."
+      - "Step 3 (Contract & Architecture Mitigation): Under DORA Art. 29–30, Nordic Meridian Bank requires `Vendor-FraudSaaS` to support multi-region failover + contractual sub-contractor notification, and keeps the Core Ledger portable on open PostgreSQL 17 + KVM/Terraform."
+      - "Step 4 (Exit Plan & Drill): Document a verified 90-day exit strategy (data export format, fallback fraud rules engine, contractual transition assistance) and archive the updated RoI snapshot for NCA submission."
+  diagram_path: "diagrams/top-506-dora-roi-concentration.svg"
+  diagram_caption: "Figure 1: DORA Chapter V Register of Information dependency graph exposing hidden 4th-party hyperscaler concentration behind multiple direct ICT vendors, paired with portable exit-strategy controls."
+  common_mistakes:
+    - "Tracking only direct (Tier-1) vendors in the Register of Information and ignoring 4th-party sub-contractors where hidden concentration hides."
+    - "Treating the RoI as a once-a-year static Excel scramble instead of a living, version-controlled registry linked to procurement and CMDB."
+    - "Writing 'paper exit plans' for proprietary vendor-locked PaaS databases with zero tested data export or portable IaC."
+    - "Signing ICT contracts for Critical or Important Functions that omit DORA Article 30 audit rights, sub-contracting clauses, or transition assistance."
+    - "Using free-text vendor names ('CloudCo Ltd' vs 'CloudCo') instead of standardized **LEIs (Legal Entity Identifiers)**, breaking NCA RoI ingestion."
+  key_terms:
+    - "TERM-CTPP"
+    - "TERM-DORA"
+    - "TERM-DORA-ROI"
+    - "TERM-EXIT-STRATEGY"
+    - "TERM-ICT-CONCENTRATION-RISK"
+  summary:
+    - "Maintain a living, LEI-standardized **DORA Register of Information (RoI)** linking Critical or Important Functions to both direct and sub-contracted ICT providers."
+    - "Use graph analysis to expose hidden **4th-party concentration risk** before signing new ICT contracts."
+    - "Back every CIF vendor with DORA Article 30 contract clauses and **engineered, tested exit strategies** built on portable open standards."
+  sources:
+    - title: "Regulation (EU) 2022/2554 (DORA) — Chapter V: Managing of ICT Third-Party Risk (Articles 28–44)"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+    - title: "ESAs Implementing Technical Standards (ITS) on Standard Templates for the Register of Information (DORA Art. 28(9))"
+      url: "https://www.eba.europa.eu/activities/direct-supervision-and-oversight/digital-operational-resilience-act"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python DORA Register of Information (RoI) graph analyzer inside `/tmp/dora_roi_lab` that validates LEI formatting, detects hidden 4th-party hyperscaler concentration across Critical or Important Functions (CIFs), and flags CIF vendors missing Article 30 exit plans."
+  time_needed: "45 minutes (build RoI registry + 4th-party concentration scan + exit-plan audit + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/dora_roi_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `collections`, `re`, `pathlib`)"
+  isolation_warning: "Runs 100% offline with synthetic LEIs and fictional vendor records in `/tmp/dora_roi_lab` — never contacts external procurement systems."
+  setup:
+    - "Create `/tmp/dora_roi_lab`."
+  steps:
+    - step: 1
+      title: "Create a synthetic DORA RoI dataset linking CIFs to direct and 4th-party ICT providers"
+      command: |
+        mkdir -p /tmp/dora_roi_lab && python3 - <<'PY'
+        import json, pathlib
+        roi = {
+            'contracts': [
+                {'cif': 'CIF-SEPA-INSTANT', 'vendor': 'Vendor-PayGW', 'lei': '5493001KJTIIGC8Y1R12', 'subcontractor': 'Cloud-Alpha/eu-north-1', 'art30_clauses': True, 'exit_tested': True},
+                {'cif': 'CIF-SEPA-INSTANT', 'vendor': 'Vendor-FraudSaaS', 'lei': '5493002KJTIIGC8Y1R34', 'subcontractor': 'Cloud-Alpha/eu-north-1', 'art30_clauses': True, 'exit_tested': False},
+                {'cif': 'CIF-SEPA-INSTANT', 'vendor': 'Vendor-KYC-API', 'lei': '5493003KJTIIGC8Y1R56', 'subcontractor': 'Cloud-Alpha/eu-north-1', 'art30_clauses': False, 'exit_tested': False},
+            ]
+        }
+        pathlib.Path('/tmp/dora_roi_lab/roi.json').write_text(json.dumps(roi, indent=2))
+        print('ROI_CONTRACTS_SAVED:', len(roi['contracts']))
+        PY
+      expected_output: "Prints 'ROI_CONTRACTS_SAVED: 3' and writes roi.json (not yet run on your host)."
+    - step: 2
+      title: "Detect hidden 4th-party concentration risk (>60% of CIF vendors on one sub-contractor)"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        from collections import Counter
+        roi = json.loads(pathlib.Path('/tmp/dora_roi_lab/roi.json').read_text())
+        by_cif = {}
+        for c in roi['contracts']:
+            by_cif.setdefault(c['cif'], []).append(c['subcontractor'])
+        for cif, subs in by_cif.items():
+            top_sub, cnt = Counter(subs).most_common(1)[0]
+            share = cnt / len(subs)
+            status = 'HIGH_4TH_PARTY_CONCENTRATION' if share > 0.60 else 'DIVERSIFIED'
+            print(f'{cif}: {top_sub} = {cnt}/{len(subs)} ({share*100:.0f}%) -> {status}')
+        PY
+      expected_output: "Prints 'CIF-SEPA-INSTANT: Cloud-Alpha/eu-north-1 = 3/3 (100%) -> HIGH_4TH_PARTY_CONCENTRATION' (not yet run on your host)."
+    - step: 3
+      title: "Audit LEI format (20 alphanumeric chars), Art. 30 clauses, and tested exit plans"
+      command: |
+        python3 - <<'PY'
+        import json, re, pathlib
+        roi = json.loads(pathlib.Path('/tmp/dora_roi_lab/roi.json').read_text())
+        for c in roi['contracts']:
+            issues = []
+            if not re.fullmatch(r'[A-Z0-9]{20}', c['lei']): issues.append('invalid_lei')
+            if not c['art30_clauses']: issues.append('missing_art30_clauses')
+            if not c['exit_tested']: issues.append('untested_exit_plan')
+            print(c['vendor'], 'COMPLIANT' if not issues else f'GAPS:{issues}')
+        PY
+      expected_output: "Prints COMPLIANT for Vendor-PayGW and GAPS for Vendor-FraudSaaS and Vendor-KYC-API (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/dora_roi_lab/roi.json"
+    expected_output: "Confirms /tmp/dora_roi_lab/roi.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/dora_roi_lab"
+    note: "Removes only the disposable /tmp/dora_roi_lab directory."
+  injected_fault:
+    title: "Tier-1-Only Concentration Check Misses 100% 4th-Party Hyperscaler Lock-In"
+    broken_snippet: |
+      # Broken concentration check: only counts unique direct Tier-1 vendor names
+      unique_vendors = {c['vendor'] for c in cif_contracts}
+      is_diversified = len(unique_vendors) >= 3  # Returns True!
+    symptom: "The risk dashboard reports 'Diversified (3 independent vendors)' for SEPA Instant, yet a single `Cloud-Alpha / eu-north-1` outage takes down all three services simultaneously."
+    diagnosis_prompt: "Why does counting unique Tier-1 vendor names hide systemic risk, and what graph calculation exposes it?"
+    fix: "Traverse the RoI supply-chain graph through all declared **sub-contractors (nth-party dependencies)** and compute concentration share per underlying infrastructure provider/region, failing the pre-contract gate whenever a single sub-contractor exceeds the bank's concentration threshold."
+
+practical:
+  title: "DORA Register of Information & Portable Exit Strategy Spec (Nordic Meridian Bank)"
+  brief: "Design Nordic Meridian Bank's **DORA Chapter V Third-Party Risk & Exit Architecture** for `CIF-SEPA-INSTANT`. Define the RoI relational data model (including LEIs and 4th-party sub-contractors), the pre-contract concentration-risk threshold gate, mandatory DORA Article 30 contractual clauses, and an engineered, non-paper exit strategy for migrating a critical workload off a concentrated hyperscaler."
+  constraints:
+    - "All ICT providers must be uniquely keyed by 20-character ISO 17442 LEI."
+    - "Concentration analysis must traverse at least Tier-1 (direct) and Tier-2/4th-party sub-contractors."
+    - "Exit strategy must specify concrete portable technical controls (no 'paper exit plans')."
+  deliverables:
+    - "DORA RoI relational schema (Functions -> Contracts -> Direct Vendors -> Sub-contractors)."
+    - "Pre-contract concentration-risk & Art. 30 compliance gate checklist."
+    - "Engineered 90-day portable exit runbook & annual drill schedule."
+  rubric:
+    - criterion: "Complete DORA RoI data model linking CIFs, LEIs, contracts, data locations, and sub-contractor chains"
+      points: 25
+    - criterion: "Quantitative 4th-party concentration-risk detection stopping hidden single-region/hyperscaler lock-in"
+      points: 25
+    - criterion: "Accurate DORA Article 30 contractual requirements (audit rights, incident aid, sub-contracting, exit assistance)"
+      points: 25
+    - criterion: "Engineered portable exit strategy (open DB/IaC/PKCS#11, tested data export, realistic transition timeline)"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. DORA RoI Relational Model**
+    - `functions(cif_id, criticality, rto_min, rpo_sec)`
+    - `contracts(contract_id, cif_id, vendor_lei, art30_signed, notice_days, exit_plan_id)`
+    - `providers(lei_20char, legal_name, country, is_ctpp)`
+    - `subcontractors(contract_id, tier, sub_lei, cloud_region, service_type)`
+
+    **2. Concentration & Article 30 Pre-Contract Gate**
+    - Before onboarding any CIF vendor, run graph traversal across `subcontractors`: flag **HIGH RISK** if >60% of a CIF's critical dependencies share one underlying cloud provider/region.
+    - Require signed **DORA Art. 30** terms: binding SLAs, unrestricted bank + NCA inspection/audit rights, mandatory incident cooperation, prior notice/veto on critical sub-contractor changes, data return/deletion, and paid transition assistance.
+
+    **3. Engineered Exit Strategy (Anti-'Paper Plan')**
+    - **Portability by design:** Standard PostgreSQL 17 (no proprietary closed-source DB), Terraform/OpenTofu IaC, OCI containers, PKCS#11 HSM interface, and OpenTelemetry/Prometheus observability.
+    - **Verified exit drill:** Annually export a full encrypted ledger + config bundle to an isolated secondary provider/on-prem KVM sandbox, measure actual restore time against the 90-day transition SLA, and archive drill evidence in WORM.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T506-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "DORA RoI Purpose"
+      prompt: "What is the **DORA Register of Information (RoI)** required under Article 28(3)?"
+      options:
+        - "A list of employee birthdays"
+        - "A structured, maintained registry of all contractual arrangements with ICT third-party service providers, highlighting Critical or Important Functions and sub-contractors"
+        - "A Linux firewall table"
+        - "A DNS cache"
+      correct_index: 1
+      explanation: "The RoI gives both the bank and its NCA complete visibility into ICT third-party dependencies."
+    - id: "T506-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "CTPP Meaning"
+      prompt: "In EU DORA Chapter V, what does **CTPP** stand for?"
+      options:
+        - "Core Transaction Processing Protocol"
+        - "Card Tokenization Privacy Policy"
+        - "Critical ICT Third-Party Service Provider — systemic vendors designated by the ESAs for direct oversight"
+        - "Continuous TLS Patching Pipeline"
+      correct_index: 2
+      explanation: "CTPPs (such as major hyperscalers) come under direct ESA Lead Overseer oversight."
+    - id: "T506-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "LEI Standardization"
+      prompt: "Why does the DORA Register of Information standardize vendor identification using **LEIs (Legal Entity Identifiers)** instead of free-text names?"
+      options:
+        - "LEIs are shorter than 3 characters"
+        - "Free-text names are banned in JSON"
+        - "LEIs encrypt contract PDFs"
+        - "Unique 20-character ISO 17442 LEIs allow banks and ESAs to accurately aggregate concentration risk across legal entities without naming ambiguity"
+      correct_index: 3
+      explanation: "Consistent LEIs prevent 'CloudCo Ltd' and 'CloudCo GmbH' from hiding true group concentration."
+    - id: "T506-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Hidden 4th-Party Risk"
+      prompt: "Nordic Meridian Bank uses three different SaaS vendors for SEPA Payments, Fraud, and KYC. All three host exclusively in `Cloud-Alpha / eu-north-1`. What risk exists?"
+      options:
+        - "100% hidden 4th-party concentration risk — a single regional cloud outage halts all three critical capabilities simultaneously"
+        - "Zero risk because there are three direct contracts"
+        - "Only a CSS layout issue"
+        - "PCI DSS scope is automatically zero"
+      correct_index: 0
+      explanation: "Concentration risk must be measured across the full sub-contractor chain, not just Tier-1 contracts."
+    - id: "T506-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Article 30 Audit Rights"
+      prompt: "A SaaS vendor supporting a Critical or Important Function refuses to grant Nordic Meridian Bank or its NCA contractual audit and inspection rights. Can the bank sign under DORA?"
+      options:
+        - "Yes, if the vendor gives a 10% discount"
+        - "No — DORA Article 30 mandates unrestricted audit, inspection, and access rights for CIF contracts"
+        - "Yes, if they send a marketing brochure"
+        - "Only if hosted in memory"
+      correct_index: 1
+      explanation: "DORA Article 30 makes audit/inspection rights mandatory for contracts supporting Critical or Important Functions."
+    - id: "T506-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Paper Exit Plan vs Engineered Exit"
+      prompt: "Why do supervisors reject a 2-page PDF exit plan stating 'We will migrate off Proprietary Cloud DB X in 30 days' with no portable code or test?"
+      options:
+        - "PDFs must be 200 pages"
+        - "30 days is too long"
+        - "Without portable open-standard architecture, tested data-export pipelines, and contractual transition aid, the exit plan is unexecutable under stress"
+        - "Supervisors forbid migrations"
+      correct_index: 2
+      explanation: "DORA expects realistic, periodically tested exit strategies backed by real architectural portability."
+    - id: "T506-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Sub-Contractor Change"
+      prompt: "A Tier-1 KYC vendor silently migrates its database sub-contractor from an EU provider to an unapproved region outside the EEA. Which DORA Article 30 control was missing or breached?"
+      options:
+        - "TLS 1.3 cipher suite"
+        - "SQL BIGINT constraint"
+        - "DPoP proof header"
+        - "Mandatory contractual sub-contracting notification, risk assessment, and approval/termination rights"
+      correct_index: 3
+      explanation: "Article 30 requires strict visibility and governance over sub-contracting chains for CIFs."
+    - id: "T506-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Broken Concentration Script"
+      prompt: "In the injected fault, why did `len({c['vendor'] for c in cif_contracts}) >= 3` falsely report 'Diversified'?"
+      options:
+        - "It counted only direct Tier-1 vendor names and ignored the shared 4th-party `subcontractor` column where 100% concentration existed"
+        - "Python sets do not work on strings"
+        - "3 is less than 2"
+        - "JSON files cannot store lists"
+      correct_index: 0
+      explanation: "Always aggregate concentration across the full supply-chain graph."
+    - id: "T506-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Invalid LEI Entry"
+      prompt: "An automated RoI linter flags `lei: 'VENDOR-123'` before NCA submission. Why?"
+      options:
+        - "LEIs must be lowercase"
+        - "A valid ISO 17442 LEI must be a standardized 20-character alphanumeric code, not an internal nickname"
+        - "LEIs cannot contain numbers"
+        - "The linter is broken"
+      correct_index: 1
+      explanation: "Validating LEI syntax in CI prevents NCA portal rejections."
+    - id: "T506-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-506` offline DORA RoI lab workspace?"
+      options:
+        - "rm -rf /etc/passwd"
+        - "rm -rf /var/lib/postgresql"
+        - "rm -rf /tmp/dora_roi_lab"
+        - "systemctl stop networking"
+      correct_index: 2
+      explanation: "Delete only `/tmp/dora_roi_lab`."
+
+    - id: "T506-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "CIF Definition"
+      prompt: "In EU DORA, what is a **Critical or Important Function (CIF)**?"
+      options:
+        - "Any cafeteria menu app"
+        - "A developer's local IDE"
+        - "A marketing newsletter"
+        - "A function whose disruption would materially impair the bank's financial performance, soundness, or continuity of core banking services"
+      correct_index: 3
+      explanation: "CIFs carry the strictest DORA contractual, concentration, and exit-plan obligations."
+    - id: "T506-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "DORA Chapter V"
+      prompt: "Which chapter of EU DORA (2022/2554) governs ICT Third-Party Risk Management, the Register of Information, and CTPP oversight?"
+      options:
+        - "Chapter V (Articles 28–44)"
+        - "Chapter III (Incidents only)"
+        - "PCI DSS Req. 3"
+        - "RFC 8705"
+      correct_index: 0
+      explanation: "Chapter V establishes the complete third-party risk and CTPP oversight framework."
+    - id: "T506-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Exit Strategy Portability"
+      prompt: "Which architectural choice best supports a realistic DORA exit strategy?"
+      options:
+        - "Hardcoding business logic into a single vendor's proprietary non-exportable database"
+        - "Using open standards (PostgreSQL, OCI containers, Terraform/OpenTofu, PKCS#11) plus tested data-export drills"
+        - "Skipping backups"
+        - "Disabling documentation"
+      correct_index: 1
+      explanation: "Open-standard abstractions make provider exit technically feasible within contractual transition windows."
+    - id: "T506-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Pre-Contract Risk Gate"
+      prompt: "When should Nordic Meridian Bank run its DORA ICT concentration-risk assessment for a new CIF vendor?"
+      options:
+        - "Two years after production launch"
+        - "Never, if the vendor is famous"
+        - "Before signing the contract, as a mandatory procurement and ARB architecture gate"
+        - "Only after an outage"
+      correct_index: 2
+      explanation: "DORA Art. 28–29 requires pre-contractual risk and concentration assessment."
+    - id: "T506-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "ESAs RoI Usage"
+      prompt: "Why do NCAs collect financial entities' Registers of Information and forward data to the ESAs?"
+      options:
+        - "To sell vendor advertisements"
+        - "To replace internal bank firewalls"
+        - "To delete old contracts"
+        - "To identify systemic sector-wide ICT concentration and designate Critical ICT Third-Party Service Providers (CTPPs)"
+      correct_index: 3
+      explanation: "Aggregated RoI data lets European supervisors see cross-bank systemic vendor dependencies."
+    - id: "T506-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Living Registry vs Annual Scramble"
+      prompt: "How should Nordic Meridian Bank keep its DORA Register of Information accurate year-round?"
+      options:
+        - "Automate updates from Procurement + CMDB/IaC in a version-controlled registry with CI validation gates on LEIs and Art. 30 flags"
+        - "Send an annual email asking managers to guess their vendors"
+        - "Store contracts in unindexed paper binders"
+        - "Update it only when audited"
+      correct_index: 0
+      explanation: "Continuous automation eliminates stale entries and last-minute NCA filing panics."
+    - id: "T506-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Transition Assistance Clause"
+      prompt: "Why is a mandatory **transition/exit assistance clause** (DORA Art. 30) critical even if Nordic Meridian Bank uses portable PostgreSQL?"
+      options:
+        - "PostgreSQL cannot export SQL"
+        - "It legally obligates the outgoing vendor to continue supporting service continuity and data handover during the migration window rather than abruptly cutting access"
+        - "It eliminates all cloud costs"
+        - "It replaces mTLS"
+      correct_index: 1
+      explanation: "Legal transition continuity prevents disorderly shutdowns while technical migration executes."
+    - id: "T506-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Untested Exit Flag"
+      prompt: "Your RoI audit flags `Vendor-FraudSaaS` with `exit_tested: False` for `CIF-SEPA-INSTANT`. Required remediation?"
+      options:
+        - "Change the flag to True manually without testing"
+        - "Remove SEPA Instant from the RoI"
+        - "Schedule and execute a documented exit/export drill (verifying fallback rules engine + data export), archive evidence in WORM, then update the flag"
+        - "Ignore it"
+      correct_index: 2
+      explanation: "Exit flags must reflect real, evidenced rehearsal results."
+    - id: "T506-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Data Location Visibility"
+      prompt: "During an NCA review, supervisors ask which countries store Nordic Meridian Bank's backup data for `Vendor-PayGW`. Where must this answer live?"
+      options:
+        - "In an engineer's memory"
+        - "In a deleted Slack channel"
+        - "Nowhere — location doesn't matter"
+        - "Explicitly recorded in the DORA Register of Information (`data_processing_location` / `data_storage_location` fields)"
+      correct_index: 3
+      explanation: "DORA RoI templates explicitly track data processing and storage jurisdictions."
+    - id: "T506-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Multi-Region vs Multi-Vendor"
+      prompt: "If a single cloud provider hosts 100% of a CIF's workloads in one region (`eu-north-1`), what is the first pragmatic step to reduce concentration risk?"
+      options:
+        - "Architect multi-region resilience and open-standard portability (KVM/Terraform/PostgreSQL) so critical workloads can fail over or exit cleanly without vendor lock-in"
+        - "Move everything to one bare-metal laptop"
+        - "Turn off replication"
+        - "Hide the sub-contractor from the RoI"
+      correct_index: 0
+      explanation: "Combining multi-region resilience with open-standard portability reduces both regional outage and lock-in risk."

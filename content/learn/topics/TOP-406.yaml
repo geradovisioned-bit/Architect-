@@ -1,0 +1,451 @@
+schema_version: "1.0"
+id: "TOP-406"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-BROWN"
+module: "EU DORA"
+title: "Blameless Postmortems & DORA Incident Workflow [UNVERIFIED NCA]"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design a **blameless postmortem** practice integrated with an **EU DORA (Regulation (EU) 2022/2554, Chapter III)** ICT incident classification and reporting workflow, separating systemic root-cause learning from punitive blame while preserving audit-grade regulatory evidence."
+  prerequisites:
+    - "Understanding of observability, SLO error budgets, and incident alerting (PH-3)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline DORA incident state machine and timeline lab)."
+  why_bank_cares: "When engineers fear punishment after an outage, they hide near-misses, delay escalation, and sanitize timelines — which destroys both operational resilience and regulatory credibility. Under **EU DORA Chapter III (Articles 17–23)**, Nordic Meridian Bank must classify ICT-related incidents against materiality thresholds, notify its **National Competent Authority (NCA)** on strict timelines `[UNVERIFIED NCA]`, and prove that systemic fixes actually prevented recurrence."
+  concepts:
+    - heading: "1. Blameless postmortems: systems fail, not 'careless humans'"
+      body: "A **blameless postmortem** assumes every engineer acted rationally given the information, tooling, and pressure available at the moment. Instead of concluding *'Operator X ran the wrong command'*, the review asks *'Why did production allow a single unguarded command without a pre-flight check or four-eyes approval?'*. Psychological safety produces honest timelines and durable engineering guardrails."
+    - heading: "2. EU DORA Chapter III incident lifecycle"
+      body: "DORA Articles 17–19 require financial entities to detect, log, classify, and report **major ICT-related incidents**. Classification evaluates materiality criteria such as clients/counterparts affected, transaction value, service downtime duration, geographical spread, data losses, criticality of affected services, and economic impact. Only incidents breaching the RTS materiality thresholds trigger mandatory NCA reporting, while significant cyber threats may be reported voluntarily."
+    - heading: "3. Three-stage regulatory reporting cadence [UNVERIFIED NCA]"
+      body: "Under the EU DORA incident reporting framework (RTS/ITS under Article 20), major incidents follow three structured submissions to the NCA: **(1) Initial notification**, **(2) Intermediate report** (updating status and mitigation), and **(3) Final report** (root cause, actual impact, and remediation). Exact hour/day clocks and national portal schemas vary by RTS revision and local NCA guidance — verify live legal deadlines with Compliance `[UNVERIFIED NCA]`."
+    - heading: "4. Structured timeline & Five Whys without single-cause bias"
+      body: "Complex banking outages almost never have one single root cause; they have **contributing factors** across code, configuration, capacity, and runbooks. Build a UTC-stamped factual timeline first (detection, triage, mitigation, recovery), then trace **Five Whys** along multiple branches so every contributing gap maps to a tracked, owner-assigned corrective action with a due date."
+    - heading: "5. Separating internal learning from NCA regulatory packets"
+      body: "Keep one immutable **evidence log** (UTC timestamps, metric snapshots, hash-chained audit records) that feeds two tailored views: (a) an internal blameless postmortem rich in engineering detail and action items, and (b) a Legal/Compliance-reviewed **DORA NCA report packet** containing verified facts, impact counts, and remediation milestones without speculative commentary."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — SEPA Instant Outage Postmortem & DORA Workflow"
+    scenario: "At 08:12 UTC on a Monday, a misconfigured connection-pool rollout exhausts PostgreSQL connections on Nordic Meridian Bank's SEPA Instant gateway for 47 minutes, affecting 18,400 retail customers."
+    steps:
+      - "Step 1 (Detect & Classify — 08:12–08:25 UTC): Incident Commander declares SEV-1, captures UTC timeline events, and runs the DORA materiality classifier — critical payment service downtime + customer count triggers `MAJOR_ICT_INCIDENT`."
+      - "Step 2 (Mitigate & Initial Notice — 08:25–09:05 UTC): Roll back the pool config to restore service at 08:59 UTC; Compliance approves and dispatches the DORA **Initial Notification** to the NCA within the statutory clock `[UNVERIFIED NCA]`."
+      - "Step 3 (Blameless Postmortem & Intermediate Report — Day 1–3): Engineering runs a blameless review uncovering three systemic gaps (no canary gate, missing `max_connections` headroom alert, and no automated rollback on p99 spike). Compliance sends the **Intermediate Report** with updated customer impact."
+      - "Step 4 (Final Report & Closure — Within final window): All high-priority corrective actions (canary check, PgBouncer pool cap, alert rule) are verified in CI/staging, and the **Final DORA Report** is archived in WORM storage linked to the postmortem ID."
+  diagram_path: "diagrams/top-406-postmortem-dora-incident.svg"
+  diagram_caption: "Figure 1: Integrated DORA Chapter III incident workflow linking UTC detection and materiality classification to parallel NCA reporting stages and blameless postmortem remediation."
+  common_mistakes:
+    - "Writing 'human error — engineer retrained' as the root cause instead of adding technical guardrails, canary checks, or automated validation."
+    - "Waiting until full root-cause analysis finishes before starting DORA materiality classification and NCA initial notification `[UNVERIFIED NCA]`."
+    - "Recording local-timezone or approximate timestamps in the incident timeline, breaking correlation with SIEM and ledger logs."
+    - "Filing corrective actions in a static PDF/Wiki that nobody tracks, allowing the exact same outage to recur six months later."
+    - "Sending unvetted Slack transcripts directly to the NCA instead of a verified, Compliance-reviewed DORA report packet."
+  key_terms:
+    - "TERM-BLAMELESS-POSTMORTEM"
+    - "TERM-DORA"
+    - "TERM-DORA-MAJOR-INCIDENT"
+    - "TERM-FIVE-WHYS"
+    - "TERM-NCA"
+  summary:
+    - "Blameless postmortems focus on systemic defenses (tooling, guardrails, observability) rather than punishing individuals."
+    - "EU DORA Chapter III pairs materiality classification with a 3-stage NCA reporting workflow (Initial, Intermediate, Final) `[UNVERIFIED NCA]`."
+    - "Maintain one UTC-stamped evidence ledger feeding both internal engineering remediation and Compliance-reviewed regulatory filings."
+  sources:
+    - title: "Regulation (EU) 2022/2554 (DORA) — Chapter III: ICT-related incident management, classification and reporting (Articles 17–23)"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+    - title: "Google SRE Book — Postmortem Culture: Learning from Failure"
+      url: "https://sre.google/sre-book/postmortem-culture/"
+      status: "Verified"
+      cost: "Free"
+    - title: "ESAs RTS/ITS on Major ICT-Related Incident Classification & National NCA Reporting Templates/Deadlines"
+      url: "https://www.esma.europa.eu/esmas-activities/digital-finance-and-innovation/digital-operational-resilience-act-dora"
+      status: "[UNVERIFIED]"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python incident-workflow simulator inside `/tmp/dora_incident_lab` that enforces UTC timeline logging, runs DORA materiality classification, validates 3-stage NCA report state transitions, and rejects blame-centric postmortem root causes."
+  time_needed: "45 minutes (build classifier + state machine + postmortem linter + fault fix + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/dora_incident_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `datetime`, `re`, `pathlib`)"
+  isolation_warning: "Runs 100% offline with synthetic incident JSON files in `/tmp/dora_incident_lab` — never contacts external NCA portals or production SIEMs."
+  setup:
+    - "Create `/tmp/dora_incident_lab`."
+  steps:
+    - step: 1
+      title: "Run DORA materiality classifier on synthetic banking incidents"
+      command: |
+        mkdir -p /tmp/dora_incident_lab && python3 - <<'PY'
+        import json, pathlib
+        def classify_incident(inc):
+            # Illustrative materiality rule [UNVERIFIED NCA thresholds — verify live RTS]
+            triggers = []
+            if inc['critical_service'] and inc['downtime_min'] >= 30:
+                triggers.append('critical_service_downtime')
+            if inc['customers_affected'] >= 10000:
+                triggers.append('client_impact_threshold')
+            if inc['data_loss']:
+                triggers.append('data_integrity_loss')
+            return {'id': inc['id'], 'major': len(triggers) >= 2 or inc['data_loss'], 'triggers': triggers}
+
+        samples = [
+            {'id': 'INC-2026-01', 'critical_service': True, 'downtime_min': 47, 'customers_affected': 18400, 'data_loss': False},
+            {'id': 'INC-2026-02', 'critical_service': False, 'downtime_min': 12, 'customers_affected': 120, 'data_loss': False},
+        ]
+        results = [classify_incident(s) for s in samples]
+        pathlib.Path('/tmp/dora_incident_lab/classification.json').write_text(json.dumps(results, indent=2))
+        for r in results:
+            print(r['id'], 'MAJOR=' + str(r['major']), r['triggers'])
+        PY
+      expected_output: "Prints 'INC-2026-01 MAJOR=True [...]' and 'INC-2026-02 MAJOR=False []' and writes classification.json (not yet run on your host)."
+    - step: 2
+      title: "Enforce 3-stage DORA NCA reporting state transitions (Initial -> Intermediate -> Final)"
+      command: |
+        python3 - <<'PY'
+        ALLOWED = {'DETECTED': ['INITIAL_SENT'], 'INITIAL_SENT': ['INTERMEDIATE_SENT'], 'INTERMEDIATE_SENT': ['FINAL_SENT'], 'FINAL_SENT': []}
+        def advance(state, nxt):
+            if nxt not in ALLOWED[state]:
+                raise ValueError(f'Illegal transition {state} -> {nxt}')
+            return nxt
+        s = 'DETECTED'
+        for step in ['INITIAL_SENT', 'INTERMEDIATE_SENT', 'FINAL_SENT']:
+            s = advance(s, step)
+            print('STAGE_OK:', s)
+        try:
+            advance('DETECTED', 'FINAL_SENT')
+        except ValueError as e:
+            print('BLOCKED_SKIP:', e)
+        PY
+      expected_output: "Prints STAGE_OK for INITIAL_SENT, INTERMEDIATE_SENT, FINAL_SENT and BLOCKED_SKIP when skipping stages (not yet run on your host)."
+    - step: 3
+      title: "Lint a postmortem draft for blame phrases and missing systemic action items"
+      command: |
+        python3 - <<'PY'
+        import re
+        BLAME_PATTERNS = [r'\bhuman error\b', r'\bcareless\b', r'\bfailed to pay attention\b', r'\bretrain(ed|ing)? operator\b']
+        def lint_postmortem(doc):
+            issues = []
+            text = doc['root_cause'].lower()
+            for pat in BLAME_PATTERNS:
+                if re.search(pat, text):
+                    issues.append(f'blame_phrase:{pat}')
+            if not doc.get('utc_timeline'):
+                issues.append('missing_utc_timeline')
+            if not any(a.get('owner') and a.get('due_utc') for a in doc.get('actions', [])):
+                issues.append('missing_owned_systemic_action')
+            return issues
+        bad = {'root_cause': 'Human error by careless engineer; retrain operator.', 'utc_timeline': [], 'actions': []}
+        good = {'root_cause': 'Missing connection-pool canary gate and PgBouncer cap alert.', 'utc_timeline': ['2026-12-27T08:12:00Z'], 'actions': [{'owner': 'platform-team', 'due_utc': '2027-01-10'}]}
+        print('BAD_ISSUES:', lint_postmortem(bad))
+        print('GOOD_ISSUES:', lint_postmortem(good))
+        PY
+      expected_output: "Prints non-empty BAD_ISSUES for the blame-focused draft and 'GOOD_ISSUES: []' for the systemic draft (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/dora_incident_lab/classification.json"
+    expected_output: "Confirms /tmp/dora_incident_lab/classification.json exists with valid size (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/dora_incident_lab"
+    note: "Removes only the disposable /tmp/dora_incident_lab directory."
+  injected_fault:
+    title: "Postmortem Blocks NCA Initial Notification Until RCA Completes"
+    broken_snippet: |
+      # Broken incident workflow automation:
+      if incident.is_major and incident.root_cause_verified:
+          submit_nca_initial_notification(incident)
+    symptom: "A major SEPA Instant outage occurs on Monday morning, but because deep root-cause analysis takes 36 hours, the automation never sends the DORA Initial Notification within the statutory window `[UNVERIFIED NCA]`."
+    diagnosis_prompt: "Why must the DORA Initial Notification decouple from root-cause completion, and what fields belong in Initial vs Final?"
+    fix: "Trigger `submit_nca_initial_notification()` immediately upon `incident.is_major` classification (with Compliance approval) using known UTC detection time and preliminary impact; reserve full root cause and verified remediation for the **Final Report**."
+
+practical:
+  title: "Blameless Postmortem & DORA Incident Runbook (Nordic Meridian Bank)"
+  brief: "Design an integrated **Incident-to-Postmortem & DORA Chapter III Reporting Workflow** for Nordic Meridian Bank's Core Payments division. Define the materiality triage gate, the 3-stage NCA reporting workflow (clearly marking national portal deadlines `[UNVERIFIED NCA]`), the blameless postmortem template with multi-branch Five Whys, and the evidence-preservation rule separating internal learning from regulatory packets."
+  constraints:
+    - "All timestamps must be strictly UTC (ISO-8601) and correlated to immutable SIEM/ledger logs."
+    - "Zero punitive blame statements allowed in root-cause sections; every contributing factor must map to a tracked systemic engineering action."
+    - "Explicitly separate the internal engineering postmortem from the Legal/Compliance-approved NCA filing packet."
+  deliverables:
+    - "DORA materiality triage decision table and 3-stage NCA submission workflow."
+    - "Blameless postmortem template (UTC timeline, contributing factors, Five Whys, owned remediation tracker)."
+    - "Evidence chain-of-custody & Compliance sign-off gate."
+  rubric:
+    - criterion: "Accurate DORA Chapter III materiality classification criteria and decoupling of Initial Notice from full RCA"
+      points: 25
+    - criterion: "Clear 3-stage NCA reporting workflow (Initial, Intermediate, Final) with explicit `[UNVERIFIED NCA]` deadline verification note"
+      points: 25
+    - criterion: "Blameless postmortem structure enforcing systemic root causes, UTC timeline, and owner/due-date remediation tracking"
+      points: 25
+    - criterion: "Clean separation of immutable evidence store, internal engineering review, and Compliance-approved NCA packet"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Materiality Triage & Decoupled NCA Clock**
+    - Within 15 minutes of SEV-1/SEV-2 declaration, the Incident Commander evaluates DORA materiality criteria (critical service affected, downtime duration, client/transaction impact, data loss, geographic spread).
+    - If classified `MAJOR_ICT_INCIDENT`, immediately open the **DORA Regulatory Track** in parallel with incident mitigation — **never wait for RCA** to send the Initial Notification.
+
+    **2. Three-Stage NCA Reporting Workflow `[UNVERIFIED NCA]`**
+    - **Stage 1 — Initial Notification:** Sent upon major classification with UTC detection timestamp, affected critical function, and preliminary impact. *(Verify exact statutory hour/day clocks against live ESAs RTS/ITS and national NCA portal rules `[UNVERIFIED NCA]`.)*
+    - **Stage 2 — Intermediate Report:** Updates mitigation progress, revised customer/transaction counts, and recovery timestamp.
+    - **Stage 3 — Final Report:** Delivers confirmed systemic root causes, actual economic/client impact, and verified preventive controls.
+
+    **3. Blameless Postmortem Template**
+    - **UTC Timeline:** Correlated from Prometheus/SIEM/ledger logs (ISO-8601 `Z`).
+    - **Multi-Branch Five Whys:** Focus on missing guardrails (e.g., canary gate, circuit breaker, pool limit), explicitly banning 'human error' as a terminal cause.
+    - **Tracked Actions:** Every P0/P1 remediation gets a Jira ticket, single owner, due date, and CI/staging verification proof.
+
+    **4. Evidence Integrity & Separation**
+    - Archive raw UTC timelines, alerts, and approval signatures in **WORM** storage.
+    - Engineering iterates openly in the internal blameless review; Legal & Compliance assemble and sign off the formal NCA submission strictly from verified facts in the evidence store.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T406-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Blameless Principle"
+      prompt: "What is the core assumption of a blameless postmortem?"
+      options:
+        - "Nobody is ever accountable for completing remediation tasks"
+        - "Engineers acted rationally with the information and tooling available, so reviews must fix systemic gaps"
+        - "Incidents are never logged to avoid embarrassment"
+        - "Only junior engineers attend postmortems"
+      correct_index: 1
+      explanation: "Blameless postmortems target systemic defenses while maintaining strong accountability for completing fixes."
+    - id: "T406-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "DORA Chapter III"
+      prompt: "Which chapter of EU DORA (Regulation (EU) 2022/2554) governs ICT-related incident management, classification, and reporting?"
+      options:
+        - "Chapter III (Articles 17–23)"
+        - "Chapter I (Definitions only)"
+        - "PCI DSS Requirement 12"
+        - "RFC 9449"
+      correct_index: 0
+      explanation: "DORA Chapter III establishes the incident management, classification, and NCA reporting obligations."
+    - id: "T406-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Three-Stage NCA Reporting"
+      prompt: "What are the three mandatory reporting stages for a major ICT-related incident under DORA?"
+      options:
+        - "Draft, Tweet, and Archive"
+        - "Alert, Escalate, and Close"
+        - "Initial notification, Intermediate report, and Final report"
+        - "Quarterly, Semi-annual, and Annual"
+      correct_index: 2
+      explanation: "DORA uses a 3-stage reporting progression: Initial, Intermediate, and Final."
+    - id: "T406-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Human Error Trap"
+      prompt: "A postmortem draft lists the root cause as 'Human error: engineer ran migration script on primary DB; action: retrain engineer.' How should the Enterprise Architect respond?"
+      options:
+        - "Approve it because it is brief"
+        - "Reject the blame-centric cause and require systemic guardrails (e.g., environment prompts, CI-only migrations, four-eyes approval)"
+        - "Fire the engineer and skip the postmortem"
+        - "Delete the database logs"
+      correct_index: 1
+      explanation: "Retraining alone leaves the hazardous system unchanged; durable resilience requires technical guardrails."
+    - id: "T406-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Initial Notice Timing"
+      prompt: "Nordic Meridian Bank suffers a major payment outage. Engineering estimates root-cause analysis will take 48 hours. When should the DORA Initial Notification workflow start?"
+      options:
+        - "Only after the Final Postmortem is signed"
+        - "Next quarter during the audit"
+        - "Only if customers complain on social media"
+        - "Immediately upon major-incident classification, decoupled from full RCA completion"
+      correct_index: 3
+      explanation: "Initial notification reports detection and preliminary impact; waiting for full RCA breaches statutory clocks."
+    - id: "T406-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Timestamp Discipline"
+      prompt: "Engineers in Stockholm, London, and Dublin paste local-time screenshots into a postmortem timeline. What problem does this create?"
+      options:
+        - "It breaks deterministic correlation against UTC SIEM, ledger, and NCA reporting timelines"
+        - "It increases PostgreSQL WAL size"
+        - "It disables TLS 1.3"
+        - "No problem at all"
+      correct_index: 0
+      explanation: "All banking incident timelines must use ISO-8601 UTC (`Z`) timestamps."
+    - id: "T406-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Internal vs NCA Packet"
+      prompt: "Why should Nordic Meridian Bank separate raw internal postmortem brainstorming from the formal NCA submission packet?"
+      options:
+        - "To hide the outage from regulators"
+        - "Because regulators refuse PDFs"
+        - "So engineers can brainstorm openly while Compliance submits verified, factual evidence from the immutable log"
+        - "To avoid recording timestamps"
+      correct_index: 2
+      explanation: "One immutable evidence base supports both psychologically safe engineering learning and accurate regulatory reporting."
+    - id: "T406-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Recurring Outage"
+      prompt: "The exact same connection-pool outage happens twice in four months despite a thorough first postmortem. Most likely process failure?"
+      options:
+        - "The first postmortem was too blameless"
+        - "Corrective actions lacked tracked owners, due dates, and verification gates in CI/production"
+        - "UTC timestamps were used"
+        - "Too many diagrams were drawn"
+      correct_index: 1
+      explanation: "A postmortem without tracked, verified remediation actions is just documentation of future outages."
+    - id: "T406-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "NCA Deadlines"
+      prompt: "Why does this topic tag specific national NCA portal formats and exact hour/day clocks as `[UNVERIFIED NCA]`?"
+      options:
+        - "Because DORA does not apply to banks"
+        - "Because NCA reporting is optional for major incidents"
+        - "Because offline study materials must not guess live RTS/ITS revisions or national portal nuances — always verify with Compliance"
+        - "Because clocks are not used in banking"
+      correct_index: 2
+      explanation: "Regulatory deadlines and portal schemas must be verified against current official ESAs RTS/ITS and national NCA guidance."
+    - id: "T406-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command safely cleans up the `TOP-406` offline lab workspace?"
+      options:
+        - "rm -rf /var/log/audit"
+        - "rm -rf /etc/systemd"
+        - "systemctl stop rsyslog"
+        - "rm -rf /tmp/dora_incident_lab"
+      correct_index: 3
+      explanation: "Only remove the isolated `/tmp/dora_incident_lab` folder."
+
+    - id: "T406-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "NCA Definition"
+      prompt: "In EU DORA, what does the acronym **NCA** stand for?"
+      options:
+        - "National Competent Authority — the national financial supervisor receiving major incident reports"
+        - "Network Control Appliance"
+        - "Node Cluster Architecture"
+        - "Non-Critical Asset"
+      correct_index: 0
+      explanation: "Each EU financial entity reports major ICT incidents to its designated National Competent Authority (NCA)."
+    - id: "T406-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Five Whys"
+      prompt: "How should the **Five Whys** technique be applied in a complex banking outage?"
+      options:
+        - "Stop at the first person who touched the keyboard"
+        - "Trace multiple contributing branches (code, config, monitoring, runbook) rather than forcing one simplistic cause"
+        - "Ask 'Who did it?' five times"
+        - "Skip timelines entirely"
+      correct_index: 1
+      explanation: "Complex systems fail from multiple interacting factors; multi-branch analysis uncovers all systemic gaps."
+    - id: "T406-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Materiality Classification"
+      prompt: "Do ALL minor IT tickets trigger mandatory DORA NCA reporting?"
+      options:
+        - "Yes, every password reset must be reported"
+        - "Only incidents occurring on weekends"
+        - "No — only ICT-related incidents meeting DORA materiality thresholds for a 'major' incident trigger mandatory reporting"
+        - "Only hardware failures"
+      correct_index: 2
+      explanation: "DORA requires classifying incidents against materiality criteria so NCAs receive major incidents, not routine noise."
+    - id: "T406-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Psychological Safety"
+      prompt: "After a punitive postmortem where a developer was publicly reprimanded, near-miss reports drop to zero. What happened?"
+      options:
+        - "Bugs disappeared permanently"
+        - "The system became fault-tolerant"
+        - "DORA compliance improved"
+        - "Fear suppressed reporting, leaving hidden risks undetected until a major outage hits"
+      correct_index: 3
+      explanation: "Punitive cultures silence early warning signals and increase catastrophic outage risk."
+    - id: "T406-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "State Machine Skip"
+      prompt: "An incident tool tries to mark a major incident `FINAL_SENT` directly from `DETECTED` without sending Initial or Intermediate reports. What should the workflow engine do?"
+      options:
+        - "Block the illegal transition and enforce the Initial -> Intermediate -> Final reporting sequence"
+        - "Silently allow it"
+        - "Delete the incident record"
+        - "Downgrade severity to SEV-4"
+      correct_index: 0
+      explanation: "State-machine guardrails prevent accidental non-compliance with staged regulatory reporting."
+    - id: "T406-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "WORM Evidence"
+      prompt: "Why should Nordic Meridian Bank archive final DORA incident packets and UTC timelines in WORM storage?"
+      options:
+        - "To speed up CSS rendering"
+        - "To guarantee tamper-evident auditability during subsequent NCA inspections"
+        - "To bypass encryption"
+        - "To allow silent post-hoc edits"
+      correct_index: 1
+      explanation: "WORM storage proves to supervisors that incident records were not altered after submission."
+    - id: "T406-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Voluntary Cyber Threat"
+      prompt: "Nordic Meridian Bank blocks a sophisticated phishing/API attack before any customer impact occurs. Under DORA, how can this significant cyber threat be handled?"
+      options:
+        - "Ignored completely"
+        - "Published on a public blog with customer names"
+        - "Logged internally and optionally reported to the NCA on a voluntary basis as a significant cyber threat"
+        - "Classified as a database backup"
+      correct_index: 2
+      explanation: "DORA allows voluntary notification of significant cyber threats to strengthen sector-wide defense."
+    - id: "T406-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Missing Owner"
+      prompt: "A postmortem lists five great technical improvements, but none have an assigned team owner or target date. What is the predictable outcome?"
+      options:
+        - "They complete themselves overnight"
+        - "The NCA implements them"
+        - "PgBouncer fixes them automatically"
+        - "They stall in the backlog indefinitely while the vulnerability stays live"
+      correct_index: 3
+      explanation: "Every high-priority postmortem action requires an explicit owner, due date, and closure verification."
+    - id: "T406-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Broken Automation Gate"
+      prompt: "In the injected fault, why did checking `incident.root_cause_verified` before `submit_nca_initial_notification()` cause a compliance breach?"
+      options:
+        - "Initial notification is time-bound to detection/classification, long before full root-cause verification completes"
+        - "Python does not support boolean `and`"
+        - "Initial notification requires a SQL join"
+        - "Final reports are sent before detection"
+      correct_index: 0
+      explanation: "Decouple time-critical Initial Notifications from deep root-cause analysis."
+    - id: "T406-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Canary Guardrail"
+      prompt: "Following a bad connection-pool rollout, which corrective action best prevents recurrence?"
+      options:
+        - "Asking engineers to be more careful"
+        - "Adding automated canary rollout checks with instant rollback on connection-pool saturation or p99 latency spikes"
+        - "Removing all alerts"
+        - "Disabling staging environments"
+      correct_index: 1
+      explanation: "Automated canary gates and saturation circuit breakers neutralize human rollout mistakes."

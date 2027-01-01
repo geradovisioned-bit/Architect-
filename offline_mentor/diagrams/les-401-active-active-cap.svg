@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="l401-title l401-desc">
+  <title id="l401-title">Active-Active vs Active-Passive Topologies and CAP Trade-Offs</title>
+  <desc id="l401-desc">Left panel shows naive multi-master Active-Active causing a double-spend during a network partition. Right panel shows Cell-Based Active-Active with Stockholm, Helsinki, and an Oslo witness enforcing CP quorum and RPO 0 per cell.</desc>
+  <defs>
+    <marker id="arr401-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr401-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Multi-Site Topologies &amp; CAP: Stopping Partition Double-Spend</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Core ledgers must choose CP during a partition. Use Cell-Based Active-Active + 3rd-site witness to stay active safely.</text>
+
+  <!-- Left panel: Naive AP Multi-Master -->
+  <rect x="24" y="70" width="376" height="210" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="212" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#991b1b">Anti-Pattern: Naive Multi-Master Active-Active (AP)</text>
+
+  <rect x="42" y="110" width="132" height="72" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="108" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#0f172a">DC-A (Stockholm)</text>
+  <text x="108" y="143" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#334155">Bal: EUR 1,000</text>
+  <text x="108" y="158" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" font-weight="bold" fill="#991b1b">Withdraw: -800 OK</text>
+  <text x="108" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">Writes allowed!</text>
+
+  <line x1="174" y1="146" x2="246" y2="146" stroke="#b91c1c" stroke-width="2" stroke-dasharray="4,3"/>
+  <text x="210" y="136" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" font-weight="bold" fill="#991b1b">X FIBER CUT</text>
+  <text x="210" y="162" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">Partition (P)</text>
+
+  <rect x="248" y="110" width="132" height="72" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="314" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#0f172a">DC-B (Helsinki)</text>
+  <text x="314" y="143" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#334155">Bal: EUR 1,000</text>
+  <text x="314" y="158" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" font-weight="bold" fill="#991b1b">Withdraw: -800 OK</text>
+  <text x="314" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">Writes allowed!</text>
+
+  <rect x="42" y="198" width="338" height="66" rx="4" fill="#ffffff" stroke="#fca5a5"/>
+  <text x="211" y="216" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#991b1b">Result: EUR 1,600 Dispensed on EUR 1,000 Balance</text>
+  <text x="211" y="233" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#7f1d1d">Split-brain double-spend! Ledger forks permanently</text>
+  <text x="211" y="248" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#7f1d1d">and breaches BCBS 239 accuracy &amp; DORA integrity.</text>
+
+  <!-- Right panel: Cell-Based Active-Active (CP per cell) -->
+  <rect x="420" y="70" width="376" height="210" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="608" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#047857">Banking Standard: Cell-Based Active-Active (CP)</text>
+
+  <rect x="438" y="106" width="154" height="76" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="515" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.0" font-weight="bold" fill="#0f172a">DC-A (Stockholm)</text>
+  <text x="515" y="138" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" font-weight="bold" fill="#047857">Cell-SE: PRIMARY</text>
+  <text x="515" y="153" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#475569">Cell-FI: Sync Standby</text>
+  <text x="515" y="168" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#065f46">12 ms RTT sync WAL</text>
+
+  <rect x="624" y="106" width="154" height="76" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="701" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.0" font-weight="bold" fill="#0f172a">DC-B (Helsinki)</text>
+  <text x="701" y="138" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" font-weight="bold" fill="#047857">Cell-FI: PRIMARY</text>
+  <text x="701" y="153" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#475569">Cell-SE: Sync Standby</text>
+  <text x="701" y="168" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#065f46">Both DCs serve live load</text>
+
+  <line x1="592" y1="144" x2="624" y2="144" stroke="#047857" stroke-width="1.8" marker-end="url(#arr401-grn)"/>
+
+  <rect x="526" y="198" width="164" height="34" rx="4" fill="#eef4fa" stroke="#0b3b66"/>
+  <text x="608" y="213" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="#0b3b66">DC-C (Oslo Witness)</text>
+  <text x="608" y="226" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#334155">2-of-3 Raft quorum voter</text>
+
+  <line x1="515" y1="182" x2="555" y2="198" stroke="#0b3b66" stroke-width="1.4"/>
+  <line x1="701" y1="182" x2="661" y2="198" stroke="#0b3b66" stroke-width="1.4"/>
+
+  <rect x="438" y="242" width="340" height="28" rx="4" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="608" y="259" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" font-weight="bold" fill="#047857">1 authoritative primary per account -&gt; RPO = 0, zero double-spend</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Rule of thumb: Active-Active for stateless APIs; Cell-Based CP + 3rd-site witness for core ledgers; AP only for read caches.</text>
+</svg>

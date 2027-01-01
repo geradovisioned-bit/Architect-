@@ -1,783 +1,1283 @@
 schema_version: "1.0"
-version: "1.8.0"
+version: 2.0.0
 terms:
-  - id: "TERM-ACID"
-    term: "ACID"
+  - id: TERM-ACID
+    term: ACID
     short_definition: "Four rules that keep database changes safe: Atomicity (all or nothing), Consistency (rules hold), Isolation (parallel work stays separate), and Durability (saved changes survive crashes)."
-    example: "A transfer uses ACID so the debit and credit both save, or neither saves."
-    first_topic: "LES-101"
-  - id: "TERM-APPEND-ONLY"
-    term: "Append-only table"
-    short_definition: "A table where software can only insert new rows and cannot edit or delete old rows."
-    example: "Instead of editing a wrong payment, the bank inserts a reversal row."
-    first_topic: "LES-101"
-  - id: "TERM-BCBS-239"
-    term: "BCBS 239"
-    short_definition: "Basel Committee principles for accurate, complete, timely, and traceable risk data reporting in banks."
-    example: "Every balance report should trace back to immutable ledger postings."
-    first_topic: "LES-101"
-  - id: "TERM-BIGINT"
-    term: "BIGINT"
-    short_definition: "A 64-bit whole-number column type in PostgreSQL with no rounding errors."
-    example: "Store EUR 12.50 as 1250 cents in a BIGINT column."
-    first_topic: "LES-101"
-  - id: "TERM-COMPENSATING-ENTRY"
-    term: "Compensating entry"
-    short_definition: "A new reversing journal entry that cancels a mistaken posting while keeping the full history."
-    example: "If Account B received +10000 cents by error, post -10000 cents back with a reason."
-    first_topic: "LES-101"
-  - id: "TERM-DEFERRED-TRIGGER"
-    term: "Deferred constraint trigger"
-    short_definition: "A database check that waits until transaction COMMIT instead of running after each single row insert."
-    example: "It lets you insert the debit row first and the credit row second, then checks that the total is zero."
-    first_topic: "LES-101"
-  - id: "TERM-DOUBLE-ENTRY"
-    term: "Double-entry ledger"
-    short_definition: "An accounting method where every money movement writes matching Debit and Credit lines whose net sum is zero."
-    example: "Moving EUR 500 writes one debit (+50000 cents) and one credit (-50000 cents)."
-    first_topic: "LES-101"
-  - id: "TERM-IEEE-754"
-    term: "IEEE-754 floating point"
-    short_definition: "The binary number format behind FLOAT, REAL, and DOUBLE PRECISION that cannot store decimal cents like 0.10 exactly."
-    example: "In floating point, 0.1 + 0.2 can produce 0.30000000000000004."
-    first_topic: "LES-101"
-  - id: "TERM-JOURNAL-ENTRY"
-    term: "Journal entry"
-    short_definition: "The header row for one financial event that groups two or more posting lines together."
-    example: "One journal entry carries a unique reference like PAY-2026-0001."
-    first_topic: "LES-101"
-  - id: "TERM-KVM"
-    term: "KVM (Kernel-based Virtual Machine)"
-    short_definition: "Built-in Linux virtualization used to run isolated lab virtual machines without changing the host OS."
-    example: "Run PostgreSQL lab scripts inside KVM guest ea-lab-pg01, never on your host."
-    first_topic: "LES-101"
-  - id: "TERM-MINOR-UNITS"
-    term: "Minor units"
-    short_definition: "The smallest whole unit of a currency, such as cents for EUR or pence for GBP."
-    example: "EUR 19.99 is stored as 1999 in minor units."
-    first_topic: "LES-101"
-  - id: "TERM-MVCC"
-    term: "MVCC (Multi-Version Concurrency Control)"
-    short_definition: "PostgreSQL's method of keeping row versions so readers do not block writers and writers do not block readers."
-    example: "Two users reading balances at once see a consistent snapshot."
-    first_topic: "LES-101"
-  - id: "TERM-SERIALIZABLE"
-    term: "SERIALIZABLE isolation"
-    short_definition: "The strictest SQL transaction mode. It makes parallel transactions act as if they ran one after another."
-    example: "Prevents two simultaneous withdrawals from both passing a balance check."
-    first_topic: "LES-101"
-  - id: "TERM-UUID"
-    term: "UUID"
-    short_definition: "A 128-bit unique identifier generated so different systems rarely collide on IDs."
-    example: "Each account and journal entry gets a UUID primary key."
-    first_topic: "LES-101"
-  - id: "TERM-WRITE-SKEW"
-    term: "Write skew"
-    short_definition: "A race condition where two transactions read the same data, make separate checks that both pass, and save conflicting changes."
-    example: "Two transfers both see EUR 100 available and each withdraws EUR 80."
-    first_topic: "LES-101"
-  # LES-102 terms
-  - id: "TERM-AT-LEAST-ONCE"
-    term: "At-least-once delivery"
-    short_definition: "A messaging rule that retries sending until confirmed, meaning the receiver may occasionally see the same message twice."
-    example: "If a worker crashes before marking SENT, it sends the same pacs.008 payment again."
-    first_topic: "LES-102"
-  - id: "TERM-DUAL-WRITE"
-    term: "Dual write"
-    short_definition: "Writing to a database and a separate message broker in two non-atomic steps where one can succeed while the other fails."
-    example: "Debiting PostgreSQL and then crashing before publishing to Kafka leaves the bank out of sync."
-    first_topic: "LES-102"
-  - id: "TERM-IDEMPOTENCY-KEY"
-    term: "Idempotency key"
-    short_definition: "A unique client-chosen ID attached to a request so retries execute the business action only once."
-    example: "Retrying POST /transfers with key 'pay-9001' returns the original receipt instead of debiting twice."
-    first_topic: "LES-102"
-  - id: "TERM-OUTBOX-PATTERN"
-    term: "Transactional outbox pattern"
-    short_definition: "Storing outgoing events in an outbox table inside the same database transaction as business rows, then relaying them asynchronously."
-    example: "Commit ledger_postings and payment_outbox together in one ACID transaction."
-    first_topic: "LES-102"
-  - id: "TERM-PACS-008"
-    term: "pacs.008 (ISO 20022)"
-    short_definition: "The standard ISO 20022 XML/message format used to send customer credit transfer instructions between banks."
-    example: "The outbox relay emits a pacs.008 message to initiate an EUR 250 transfer."
-    first_topic: "LES-102"
-  - id: "TERM-PAYLOAD-HASH"
-    term: "Payload hash (SHA-256)"
-    short_definition: "A fixed 64-character hex fingerprint of the canonical request body used to verify a retried idempotency key carries the exact same payment."
-    example: "Same key + different SHA-256 hash triggers HTTP 409 Conflict instead of silent replay."
-    first_topic: "LES-102"
-  - id: "TERM-SKIP-LOCKED"
-    term: "FOR UPDATE SKIP LOCKED"
-    short_definition: "A PostgreSQL locking clause that lets parallel workers grab unlocked pending rows and skip rows already claimed by another worker."
-    example: "Two outbox relay workers process different batches concurrently with zero duplicates."
-    first_topic: "LES-102"
-  - id: "TERM-SQLSTATE-23505"
-    term: "SQLSTATE 23505"
-    short_definition: "PostgreSQL's standard error code for unique_violation when a duplicate key hits a UNIQUE constraint."
-    example: "Inserting a second payment_outbox row with key 'pay-9001' raises 23505."
-    first_topic: "LES-102"
-  # LES-103 terms
-  - id: "TERM-CDE"
-    term: "CDE (Cardholder Data Environment)"
-    short_definition: "The isolated network zone holding systems that store, process, or transmit payment card data."
-    example: "Strict firewalls block the DMZ from reaching CDE databases directly."
-    first_topic: "LES-103"
-  - id: "TERM-CONNTRACK"
-    term: "conntrack (Connection Tracking)"
-    short_definition: "Linux kernel tracking of open network sessions so firewalls can allow valid reply packets automatically."
-    example: "Adding ct state established,related accept permits reply traffic for allowed ports."
-    first_topic: "LES-103"
-  - id: "TERM-DMZ"
-    term: "DMZ (Demilitarized Zone)"
-    short_definition: "The lowest-trust perimeter network zone that faces external clients and buffers internal banking systems."
-    example: "Public API gateways live in meridian-dmz and forward only approved calls to Payments."
-    first_topic: "LES-103"
-  - id: "TERM-DORA"
-    term: "DORA (Digital Operational Resilience Act)"
-    short_definition: "EU Regulation (EU) 2022/2554 requiring financial firms to test ICT resilience, contain incidents, and manage third-party risk."
-    example: "Segmented zones and tested DR failover drills support DORA compliance."
-    first_topic: "LES-103"
-  - id: "TERM-IP-NETNS"
-    term: "ip netns (Network Namespace)"
-    short_definition: "A Linux feature giving a process its own isolated interfaces, routes, and firewall tables."
-    example: "Run meridian-rtr firewall rules inside ip netns exec meridian-rtr so the host stays untouched."
-    first_topic: "LES-103"
-  - id: "TERM-NFTABLES"
-    term: "nftables"
-    short_definition: "The modern Linux kernel packet-filtering firewall framework replacing legacy iptables."
-    example: "Configure chain forward with policy drop inside meridian-rtr."
-    first_topic: "LES-103"
-  - id: "TERM-PCI-DSS"
-    term: "PCI DSS v4.0.1"
-    short_definition: "The Payment Card Industry Data Security Standard governing how organizations protect payment card data and segment networks."
-    example: "Zone segmentation shrinks PCI DSS audit scope and limits blast radius."
-    first_topic: "LES-103"
-  - id: "TERM-VETH"
-    term: "veth pair (Virtual Ethernet)"
-    short_definition: "A virtual network cable with two connected ends used to link two Linux network namespaces."
-    example: "Connect meridian-dmz to meridian-rtr with a veth pair."
-    first_topic: "LES-103"
-  # TOP-104 terms
-  - id: "TERM-DIRTY-READ"
-    term: "Dirty read"
-    short_definition: "Reading another transaction's uncommitted data that might later roll back. PostgreSQL never allows dirty reads."
-    example: "Even under READ UNCOMMITTED, PostgreSQL reads only committed rows."
-    first_topic: "TOP-104"
-  - id: "TERM-READ-COMMITTED"
-    term: "READ COMMITTED"
-    short_definition: "PostgreSQL's default isolation level where each SQL statement sees a fresh snapshot of committed data."
-    example: "Two SELECT statements inside one READ COMMITTED transaction can see different committed balances."
-    first_topic: "TOP-104"
-  - id: "TERM-REPEATABLE-READ"
-    term: "REPEATABLE READ"
-    short_definition: "A PostgreSQL isolation level that gives the entire transaction one fixed snapshot from its first query."
-    example: "Repeatable reads stay consistent, yet disjoint inserts can still cause write skew."
-    first_topic: "TOP-104"
-  - id: "TERM-SIREAD-LOCK"
-    term: "SIReadLock"
-    short_definition: "A lightweight non-blocking tracking lock PostgreSQL uses under SERIALIZABLE to detect conflicting read-write cycles."
-    example: "Two transactions reading the same account balance both record SIReadLock markers."
-    first_topic: "TOP-104"
-  - id: "TERM-SNAPSHOT-ISOLATION"
-    term: "Snapshot isolation"
-    short_definition: "A concurrency model where every transaction reads a consistent point-in-time snapshot without blocking writers."
-    example: "PostgreSQL's REPEATABLE READ uses snapshot isolation, which catches same-row updates but not write skew."
-    first_topic: "TOP-104"
-  - id: "TERM-SQLSTATE-40001"
-    term: "SQLSTATE 40001"
-    short_definition: "PostgreSQL's serialization_failure error telling the client to abort and safely retry the entire transaction from BEGIN."
-    example: "The second concurrent withdrawal under SERIALIZABLE receives 40001 and retries."
-    first_topic: "TOP-104"
-  - id: "TERM-SSI"
-    term: "SSI (Serializable Snapshot Isolation)"
-    short_definition: "PostgreSQL's algorithm that enforces true SERIALIZABLE behavior on top of MVCC snapshots by tracking dependencies and aborting cycles."
-    example: "SSI blocks write skew without locking out concurrent readers."
-    first_topic: "TOP-104"
-  # TOP-105 terms
-  - id: "TERM-BTREE"
-    term: "B-tree index"
-    short_definition: "PostgreSQL's default sorted tree index supporting fast equality checks, range scans, and ORDER BY queries."
-    example: "Index (account_id, created_at DESC) serves customer statement pages quickly."
-    first_topic: "TOP-105"
-  - id: "TERM-DEADLOCK"
-    term: "Deadlock"
-    short_definition: "A permanent stall where two transactions each hold a lock the other needs, forcing PostgreSQL to abort one."
-    example: "TX-1 locks A waiting for B while TX-2 locks B waiting for A."
-    first_topic: "TOP-105"
-  - id: "TERM-EXPLAIN-ANALYZE"
-    term: "EXPLAIN ANALYZE"
-    short_definition: "A PostgreSQL command that runs a query and prints the real execution plan, row counts, and timings."
-    example: "Confirm a Seq Scan switched to an Index Scan after adding your index."
-    first_topic: "TOP-105"
-  - id: "TERM-HOT-ROW"
-    term: "Hot row"
-    short_definition: "A single database row updated or locked by many concurrent transactions, causing queues and retries."
-    example: "One central fee account receiving 500 TPS becomes a hot row; shard into buckets to spread load."
-    first_topic: "TOP-105"
-  - id: "TERM-INDEX-SCAN"
-    term: "Index scan"
-    short_definition: "Reading only matching rows via an index instead of scanning every page of a table."
-    example: "Finding 20 recent postings for account 42 out of 10 million rows takes milliseconds."
-    first_topic: "TOP-105"
-  - id: "TERM-PARTIAL-INDEX"
-    term: "Partial index"
-    short_definition: "An index covering only rows that match a WHERE condition, keeping it small and fast for active queues."
-    example: "CREATE INDEX ... ON payment_outbox (created_at) WHERE status = 'PENDING'."
-    first_topic: "TOP-105"
-  - id: "TERM-SQLSTATE-40P01"
-    term: "SQLSTATE 40P01"
-    short_definition: "PostgreSQL's deadlock_detected error code emitted when a deadlock victim transaction is aborted."
-    example: "Prevent 40P01 by sorting account IDs before running SELECT ... FOR UPDATE."
-    first_topic: "TOP-105"
-  # TOP-106 terms
-  - id: "TERM-CAMT-053"
-    term: "camt.053 (ISO 20022)"
-    short_definition: "The ISO 20022 end-of-day bank-to-customer statement carrying opening balance (OPBD), entries, and closing balance (CLBD)."
-    example: "Finance jobs reconcile ledger_postings against camt.053 every morning."
-    first_topic: "TOP-106"
-  - id: "TERM-END-TO-END-ID"
-    term: "EndToEndId"
-    short_definition: "A sender-assigned payment reference passed unchanged from initiation through settlement and statement reporting."
-    example: "INV-2026-4410 ties pacs.008, pacs.002, and camt.053 together."
-    first_topic: "TOP-106"
-  - id: "TERM-ISO-20022"
-    term: "ISO 20022"
-    short_definition: "The global financial messaging standard defining structured XML messages such as pacs.008, pacs.002, and camt.053."
-    example: "Replaces legacy truncated free-text lines with strict named XML fields."
-    first_topic: "TOP-106"
-  - id: "TERM-PACS-002"
-    term: "pacs.002 (ISO 20022)"
-    short_definition: "The ISO 20022 Payment Status Report replying with acceptance (ACSC) or rejection (RJCT) and reason codes."
-    example: "Wait for pacs.002 ACSC before treating an outgoing transfer as settled."
-    first_topic: "TOP-106"
-  - id: "TERM-UETR"
-    term: "UETR (Unique End-to-End Transaction Reference)"
-    short_definition: "A UUID tracking identifier assigned to a payment so banks can trace it across intermediaries."
-    example: "Ops searches logs and rails by UETR when investigating a delayed payment."
-    first_topic: "TOP-106"
-  - id: "TERM-XSD"
-    term: "XSD (XML Schema Definition)"
-    short_definition: "A formal schema file specifying which XML tags, attributes, data types, and structures are valid."
-    example: "Reject malformed pacs.008 XML failing XSD validation before booking."
-    first_topic: "TOP-106"
-  # TOP-107 terms
-  - id: "TERM-CLEARING"
-    term: "Clearing"
-    short_definition: "Checking payment instructions and calculating exactly what each bank owes before real cash moves."
-    example: "Netting Bank A and Bank B orders at cut-off calculates an EUR 80 net obligation."
-    first_topic: "TOP-107"
-  - id: "TERM-CUT-OFF-WINDOW"
-    term: "Cut-off window"
-    short_definition: "The strict deadline separating payments entering today's settlement cycle from those rolling to the next business day."
-    example: "Orders before 16:00:00 UTC get value date T+0; orders at 16:00:00 or later get T+1."
-    first_topic: "TOP-107"
-  - id: "TERM-DNS"
-    term: "DNS (Deferred Net Settlement)"
-    short_definition: "A batch clearing model that offsets opposing payments over a window and settles only the net difference."
-    example: "Reduces intraday cash needed compared to settling every transfer gross."
-    first_topic: "TOP-107"
-  - id: "TERM-NOSTRO-VOSTRO"
-    term: "Nostro / Vostro accounts"
+    example: A transfer uses ACID so the debit and credit both save, or neither saves.
+    first_topic: LES-101
+  - id: TERM-APPEND-ONLY
+    term: Append-only table
+    short_definition: A table where software can only insert new rows and cannot edit or delete old rows.
+    example: Instead of editing a wrong payment, the bank inserts a reversal row.
+    first_topic: LES-101
+  - id: TERM-BCBS-239
+    term: BCBS 239
+    short_definition: Basel Committee principles for accurate, complete, timely, and traceable risk data reporting in banks.
+    example: Every balance report should trace back to immutable ledger postings.
+    first_topic: LES-101
+  - id: TERM-BIGINT
+    term: BIGINT
+    short_definition: A 64-bit whole-number column type in PostgreSQL with no rounding errors.
+    example: Store EUR 12.50 as 1250 cents in a BIGINT column.
+    first_topic: LES-101
+  - id: TERM-COMPENSATING-ENTRY
+    term: Compensating entry
+    short_definition: A new reversing journal entry that cancels a mistaken posting while keeping the full history.
+    example: If Account B received +10000 cents by error, post -10000 cents back with a reason.
+    first_topic: LES-101
+  - id: TERM-DEFERRED-TRIGGER
+    term: Deferred constraint trigger
+    short_definition: A database check that waits until transaction COMMIT instead of running after each single row insert.
+    example: It lets you insert the debit row first and the credit row second, then checks that the total is zero.
+    first_topic: LES-101
+  - id: TERM-DOUBLE-ENTRY
+    term: Double-entry ledger
+    short_definition: An accounting method where every money movement writes matching Debit and Credit lines whose net sum is zero.
+    example: Moving EUR 500 writes one debit (+50000 cents) and one credit (-50000 cents).
+    first_topic: LES-101
+  - id: TERM-IEEE-754
+    term: IEEE-754 floating point
+    short_definition: The binary number format behind FLOAT, REAL, and DOUBLE PRECISION that cannot store decimal cents like 0.10 exactly.
+    example: In floating point, 0.1 + 0.2 can produce 0.30000000000000004.
+    first_topic: LES-101
+  - id: TERM-JOURNAL-ENTRY
+    term: Journal entry
+    short_definition: The header row for one financial event that groups two or more posting lines together.
+    example: One journal entry carries a unique reference like PAY-2026-0001.
+    first_topic: LES-101
+  - id: TERM-KVM
+    term: KVM (Kernel-based Virtual Machine)
+    short_definition: Built-in Linux virtualization used to run isolated lab virtual machines without changing the host OS.
+    example: Run PostgreSQL lab scripts inside KVM guest ea-lab-pg01, never on your host.
+    first_topic: LES-101
+  - id: TERM-MINOR-UNITS
+    term: Minor units
+    short_definition: The smallest whole unit of a currency, such as cents for EUR or pence for GBP.
+    example: EUR 19.99 is stored as 1999 in minor units.
+    first_topic: LES-101
+  - id: TERM-MVCC
+    term: MVCC (Multi-Version Concurrency Control)
+    short_definition: PostgreSQL's method of keeping row versions so readers do not block writers and writers do not block readers.
+    example: Two users reading balances at once see a consistent snapshot.
+    first_topic: LES-101
+  - id: TERM-SERIALIZABLE
+    term: SERIALIZABLE isolation
+    short_definition: The strictest SQL transaction mode. It makes parallel transactions act as if they ran one after another.
+    example: Prevents two simultaneous withdrawals from both passing a balance check.
+    first_topic: LES-101
+  - id: TERM-UUID
+    term: UUID
+    short_definition: A 128-bit unique identifier generated so different systems rarely collide on IDs.
+    example: Each account and journal entry gets a UUID primary key.
+    first_topic: LES-101
+  - id: TERM-WRITE-SKEW
+    term: Write skew
+    short_definition: A race condition where two transactions read the same data, make separate checks that both pass, and save conflicting changes.
+    example: Two transfers both see EUR 100 available and each withdraws EUR 80.
+    first_topic: LES-101
+  - id: TERM-AT-LEAST-ONCE
+    term: At-least-once delivery
+    short_definition: A messaging rule that retries sending until confirmed, meaning the receiver may occasionally see the same message twice.
+    example: If a worker crashes before marking SENT, it sends the same pacs.008 payment again.
+    first_topic: LES-102
+  - id: TERM-DUAL-WRITE
+    term: Dual write
+    short_definition: Writing to a database and a separate message broker in two non-atomic steps where one can succeed while the other fails.
+    example: Debiting PostgreSQL and then crashing before publishing to Kafka leaves the bank out of sync.
+    first_topic: LES-102
+  - id: TERM-IDEMPOTENCY-KEY
+    term: Idempotency key
+    short_definition: A unique client-chosen ID attached to a request so retries execute the business action only once.
+    example: Retrying POST /transfers with key 'pay-9001' returns the original receipt instead of debiting twice.
+    first_topic: LES-102
+  - id: TERM-OUTBOX-PATTERN
+    term: Transactional outbox pattern
+    short_definition: Storing outgoing events in an outbox table inside the same database transaction as business rows, then relaying them asynchronously.
+    example: Commit ledger_postings and payment_outbox together in one ACID transaction.
+    first_topic: LES-102
+  - id: TERM-PACS-008
+    term: pacs.008 (ISO 20022)
+    short_definition: The standard ISO 20022 XML/message format used to send customer credit transfer instructions between banks.
+    example: The outbox relay emits a pacs.008 message to initiate an EUR 250 transfer.
+    first_topic: LES-102
+  - id: TERM-PAYLOAD-HASH
+    term: Payload hash (SHA-256)
+    short_definition: A fixed 64-character hex fingerprint of the canonical request body used to verify a retried idempotency key carries the exact same payment.
+    example: Same key + different SHA-256 hash triggers HTTP 409 Conflict instead of silent replay.
+    first_topic: LES-102
+  - id: TERM-SKIP-LOCKED
+    term: FOR UPDATE SKIP LOCKED
+    short_definition: A PostgreSQL locking clause that lets parallel workers grab unlocked pending rows and skip rows already claimed by another worker.
+    example: Two outbox relay workers process different batches concurrently with zero duplicates.
+    first_topic: LES-102
+  - id: TERM-SQLSTATE-23505
+    term: SQLSTATE 23505
+    short_definition: PostgreSQL's standard error code for unique_violation when a duplicate key hits a UNIQUE constraint.
+    example: Inserting a second payment_outbox row with key 'pay-9001' raises 23505.
+    first_topic: LES-102
+  - id: TERM-CDE
+    term: CDE (Cardholder Data Environment)
+    short_definition: The isolated network zone holding systems that store, process, or transmit payment card data.
+    example: Strict firewalls block the DMZ from reaching CDE databases directly.
+    first_topic: LES-103
+  - id: TERM-CONNTRACK
+    term: conntrack (Connection Tracking)
+    short_definition: Linux kernel tracking of open network sessions so firewalls can allow valid reply packets automatically.
+    example: Adding ct state established,related accept permits reply traffic for allowed ports.
+    first_topic: LES-103
+  - id: TERM-DMZ
+    term: DMZ (Demilitarized Zone)
+    short_definition: The lowest-trust perimeter network zone that faces external clients and buffers internal banking systems.
+    example: Public API gateways live in meridian-dmz and forward only approved calls to Payments.
+    first_topic: LES-103
+  - id: TERM-DORA
+    term: DORA (Digital Operational Resilience Act)
+    short_definition: EU Regulation (EU) 2022/2554 requiring financial firms to test ICT resilience, contain incidents, and manage third-party risk.
+    example: Segmented zones and tested DR failover drills support DORA compliance.
+    first_topic: LES-103
+  - id: TERM-IP-NETNS
+    term: ip netns (Network Namespace)
+    short_definition: A Linux feature giving a process its own isolated interfaces, routes, and firewall tables.
+    example: Run meridian-rtr firewall rules inside ip netns exec meridian-rtr so the host stays untouched.
+    first_topic: LES-103
+  - id: TERM-NFTABLES
+    term: nftables
+    short_definition: The modern Linux kernel packet-filtering firewall framework replacing legacy iptables.
+    example: Configure chain forward with policy drop inside meridian-rtr.
+    first_topic: LES-103
+  - id: TERM-PCI-DSS
+    term: PCI DSS v4.0.1
+    short_definition: The Payment Card Industry Data Security Standard governing how organizations protect payment card data and segment networks.
+    example: Zone segmentation shrinks PCI DSS audit scope and limits blast radius.
+    first_topic: LES-103
+  - id: TERM-VETH
+    term: veth pair (Virtual Ethernet)
+    short_definition: A virtual network cable with two connected ends used to link two Linux network namespaces.
+    example: Connect meridian-dmz to meridian-rtr with a veth pair.
+    first_topic: LES-103
+  - id: TERM-DIRTY-READ
+    term: Dirty read
+    short_definition: Reading another transaction's uncommitted data that might later roll back. PostgreSQL never allows dirty reads.
+    example: Even under READ UNCOMMITTED, PostgreSQL reads only committed rows.
+    first_topic: TOP-104
+  - id: TERM-READ-COMMITTED
+    term: READ COMMITTED
+    short_definition: PostgreSQL's default isolation level where each SQL statement sees a fresh snapshot of committed data.
+    example: Two SELECT statements inside one READ COMMITTED transaction can see different committed balances.
+    first_topic: TOP-104
+  - id: TERM-REPEATABLE-READ
+    term: REPEATABLE READ
+    short_definition: A PostgreSQL isolation level that gives the entire transaction one fixed snapshot from its first query.
+    example: Repeatable reads stay consistent, yet disjoint inserts can still cause write skew.
+    first_topic: TOP-104
+  - id: TERM-SIREAD-LOCK
+    term: SIReadLock
+    short_definition: A lightweight non-blocking tracking lock PostgreSQL uses under SERIALIZABLE to detect conflicting read-write cycles.
+    example: Two transactions reading the same account balance both record SIReadLock markers.
+    first_topic: TOP-104
+  - id: TERM-SNAPSHOT-ISOLATION
+    term: Snapshot isolation
+    short_definition: A concurrency model where every transaction reads a consistent point-in-time snapshot without blocking writers.
+    example: PostgreSQL's REPEATABLE READ uses snapshot isolation, which catches same-row updates but not write skew.
+    first_topic: TOP-104
+  - id: TERM-SQLSTATE-40001
+    term: SQLSTATE 40001
+    short_definition: PostgreSQL's serialization_failure error telling the client to abort and safely retry the entire transaction from BEGIN.
+    example: The second concurrent withdrawal under SERIALIZABLE receives 40001 and retries.
+    first_topic: TOP-104
+  - id: TERM-SSI
+    term: SSI (Serializable Snapshot Isolation)
+    short_definition: PostgreSQL's algorithm that enforces true SERIALIZABLE behavior on top of MVCC snapshots by tracking dependencies and aborting cycles.
+    example: SSI blocks write skew without locking out concurrent readers.
+    first_topic: TOP-104
+  - id: TERM-BTREE
+    term: B-tree index
+    short_definition: PostgreSQL's default sorted tree index supporting fast equality checks, range scans, and ORDER BY queries.
+    example: Index (account_id, created_at DESC) serves customer statement pages quickly.
+    first_topic: TOP-105
+  - id: TERM-DEADLOCK
+    term: Deadlock
+    short_definition: A permanent stall where two transactions each hold a lock the other needs, forcing PostgreSQL to abort one.
+    example: TX-1 locks A waiting for B while TX-2 locks B waiting for A.
+    first_topic: TOP-105
+  - id: TERM-EXPLAIN-ANALYZE
+    term: EXPLAIN ANALYZE
+    short_definition: A PostgreSQL command that runs a query and prints the real execution plan, row counts, and timings.
+    example: Confirm a Seq Scan switched to an Index Scan after adding your index.
+    first_topic: TOP-105
+  - id: TERM-HOT-ROW
+    term: Hot row
+    short_definition: A single database row updated or locked by many concurrent transactions, causing queues and retries.
+    example: One central fee account receiving 500 TPS becomes a hot row; shard into buckets to spread load.
+    first_topic: TOP-105
+  - id: TERM-INDEX-SCAN
+    term: Index scan
+    short_definition: Reading only matching rows via an index instead of scanning every page of a table.
+    example: Finding 20 recent postings for account 42 out of 10 million rows takes milliseconds.
+    first_topic: TOP-105
+  - id: TERM-PARTIAL-INDEX
+    term: Partial index
+    short_definition: An index covering only rows that match a WHERE condition, keeping it small and fast for active queues.
+    example: CREATE INDEX ... ON payment_outbox (created_at) WHERE status = 'PENDING'.
+    first_topic: TOP-105
+  - id: TERM-SQLSTATE-40P01
+    term: SQLSTATE 40P01
+    short_definition: PostgreSQL's deadlock_detected error code emitted when a deadlock victim transaction is aborted.
+    example: Prevent 40P01 by sorting account IDs before running SELECT ... FOR UPDATE.
+    first_topic: TOP-105
+  - id: TERM-CAMT-053
+    term: camt.053 (ISO 20022)
+    short_definition: The ISO 20022 end-of-day bank-to-customer statement carrying opening balance (OPBD), entries, and closing balance (CLBD).
+    example: Finance jobs reconcile ledger_postings against camt.053 every morning.
+    first_topic: TOP-106
+  - id: TERM-END-TO-END-ID
+    term: EndToEndId
+    short_definition: A sender-assigned payment reference passed unchanged from initiation through settlement and statement reporting.
+    example: INV-2026-4410 ties pacs.008, pacs.002, and camt.053 together.
+    first_topic: TOP-106
+  - id: TERM-ISO-20022
+    term: ISO 20022
+    short_definition: The global financial messaging standard defining structured XML messages such as pacs.008, pacs.002, and camt.053.
+    example: Replaces legacy truncated free-text lines with strict named XML fields.
+    first_topic: TOP-106
+  - id: TERM-PACS-002
+    term: pacs.002 (ISO 20022)
+    short_definition: The ISO 20022 Payment Status Report replying with acceptance (ACSC) or rejection (RJCT) and reason codes.
+    example: Wait for pacs.002 ACSC before treating an outgoing transfer as settled.
+    first_topic: TOP-106
+  - id: TERM-UETR
+    term: UETR (Unique End-to-End Transaction Reference)
+    short_definition: A UUID tracking identifier assigned to a payment so banks can trace it across intermediaries.
+    example: Ops searches logs and rails by UETR when investigating a delayed payment.
+    first_topic: TOP-106
+  - id: TERM-XSD
+    term: XSD (XML Schema Definition)
+    short_definition: A formal schema file specifying which XML tags, attributes, data types, and structures are valid.
+    example: Reject malformed pacs.008 XML failing XSD validation before booking.
+    first_topic: TOP-106
+  - id: TERM-CLEARING
+    term: Clearing
+    short_definition: Checking payment instructions and calculating exactly what each bank owes before real cash moves.
+    example: Netting Bank A and Bank B orders at cut-off calculates an EUR 80 net obligation.
+    first_topic: TOP-107
+  - id: TERM-CUT-OFF-WINDOW
+    term: Cut-off window
+    short_definition: The strict deadline separating payments entering today's settlement cycle from those rolling to the next business day.
+    example: Orders before 16:00:00 UTC get value date T+0; orders at 16:00:00 or later get T+1.
+    first_topic: TOP-107
+  - id: TERM-DNS
+    term: DNS (Deferred Net Settlement)
+    short_definition: A batch clearing model that offsets opposing payments over a window and settles only the net difference.
+    example: Reduces intraday cash needed compared to settling every transfer gross.
+    first_topic: TOP-107
+  - id: TERM-NOSTRO-VOSTRO
+    term: Nostro / Vostro accounts
     short_definition: "Mirror accounts tracking interbank cash: Nostro is our cash held with another bank; Vostro is another bank's cash held with us."
-    example: "Reconcile our Nostro ledger against the correspondent bank's camt.053 statement."
-    first_topic: "TOP-107"
-  - id: "TERM-RTGS"
-    term: "RTGS (Real-Time Gross Settlement)"
-    short_definition: "A payment rail settling each instruction individually in full immediately using central bank funds."
-    example: "Used for high-value treasury transfers requiring immediate finality."
-    first_topic: "TOP-107"
-  - id: "TERM-SETTLEMENT"
-    term: "Settlement"
-    short_definition: "The actual transfer of real funds between banks completing a payment obligation."
-    example: "Moving EUR 80 net across central bank accounts settles the DNS batch."
-    first_topic: "TOP-107"
-  - id: "TERM-SETTLEMENT-FINALITY"
-    term: "Settlement finality"
-    short_definition: "The legal and technical moment a payment becomes unconditional and irreversible."
-    example: "Mistakes after finality must be fixed with a new return payment, never deleted."
-    first_topic: "TOP-107"
-  - id: "TERM-TARGET2"
-    term: "TARGET2 / T2"
-    short_definition: "The euro area's Real-Time Gross Settlement (RTGS) system operated for Eurosystem central bank settlement."
-    example: "Large interbank EUR treasury payments settle one by one via T2 concepts."
-    first_topic: "TOP-107"
-  # TOP-108 terms
-  - id: "TERM-IP-FORWARDING"
-    term: "IPv4 forwarding (ip_forward)"
-    short_definition: "A Linux kernel switch telling a router namespace to pass transit packets between two network interfaces."
-    example: "Set net.ipv4.ip_forward=1 strictly inside ns-router, not on the host."
-    first_topic: "TOP-108"
-  - id: "TERM-LOOPBACK"
-    term: "Loopback interface (lo)"
-    short_definition: "The local virtual interface (127.0.0.1) inside each network namespace; starts DOWN until turned up."
-    example: "Run ip link set lo up inside every new namespace."
-    first_topic: "TOP-108"
-  - id: "TERM-ROUTING-TABLE"
-    term: "Routing table"
-    short_definition: "The lookup table a Linux stack uses to choose which interface or gateway forwards each outgoing IP packet."
-    example: "Add default via 10.20.1.1 so ns-client sends remote packets to ns-router."
-    first_topic: "TOP-108"
-  - id: "TERM-VRF"
-    term: "VRF (Virtual Routing and Forwarding)"
-    short_definition: "A Linux/router feature creating separate Layer-3 routing tables inside one shared network stack."
-    example: "Keep management routes isolated from payment traffic on the same router."
-    first_topic: "TOP-108"
-  # TOP-109 terms
-  - id: "TERM-MASQUERADE"
-    term: "masquerade (NAT)"
-    short_definition: "An nftables postrouting NAT rule that automatically replaces a private source IP with the outgoing interface's current IP."
-    example: "Use masquerade when the egress interface uses a dynamic DHCP IP."
-    first_topic: "TOP-109"
-  - id: "TERM-NAT"
-    term: "NAT (Network Address Translation)"
-    short_definition: "Rewriting source or destination IP addresses on packets crossing a router boundary."
-    example: "Use snat to 203.0.113.10 for a fixed static egress IP."
-    first_topic: "TOP-109"
-  - id: "TERM-NFT-HOOK"
-    term: "Netfilter hook"
-    short_definition: "A checkpoint in Linux packet processing (prerouting, forward, postrouting) where an nftables chain attaches."
-    example: "Attach NAT rules to postrouting (priority 100) and zone filters to forward (priority 0)."
-    first_topic: "TOP-109"
-  - id: "TERM-RATE-LIMIT-LOG"
-    term: "Rate-limited drop logging"
-    short_definition: "Capping firewall log entries per minute while keeping an unthrottled drop counter on the next rule so scans cannot fill disk."
+    example: Reconcile our Nostro ledger against the correspondent bank's camt.053 statement.
+    first_topic: TOP-107
+  - id: TERM-RTGS
+    term: RTGS (Real-Time Gross Settlement)
+    short_definition: A payment rail settling each instruction individually in full immediately using central bank funds.
+    example: Used for high-value treasury transfers requiring immediate finality.
+    first_topic: TOP-107
+  - id: TERM-SETTLEMENT
+    term: Settlement
+    short_definition: The actual transfer of real funds between banks completing a payment obligation.
+    example: Moving EUR 80 net across central bank accounts settles the DNS batch.
+    first_topic: TOP-107
+  - id: TERM-SETTLEMENT-FINALITY
+    term: Settlement finality
+    short_definition: The legal and technical moment a payment becomes unconditional and irreversible.
+    example: Mistakes after finality must be fixed with a new return payment, never deleted.
+    first_topic: TOP-107
+  - id: TERM-TARGET2
+    term: TARGET2 / T2
+    short_definition: The euro area's Real-Time Gross Settlement (RTGS) system operated for Eurosystem central bank settlement.
+    example: Large interbank EUR treasury payments settle one by one via T2 concepts.
+    first_topic: TOP-107
+  - id: TERM-IP-FORWARDING
+    term: IPv4 forwarding (ip_forward)
+    short_definition: A Linux kernel switch telling a router namespace to pass transit packets between two network interfaces.
+    example: Set net.ipv4.ip_forward=1 strictly inside ns-router, not on the host.
+    first_topic: TOP-108
+  - id: TERM-LOOPBACK
+    term: Loopback interface (lo)
+    short_definition: The local virtual interface (127.0.0.1) inside each network namespace; starts DOWN until turned up.
+    example: Run ip link set lo up inside every new namespace.
+    first_topic: TOP-108
+  - id: TERM-ROUTING-TABLE
+    term: Routing table
+    short_definition: The lookup table a Linux stack uses to choose which interface or gateway forwards each outgoing IP packet.
+    example: Add default via 10.20.1.1 so ns-client sends remote packets to ns-router.
+    first_topic: TOP-108
+  - id: TERM-VRF
+    term: VRF (Virtual Routing and Forwarding)
+    short_definition: A Linux/router feature creating separate Layer-3 routing tables inside one shared network stack.
+    example: Keep management routes isolated from payment traffic on the same router.
+    first_topic: TOP-108
+  - id: TERM-MASQUERADE
+    term: masquerade (NAT)
+    short_definition: An nftables postrouting NAT rule that automatically replaces a private source IP with the outgoing interface's current IP.
+    example: Use masquerade when the egress interface uses a dynamic DHCP IP.
+    first_topic: TOP-109
+  - id: TERM-NAT
+    term: NAT (Network Address Translation)
+    short_definition: Rewriting source or destination IP addresses on packets crossing a router boundary.
+    example: Use snat to 203.0.113.10 for a fixed static egress IP.
+    first_topic: TOP-109
+  - id: TERM-NFT-HOOK
+    term: Netfilter hook
+    short_definition: A checkpoint in Linux packet processing (prerouting, forward, postrouting) where an nftables chain attaches.
+    example: Attach NAT rules to postrouting (priority 100) and zone filters to forward (priority 0).
+    first_topic: TOP-109
+  - id: TERM-RATE-LIMIT-LOG
+    term: Rate-limited drop logging
+    short_definition: Capping firewall log entries per minute while keeping an unthrottled drop counter on the next rule so scans cannot fill disk.
     example: "Put limit rate 5/minute log prefix DROP: above counter drop."
-    first_topic: "TOP-109"
-  # TOP-110 terms
-  - id: "TERM-CA"
-    term: "CA (Certificate Authority)"
-    short_definition: "A trusted entity that signs X.509 certificates binding identities to public keys."
-    example: "An internal Issuing CA signs certificates for pay-api.internal."
-    first_topic: "TOP-110"
-  - id: "TERM-CRL"
-    term: "CRL (Certificate Revocation List)"
-    short_definition: "A CA-signed list of revoked certificate serial numbers that should no longer be trusted before expiry."
-    example: "Publish a fresh CRL immediately when a worker private key leaks."
-    first_topic: "TOP-110"
-  - id: "TERM-CSR"
-    term: "CSR (Certificate Signing Request)"
-    short_definition: "A signed request containing a service's public key and identity sent to a CA — never the private key."
-    example: "Generate leaf.key locally and send only leaf.csr for signing."
-    first_topic: "TOP-110"
-  - id: "TERM-INTERMEDIATE-CA"
-    term: "Issuing / Intermediate CA"
-    short_definition: "A second-tier CA signed by the offline Root CA (capped with pathlen:0) that issues daily leaf certificates."
-    example: "Keeps the Root CA safely offline while handling routine renewals."
-    first_topic: "TOP-110"
-  - id: "TERM-PKI"
-    term: "PKI (Public Key Infrastructure)"
-    short_definition: "The system of CAs, certificates, policies, and revocation lists used to prove identity without shared passwords."
-    example: "Internal mTLS relies on a three-tier banking PKI."
-    first_topic: "TOP-110"
-  - id: "TERM-ROOT-CA"
-    term: "Root CA"
-    short_definition: "The top-level trust anchor kept offline (or inside an HSM) that signs only Intermediate CAs."
-    example: "Never sign web server leaves directly with your Root CA."
-    first_topic: "TOP-110"
-  - id: "TERM-SAN"
-    term: "SAN (Subject Alternative Name)"
-    short_definition: "The X.509 extension listing allowed DNS hostnames and IP addresses checked by modern TLS clients."
-    example: "subjectAltName=DNS:pay-api.internal,IP:10.10.2.10."
-    first_topic: "TOP-110"
-  - id: "TERM-X509"
-    term: "X.509"
-    short_definition: "The standard format (profiled in RFC 5280) for digital public-key certificates and CRLs."
-    example: "OpenSSL generates and verifies X.509 certificates for TLS and mTLS."
-    first_topic: "TOP-110"
-  # TOP-111 terms
-  - id: "TERM-MTLS"
-    term: "mTLS (Mutual TLS)"
-    short_definition: "A two-way TLS handshake where both the server and the client prove their identity with X.509 certificates."
-    example: "outbox-relay presents a clientAuth leaf cert when calling pay-api.internal:8443."
-    first_topic: "TOP-111"
-  - id: "TERM-PFS"
-    term: "PFS (Perfect Forward Secrecy)"
-    short_definition: "A property using fresh temporary session keys so stealing a server's long-term key later cannot decrypt old traffic."
-    example: "TLS 1.3 enforces ephemeral ECDHE key shares for forward secrecy on every session."
-    first_topic: "TOP-111"
-  - id: "TERM-TLS-13"
-    term: "TLS 1.3"
-    short_definition: "The modern encrypted transport protocol (RFC 8446) featuring 1-RTT handshakes, encrypted certificates, and removal of weak ciphers."
-    example: "Disable legacy TLS 1.0/1.1 and enforce TLS 1.3 for internal banking gateways."
-    first_topic: "TOP-111"
-  - id: "TERM-TLS-HANDSHAKE"
-    term: "TLS handshake"
-    short_definition: "The initial exchange where client and server agree on protocol version, ciphers, keys, and verified identities before sending data."
-    example: "Diagnose handshake alerts like unknown ca or certificate required with openssl s_client."
-    first_topic: "TOP-111"
-  # TOP-112 terms
-  - id: "TERM-FIPS-140-3"
-    term: "FIPS 140-3"
-    short_definition: "The NIST security standard governing independent validation of cryptographic hardware and software modules."
-    example: "Production banking Root CAs typically rely on FIPS 140-3 validated HSMs."
-    first_topic: "TOP-112"
-  - id: "TERM-HSM"
-    term: "HSM (Hardware Security Module)"
-    short_definition: "A hardened, tamper-resistant device that generates, protects, and uses signing keys without letting private key bytes leave."
-    example: "Send the CSR digest into the HSM and receive only the signature back."
-    first_topic: "TOP-112"
-  - id: "TERM-KEY-CUSTODY"
-    term: "Key custody (dual custody)"
-    short_definition: "Operational controls splitting control of critical keys across multiple officers (M-of-N quorum) with independent witnessing."
-    example: "Require 2 of 3 custodians to unlock Root CA backup shares."
-    first_topic: "TOP-112"
-  - id: "TERM-PKCS11"
-    term: "PKCS#11 (Cryptoki)"
-    short_definition: "A vendor-neutral standard C API used by software to request signing and crypto operations from HSMs and tokens."
-    example: "Apps use PKCS#11 to stay portable across HSM vendors and SoftHSMv2 lab tests."
-    first_topic: "TOP-112"
-  - id: "TERM-SOFTHSM"
-    term: "SoftHSMv2"
-    short_definition: "A free open-source software simulator implementing the PKCS#11 API for offline testing — NOT hardware tamper security."
-    example: "Practice PKCS#11 slot setup in /tmp/hsm_lab without buying a physical HSM."
-    first_topic: "TOP-112"
-  # TOP-113 terms
-  - id: "TERM-C4-CONTAINER"
-    term: "C4 Level 2 (Container diagram)"
-    short_definition: "A C4 view zooming inside one software system to show deployable apps, workers, queues, and databases."
-    example: "Shows API Gateway, Payment Service, Outbox Relay, and PostgreSQL 17 Ledger."
-    first_topic: "TOP-113"
-  - id: "TERM-C4-CONTEXT"
-    term: "C4 Level 1 (System Context)"
-    short_definition: "The top-level C4 diagram showing a whole system as one box plus its users and external systems."
-    example: "Helps executives and auditors see who talks to the Payments Platform."
-    first_topic: "TOP-113"
-  - id: "TERM-C4-MODEL"
-    term: "C4 model"
+    first_topic: TOP-109
+  - id: TERM-CA
+    term: CA (Certificate Authority)
+    short_definition: A trusted entity that signs X.509 certificates binding identities to public keys.
+    example: An internal Issuing CA signs certificates for pay-api.internal.
+    first_topic: TOP-110
+  - id: TERM-CRL
+    term: CRL (Certificate Revocation List)
+    short_definition: A CA-signed list of revoked certificate serial numbers that should no longer be trusted before expiry.
+    example: Publish a fresh CRL immediately when a worker private key leaks.
+    first_topic: TOP-110
+  - id: TERM-CSR
+    term: CSR (Certificate Signing Request)
+    short_definition: A signed request containing a service's public key and identity sent to a CA — never the private key.
+    example: Generate leaf.key locally and send only leaf.csr for signing.
+    first_topic: TOP-110
+  - id: TERM-INTERMEDIATE-CA
+    term: Issuing / Intermediate CA
+    short_definition: A second-tier CA signed by the offline Root CA (capped with pathlen:0) that issues daily leaf certificates.
+    example: Keeps the Root CA safely offline while handling routine renewals.
+    first_topic: TOP-110
+  - id: TERM-PKI
+    term: PKI (Public Key Infrastructure)
+    short_definition: The system of CAs, certificates, policies, and revocation lists used to prove identity without shared passwords.
+    example: Internal mTLS relies on a three-tier banking PKI.
+    first_topic: TOP-110
+  - id: TERM-ROOT-CA
+    term: Root CA
+    short_definition: The top-level trust anchor kept offline (or inside an HSM) that signs only Intermediate CAs.
+    example: Never sign web server leaves directly with your Root CA.
+    first_topic: TOP-110
+  - id: TERM-SAN
+    term: SAN (Subject Alternative Name)
+    short_definition: The X.509 extension listing allowed DNS hostnames and IP addresses checked by modern TLS clients.
+    example: subjectAltName=DNS:pay-api.internal,IP:10.10.2.10.
+    first_topic: TOP-110
+  - id: TERM-X509
+    term: X.509
+    short_definition: The standard format (profiled in RFC 5280) for digital public-key certificates and CRLs.
+    example: OpenSSL generates and verifies X.509 certificates for TLS and mTLS.
+    first_topic: TOP-110
+  - id: TERM-MTLS
+    term: mTLS (Mutual TLS)
+    short_definition: A two-way TLS handshake where both the server and the client prove their identity with X.509 certificates.
+    example: outbox-relay presents a clientAuth leaf cert when calling pay-api.internal:8443.
+    first_topic: TOP-111
+  - id: TERM-PFS
+    term: PFS (Perfect Forward Secrecy)
+    short_definition: A property using fresh temporary session keys so stealing a server's long-term key later cannot decrypt old traffic.
+    example: TLS 1.3 enforces ephemeral ECDHE key shares for forward secrecy on every session.
+    first_topic: TOP-111
+  - id: TERM-TLS-13
+    term: TLS 1.3
+    short_definition: The modern encrypted transport protocol (RFC 8446) featuring 1-RTT handshakes, encrypted certificates, and removal of weak ciphers.
+    example: Disable legacy TLS 1.0/1.1 and enforce TLS 1.3 for internal banking gateways.
+    first_topic: TOP-111
+  - id: TERM-TLS-HANDSHAKE
+    term: TLS handshake
+    short_definition: The initial exchange where client and server agree on protocol version, ciphers, keys, and verified identities before sending data.
+    example: Diagnose handshake alerts like unknown ca or certificate required with openssl s_client.
+    first_topic: TOP-111
+  - id: TERM-FIPS-140-3
+    term: FIPS 140-3
+    short_definition: The NIST security standard governing independent validation of cryptographic hardware and software modules.
+    example: Production banking Root CAs typically rely on FIPS 140-3 validated HSMs.
+    first_topic: TOP-112
+  - id: TERM-HSM
+    term: HSM (Hardware Security Module)
+    short_definition: A hardened, tamper-resistant device that generates, protects, and uses signing keys without letting private key bytes leave.
+    example: Send the CSR digest into the HSM and receive only the signature back.
+    first_topic: TOP-112
+  - id: TERM-KEY-CUSTODY
+    term: Key custody (dual custody)
+    short_definition: Operational controls splitting control of critical keys across multiple officers (M-of-N quorum) with independent witnessing.
+    example: Require 2 of 3 custodians to unlock Root CA backup shares.
+    first_topic: TOP-112
+  - id: TERM-PKCS11
+    term: PKCS#11 (Cryptoki)
+    short_definition: A vendor-neutral standard C API used by software to request signing and crypto operations from HSMs and tokens.
+    example: Apps use PKCS#11 to stay portable across HSM vendors and SoftHSMv2 lab tests.
+    first_topic: TOP-112
+  - id: TERM-SOFTHSM
+    term: SoftHSMv2
+    short_definition: A free open-source software simulator implementing the PKCS#11 API for offline testing — NOT hardware tamper security.
+    example: Practice PKCS#11 slot setup in /tmp/hsm_lab without buying a physical HSM.
+    first_topic: TOP-112
+  - id: TERM-C4-CONTAINER
+    term: C4 Level 2 (Container diagram)
+    short_definition: A C4 view zooming inside one software system to show deployable apps, workers, queues, and databases.
+    example: Shows API Gateway, Payment Service, Outbox Relay, and PostgreSQL 17 Ledger.
+    first_topic: TOP-113
+  - id: TERM-C4-CONTEXT
+    term: C4 Level 1 (System Context)
+    short_definition: The top-level C4 diagram showing a whole system as one box plus its users and external systems.
+    example: Helps executives and auditors see who talks to the Payments Platform.
+    first_topic: TOP-113
+  - id: TERM-C4-MODEL
+    term: C4 model
     short_definition: "A lightweight four-level architecture diagram approach: Context, Containers, Components, and Code."
-    example: "Every box labels Name, Type/Tech, and Purpose; every arrow labels Action and Protocol."
-    first_topic: "TOP-113"
-  - id: "TERM-TRUST-BOUNDARY"
-    term: "Trust boundary"
-    short_definition: "A dashed line on a diagram showing where security zones, networks, or ownership change."
-    example: "Inspect every arrow crossing into the Core Ledger trust boundary."
-    first_topic: "TOP-113"
-  # TOP-114 terms
-  - id: "TERM-ADR"
-    term: "ADR (Architecture Decision Record)"
-    short_definition: "A short text record stored in Git capturing one key technical choice, its context, options, and consequences."
-    example: "Write an ADR explaining why Nordic Meridian Bank chose the transactional outbox pattern."
-    first_topic: "TOP-114"
-  - id: "TERM-MADR"
-    term: "MADR (Markdown Any Decision Records)"
-    short_definition: "A free, lightweight Markdown template for writing and versioning ADRs directly in Git."
-    example: "Use Status, Context, Considered Options, Decision Outcome, and Consequences."
-    first_topic: "TOP-114"
-  - id: "TERM-REPUDIATION"
-    term: "Repudiation"
-    short_definition: "A threat where someone denies performing an action because reliable, tamper-evident proof does not exist."
-    example: "Immutable hash-chained audit logs stop operators from denying rule edits."
-    first_topic: "TOP-114"
-  - id: "TERM-STRIDE"
-    term: "STRIDE"
+    example: Every box labels Name, Type/Tech, and Purpose; every arrow labels Action and Protocol.
+    first_topic: TOP-113
+  - id: TERM-TRUST-BOUNDARY
+    term: Trust boundary
+    short_definition: A dashed line on a diagram showing where security zones, networks, or ownership change.
+    example: Inspect every arrow crossing into the Core Ledger trust boundary.
+    first_topic: TOP-113
+  - id: TERM-ADR
+    term: ADR (Architecture Decision Record)
+    short_definition: A short text record stored in Git capturing one key technical choice, its context, options, and consequences.
+    example: Write an ADR explaining why Nordic Meridian Bank chose the transactional outbox pattern.
+    first_topic: TOP-114
+  - id: TERM-MADR
+    term: MADR (Markdown Any Decision Records)
+    short_definition: A free, lightweight Markdown template for writing and versioning ADRs directly in Git.
+    example: Use Status, Context, Considered Options, Decision Outcome, and Consequences.
+    first_topic: TOP-114
+  - id: TERM-REPUDIATION
+    term: Repudiation
+    short_definition: A threat where someone denies performing an action because reliable, tamper-evident proof does not exist.
+    example: Immutable hash-chained audit logs stop operators from denying rule edits.
+    first_topic: TOP-114
+  - id: TERM-STRIDE
+    term: STRIDE
     short_definition: "A six-part threat modeling checklist: Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege."
-    example: "Run all six STRIDE checks on every arrow crossing a banking trust boundary."
-    first_topic: "TOP-114"
-  - id: "TERM-SUPERSEDED"
-    term: "Superseded ADR"
-    short_definition: "An older accepted ADR replaced by a newer numbered ADR without deleting or rewriting history."
-    example: "Mark ADR-002 as Superseded by ADR-009 so auditors can trace the decision trail."
-    first_topic: "TOP-114"
-  # LES-201 terms
-  - id: "TERM-FENCING"
-    term: "Fencing (STONITH / watchdog)"
-    short_definition: "A safety mechanism that forces an isolated or old primary database to stop writing or reboot before a new primary promotes."
-    example: "Lease expiry triggers watchdog fencing so dual-primary writes cannot occur."
-    first_topic: "LES-201"
-  - id: "TERM-QUORUM"
-    term: "Quorum (majority quorum)"
-    short_definition: "More than half of voting nodes in a cluster (for example, 2 of 3) required before electing or keeping a leader."
-    example: "Add a 3rd-site witness so a cut link leaves at most one side with majority."
-    first_topic: "LES-201"
-  - id: "TERM-REPLICATION-SLOT"
-    term: "Physical replication slot"
-    short_definition: "A PostgreSQL bookmark that keeps WAL files on the primary until a standby confirms receiving them."
-    example: "Pair slots with max_slot_wal_keep_size so a dead standby cannot fill the primary disk."
-    first_topic: "LES-201"
-  - id: "TERM-RPO"
-    term: "RPO (Recovery Point Objective)"
-    short_definition: "The maximum acceptable amount of recent committed data loss measured in time (RPO = 0 means zero loss)."
-    example: "Core payment ledgers use synchronous replication to target RPO = 0."
-    first_topic: "LES-201"
-  - id: "TERM-SPLIT-BRAIN"
-    term: "Split-brain"
-    short_definition: "A failure state where two database nodes both accept writes as primary after losing contact, permanently forking data."
-    example: "A 2-node ping failover script risks split-brain during a 12-second packet drop."
-    first_topic: "LES-201"
-  - id: "TERM-SYNC-REPLICATION"
-    term: "Synchronous replication"
-    short_definition: "A replication mode where the primary waits until a standby flushes WAL to disk before confirming COMMIT to the client."
-    example: "Set synchronous_commit = on and synchronous_standby_names = 'FIRST 1 (pg02_sync)'."
-    first_topic: "LES-201"
-  - id: "TERM-WAL"
-    term: "WAL (Write-Ahead Log)"
-    short_definition: "PostgreSQL's sequential log recording every change before it updates data pages, enabling crash recovery, replication, and PITR."
-    example: "Streaming replication ships raw WAL segments continuously from primary to standby."
-    first_topic: "LES-201"
-  # LES-202 terms
-  - id: "TERM-ARCHIVE-COMMAND"
-    term: "archive_command"
-    short_definition: "The PostgreSQL setting that copies completed WAL segments safely into off-host backup storage."
-    example: "Use pgbackrest archive-push %p — never set archive_command = '/bin/true'."
-    first_topic: "LES-202"
-  - id: "TERM-BASE-BACKUP"
-    term: "Base backup"
-    short_definition: "A consistent full physical copy of a PostgreSQL data directory used as the starting point for PITR replay."
-    example: "Combine a nightly base backup with archived WAL segments to restore to any minute."
-    first_topic: "LES-202"
-  - id: "TERM-PGBACKREST"
-    term: "pgBackRest"
-    short_definition: "An open-source PostgreSQL backup and restore tool supporting WAL archiving, checksum verification, and named PITR."
-    example: "Run pgbackrest --stanza=meridian verify to confirm backups have zero corruption."
-    first_topic: "LES-202"
-  - id: "TERM-PITR"
-    term: "PITR (Point-in-Time Recovery)"
-    short_definition: "Restoring a database from a base backup and replaying archived WAL up to an exact UTC time or named marker."
-    example: "Rewind a ledger onto ea-lab-restore01 to right before a bad batch ran at 14:22."
-    first_topic: "LES-202"
-  - id: "TERM-RESTORE-POINT"
-    term: "Named restore point"
-    short_definition: "A human-readable bookmark written into WAL via pg_create_restore_point() so recovery stops cleanly at that exact event."
-    example: "Drop pre_batch_20261227 immediately before running an end-of-day fee batch."
-    first_topic: "LES-202"
-  - id: "TERM-RTO"
-    term: "RTO (Recovery Time Objective)"
-    short_definition: "The maximum acceptable downtime from declaring an outage until service is verified healthy again."
-    example: "Record actual start/end UTC timestamps during every isolated restore drill."
-    first_topic: "LES-202"
-  # LES-203 terms
-  - id: "TERM-HASH-CHAIN"
-    term: "Hash-chained audit log"
-    short_definition: "An append-only table where every row hashes the previous row's hash plus its own payload so edits break the chain."
-    example: "Tampering with Row 2 immediately invalidates Row 3's prev_hash check."
-    first_topic: "LES-203"
-  - id: "TERM-IMPLICIT-FLOW"
-    term: "OAuth implicit flow"
-    short_definition: "A deprecated OAuth 2.0 flow returning tokens straight inside browser URL fragments; forbidden under RFC 9700."
-    example: "Replace response_type=token with Authorization Code + PKCE (S256)."
-    first_topic: "LES-203"
-  - id: "TERM-OAUTH-21"
-    term: "OAuth 2.1 / RFC 9700"
-    short_definition: "Modern OAuth security rules mandating PKCE, exact redirect URI matching, and removal of insecure legacy flows."
-    example: "All banking mobile and web clients use Authorization Code + PKCE (S256)."
-    first_topic: "LES-203"
-  - id: "TERM-PKCE"
-    term: "PKCE (Proof Key for Code Exchange)"
-    short_definition: "An OAuth extension (RFC 7636) binding an authorization code to a secret client-held verifier hashed with SHA-256."
-    example: "Use code_challenge_method=S256 so stolen auth codes cannot be exchanged."
-    first_topic: "LES-203"
-  - id: "TERM-WORM"
-    term: "WORM (Write Once, Read Many)"
-    short_definition: "Immutable archive storage preventing silent edits or deletions during the locked retention period."
-    example: "Ship signed audit hash-chain tips to WORM storage off-host."
-    first_topic: "LES-203"
-  # TOP-204 terms
-  - id: "TERM-2PC"
-    term: "2PC (Two-Phase Commit)"
-    short_definition: "A distributed locking protocol where all databases hold locks until every participant confirms; unsuitable across external banks."
-    example: "Prefer orchestrated Sagas over 2PC when talking to clearing rails."
-    first_topic: "TOP-204"
-  - id: "TERM-PENDING-INQUIRY"
-    term: "PENDING_INQUIRY state"
-    short_definition: "A safe holding state used when an external payment call times out so refunds wait for confirmed status."
-    example: "Never blind-refund a timed-out pacs.008 — move to PENDING_INQUIRY first."
-    first_topic: "TOP-204"
-  - id: "TERM-SAGA"
-    term: "Saga pattern"
-    short_definition: "A sequence of short local database steps coordinated with compensating reversal entries if a later step fails."
-    example: "Undo a failed clearing payment with new compensating entries summing to zero."
-    first_topic: "TOP-204"
-  - id: "TERM-SAGA-ORCHESTRATOR"
-    term: "Saga orchestrator"
-    short_definition: "A durable controller storing workflow state in PostgreSQL and driving each forward or compensating step idempotently."
-    example: "A sweeper queries stuck saga rows with FOR UPDATE SKIP LOCKED after a crash."
-    first_topic: "TOP-204"
-  # TOP-205 terms
-  - id: "TERM-FOUR-EYES"
-    term: "Four-eyes control"
-    short_definition: "Segregation of duties requiring one person to prepare a money-moving correction and a second person to approve it."
-    example: "Dual sign-off is required before posting a duplicate-payment reversal."
-    first_topic: "TOP-205"
-  - id: "TERM-RECON-BREAK"
-    term: "Reconciliation break"
-    short_definition: "Any missing entry, duplicate UETR, or amount mismatch between the internal ledger and an external bank statement."
-    example: "Route external-only breaks into a tracked exception queue with aging timers."
-    first_topic: "TOP-205"
-  - id: "TERM-RECONCILIATION"
-    term: "End-of-day reconciliation"
-    short_definition: "Daily comparison of internal ledger postings against external clearing bank camt.053 statements down to exact minor units."
-    example: "Match on UETR + currency + amount_cents and check COUNT(*) > 1 on both sides."
-    first_topic: "TOP-205"
-  - id: "TERM-SUSPENSE-ACCOUNT"
-    term: "Suspense account"
-    short_definition: "A temporary ledger holding account isolating unresolved breaks visibly until investigated and properly cleared."
-    example: "Book unexplained external statement lines to suspense pending recall or fee proof."
-    first_topic: "TOP-205"
-  - id: "TERM-TIMING-DIFFERENCE"
-    term: "Timing difference"
-    short_definition: "A payment posted internally near cut-off that legitimately settles on the next business day's bank statement."
-    example: "Track a 16:59 UTC transfer as open at T+0 and verify it clears on T+1."
-    first_topic: "TOP-205"
-  # TOP-206 terms
-  - id: "TERM-CENTRAL-BANK-MONEY"
-    term: "Central bank money"
-    short_definition: "Reserves held directly at the central bank (such as the Eurosystem), carrying zero commercial-bank default risk."
-    example: "TIPS settles instant euro credit transfers atomically in central bank money."
-    first_topic: "TOP-206"
-  - id: "TERM-PACS-028"
-    term: "pacs.028 (ISO 20022)"
-    short_definition: "A payment status request message sent to ask whether a timed-out transfer settled or was rejected."
-    example: "Send pacs.028 using the original UETR — never create a new UETR on timeout."
-    first_topic: "TOP-206"
-  - id: "TERM-PREFUNDED-LIQUIDITY"
-    term: "Prefunded liquidity"
-    short_definition: "Cash deposited in advance inside a dedicated settlement account so instant payments can settle immediately 24/7."
-    example: "Monitor TIPS cash balance around the clock to avoid weekend liquidity rejections."
-    first_topic: "TOP-206"
-  - id: "TERM-SCT-INST"
-    term: "SCT Inst (SEPA Instant)"
-    short_definition: "The European Payments Council rulebook for 24/7/365 real-time euro credit transfers."
-    example: "Verify current scheme caps and deadlines online — marked [UNVERIFIED] offline."
-    first_topic: "TOP-206"
-  - id: "TERM-TIPS"
-    term: "TIPS (TARGET Instant Payment Settlement)"
-    short_definition: "The Eurosystem's 24/7/365 platform settling instant euro payments in central bank money."
-    example: "Originator banks send pacs.008 through TIPS and await ACSC or RJCT confirmation."
-    first_topic: "TOP-206"
-  # TOP-207 terms
-  - id: "TERM-DCS"
-    term: "DCS (Distributed Configuration Store)"
-    short_definition: "A replicated consensus store (such as etcd or Consul) holding cluster state and the active leader lease."
-    example: "Patroni uses a 3-node etcd DCS to prevent split-brain promotions."
-    first_topic: "TOP-207"
-  - id: "TERM-FAILURE-DOMAIN"
-    term: "Failure domain"
-    short_definition: "A group of machines that can fail together from one shared fault like a hypervisor, rack, power feed, or site."
-    example: "Place pg01, pg02, and the witness VM in three separate failure domains."
-    first_topic: "TOP-207"
-  - id: "TERM-LEADER-LEASE"
-    term: "Leader lease (TTL)"
-    short_definition: "A time-limited lock in the DCS that the primary must keep renewing to prove it still holds majority quorum."
-    example: "If the lease TTL expires after isolation, only a majority partition may elect a new leader."
-    first_topic: "TOP-207"
-  - id: "TERM-RAFT"
-    term: "Raft consensus"
-    short_definition: "A consensus algorithm (used by etcd) requiring a strict majority of voters to elect leaders and commit state."
-    example: "A 3-node Raft cluster requires 2 of 3 votes to stay writable."
-    first_topic: "TOP-207"
-  - id: "TERM-WATCHDOG"
-    term: "Linux watchdog (/dev/watchdog)"
-    short_definition: "A kernel/hardware timer that forcibly resets a host if Patroni stops kicking it, stopping zombie primaries."
-    example: "Keep watchdog reset strictly shorter than the leader-lease TTL."
-    first_topic: "TOP-207"
-  # TOP-208 terms
-  - id: "TERM-FAILOVER"
-    term: "Unplanned failover"
-    short_definition: "An emergency promotion of a standby after the primary crashes or loses quorum unexpectedly."
-    example: "Reserve failover for real outages; use switchover for routine patching."
-    first_topic: "TOP-208"
-  - id: "TERM-PATRONI"
-    term: "Patroni"
-    short_definition: "An open-source PostgreSQL high-availability template managing leader elections, watchdog fencing, and failover."
-    example: "Use patronictl list to view Role, State, Timeline, and Lag across cluster nodes."
-    first_topic: "TOP-208"
-  - id: "TERM-PG-REWIND"
-    term: "pg_rewind"
-    short_definition: "A PostgreSQL tool that quickly re-syncs a former primary back onto a new timeline by copying only changed blocks."
-    example: "Avoids slow multi-terabyte pg_basebackup rebuilds after short failovers."
-    first_topic: "TOP-208"
-  - id: "TERM-SWITCHOVER"
-    term: "Planned switchover"
-    short_definition: "A controlled, zero-data-loss leadership handoff from a healthy primary to a caught-up sync standby."
-    example: "Run patronictl switchover before patching Ubuntu on the current primary."
-    first_topic: "TOP-208"
-  - id: "TERM-TIMELINE"
-    term: "PostgreSQL timeline ID"
-    short_definition: "A version counter incremented each time a standby promotes so old and new WAL histories never collide."
-    example: "Promoting pg02 advances the cluster from Timeline 1 to Timeline 2."
-    first_topic: "TOP-208"
-  - id: "TERM-WAL-LOG-HINTS"
-    term: "wal_log_hints"
-    short_definition: "A PostgreSQL setting logging full pages on hint-bit updates so pg_rewind works safely without full checksums."
-    example: "Set wal_log_hints = on and initialize clusters with --data-checksums."
-    first_topic: "TOP-208"
-  # TOP-209 terms
-  - id: "TERM-BIT-ROT"
-    term: "Bit rot (silent data corruption)"
-    short_definition: "Unplanned flipping of stored bits on disk or backup media that corrupts data without crashing the drive."
-    example: "Page checksums catch a single flipped bit during reads or offline scans."
-    first_topic: "TOP-209"
-  - id: "TERM-DATA-CHECKSUMS"
-    term: "PostgreSQL data checksums"
-    short_definition: "Per-page 8 KB integrity checksums enabled via initdb --data-checksums to detect silent storage corruption."
-    example: "Check SHOW data_checksums; to verify protection is active on every cluster node."
-    first_topic: "TOP-209"
-  - id: "TERM-PG-CHECKSUMS"
-    term: "pg_checksums"
-    short_definition: "A PostgreSQL CLI tool that checks, enables, or disables data page checksums on a cleanly stopped cluster."
-    example: "Run pg_checksums --check on a restored backup copy inside a sandbox VM."
-    first_topic: "TOP-209"
-  - id: "TERM-PGBACKREST-VERIFY"
-    term: "pgBackRest verify"
-    short_definition: "A repository verification command checking recorded file hashes and WAL archive continuity."
-    example: "Schedule pgbackrest verify so missing WAL segments fail loudly instead of silently."
-    first_topic: "TOP-209"
-  - id: "TERM-RPO-ZERO"
-    term: "RPO = 0 verification"
-    short_definition: "Proving zero committed transactions are lost by matching recovered rows against an external canary commit log."
-    example: "Confirm every acknowledged canary tx_id exists on the promoted standby and SUM(amount) = 0."
-    first_topic: "TOP-209"
-  # TOP-210 terms
-  - id: "TERM-AUTHORIZATION-CODE-INTERCEPTION"
-    term: "Authorization code interception"
-    short_definition: "An attack where a rogue app or proxy steals a short-lived OAuth authorization code and tries to swap it for tokens."
-    example: "Mandatory PKCE (S256) makes intercepted codes useless without the secret code_verifier."
-    first_topic: "TOP-210"
-  - id: "TERM-MIX-UP-ATTACK"
-    term: "OAuth mix-up attack"
-    short_definition: "Tricking a multi-IdP client into sending a valid authorization code from an honest server to an attacker's token endpoint."
-    example: "Defend by validating the RFC 9207 iss parameter on every authorization callback."
-    first_topic: "TOP-210"
-  - id: "TERM-OPEN-REDIRECT"
-    term: "Open redirector"
-    short_definition: "An endpoint that bounces users to any URL given in a query parameter, enabling OAuth code theft."
-    example: "Never expose /goto?url=... on a banking client domain registered with OAuth."
-    first_topic: "TOP-210"
-  - id: "TERM-REFRESH-TOKEN-ROTATION"
-    term: "Refresh token rotation"
-    short_definition: "Issuing a brand-new refresh token on every refresh call and revoking the entire family if an old one is replayed."
-    example: "Reuse of a rotated refresh token signals theft and forces fresh customer login."
-    first_topic: "TOP-210"
-  - id: "TERM-ROPC"
-    term: "ROPC (Resource Owner Password Credentials)"
-    short_definition: "A deprecated OAuth grant (grant_type=password) that sends raw user passwords directly through a client app."
-    example: "RFC 9700 bans ROPC because it breaks MFA and exposes passwords unnecessarily."
-    first_topic: "TOP-210"
-  # TOP-211 terms
-  - id: "TERM-BEARER-TOKEN"
-    term: "Bearer token"
-    short_definition: "An unbound access token that works like cash — anyone who steals the token string can replay it until expiry."
-    example: "Replace raw Bearer tokens with mTLS or DPoP sender-constrained tokens on banking APIs."
-    first_topic: "TOP-211"
-  - id: "TERM-CNF-CLAIM"
-    term: "cnf (Confirmation) claim"
-    short_definition: "A JWT claim storing a cryptographic hash (thumbprint) of the certificate or public key allowed to use the token."
-    example: "mTLS sets cnf.x5t#S256 while DPoP sets cnf.jkt."
-    first_topic: "TOP-211"
-  - id: "TERM-DPOP"
-    term: "DPoP (RFC 9449)"
-    short_definition: "Demonstrating Proof of Possession — an OAuth method binding tokens to an ephemeral client key using per-request signed headers."
-    example: "Use DPoP for customer SPAs and mobile banking apps where X.509 client certs are impractical."
-    first_topic: "TOP-211"
-  - id: "TERM-RFC-8705"
-    term: "RFC 8705 (mTLS OAuth)"
-    short_definition: "The OAuth standard for Mutual-TLS client authentication and X.509 certificate-bound access tokens."
-    example: "Ideal for server-to-server partner bank SEPA APIs over private PKI."
-    first_topic: "TOP-211"
-  - id: "TERM-SENDER-CONSTRAINED"
-    term: "Sender-constrained token"
-    short_definition: "An access or refresh token bound cryptographically to the caller's private key so stolen copies fail with HTTP 401."
-    example: "The API checks both the JWT signature and live proof matching the cnf thumbprint."
-    first_topic: "TOP-211"
-
+    example: Run all six STRIDE checks on every arrow crossing a banking trust boundary.
+    first_topic: TOP-114
+  - id: TERM-SUPERSEDED
+    term: Superseded ADR
+    short_definition: An older accepted ADR replaced by a newer numbered ADR without deleting or rewriting history.
+    example: Mark ADR-002 as Superseded by ADR-009 so auditors can trace the decision trail.
+    first_topic: TOP-114
+  - id: TERM-FENCING
+    term: Fencing (STONITH / watchdog)
+    short_definition: A safety mechanism that forces an isolated or old primary database to stop writing or reboot before a new primary promotes.
+    example: Lease expiry triggers watchdog fencing so dual-primary writes cannot occur.
+    first_topic: LES-201
+  - id: TERM-QUORUM
+    term: Quorum (majority quorum)
+    short_definition: More than half of voting nodes in a cluster (for example, 2 of 3) required before electing or keeping a leader.
+    example: Add a 3rd-site witness so a cut link leaves at most one side with majority.
+    first_topic: LES-201
+  - id: TERM-REPLICATION-SLOT
+    term: Physical replication slot
+    short_definition: A PostgreSQL bookmark that keeps WAL files on the primary until a standby confirms receiving them.
+    example: Pair slots with max_slot_wal_keep_size so a dead standby cannot fill the primary disk.
+    first_topic: LES-201
+  - id: TERM-RPO
+    term: RPO (Recovery Point Objective)
+    short_definition: The maximum acceptable amount of recent committed data loss measured in time (RPO = 0 means zero loss).
+    example: Core payment ledgers use synchronous replication to target RPO = 0.
+    first_topic: LES-201
+  - id: TERM-SPLIT-BRAIN
+    term: Split-brain
+    short_definition: A failure state where two database nodes both accept writes as primary after losing contact, permanently forking data.
+    example: A 2-node ping failover script risks split-brain during a 12-second packet drop.
+    first_topic: LES-201
+  - id: TERM-SYNC-REPLICATION
+    term: Synchronous replication
+    short_definition: A replication mode where the primary waits until a standby flushes WAL to disk before confirming COMMIT to the client.
+    example: Set synchronous_commit = on and synchronous_standby_names = 'FIRST 1 (pg02_sync)'.
+    first_topic: LES-201
+  - id: TERM-WAL
+    term: WAL (Write-Ahead Log)
+    short_definition: PostgreSQL's sequential log recording every change before it updates data pages, enabling crash recovery, replication, and PITR.
+    example: Streaming replication ships raw WAL segments continuously from primary to standby.
+    first_topic: LES-201
+  - id: TERM-ARCHIVE-COMMAND
+    term: archive_command
+    short_definition: The PostgreSQL setting that copies completed WAL segments safely into off-host backup storage.
+    example: Use pgbackrest archive-push %p — never set archive_command = '/bin/true'.
+    first_topic: LES-202
+  - id: TERM-BASE-BACKUP
+    term: Base backup
+    short_definition: A consistent full physical copy of a PostgreSQL data directory used as the starting point for PITR replay.
+    example: Combine a nightly base backup with archived WAL segments to restore to any minute.
+    first_topic: LES-202
+  - id: TERM-PGBACKREST
+    term: pgBackRest
+    short_definition: An open-source PostgreSQL backup and restore tool supporting WAL archiving, checksum verification, and named PITR.
+    example: Run pgbackrest --stanza=meridian verify to confirm backups have zero corruption.
+    first_topic: LES-202
+  - id: TERM-PITR
+    term: PITR (Point-in-Time Recovery)
+    short_definition: Restoring a database from a base backup and replaying archived WAL up to an exact UTC time or named marker.
+    example: Rewind a ledger onto ea-lab-restore01 to right before a bad batch ran at 14:22.
+    first_topic: LES-202
+  - id: TERM-RESTORE-POINT
+    term: Named restore point
+    short_definition: A human-readable bookmark written into WAL via pg_create_restore_point() so recovery stops cleanly at that exact event.
+    example: Drop pre_batch_20261227 immediately before running an end-of-day fee batch.
+    first_topic: LES-202
+  - id: TERM-RTO
+    term: RTO (Recovery Time Objective)
+    short_definition: The maximum acceptable downtime from declaring an outage until service is verified healthy again.
+    example: Record actual start/end UTC timestamps during every isolated restore drill.
+    first_topic: LES-202
+  - id: TERM-HASH-CHAIN
+    term: Hash-chained audit log
+    short_definition: An append-only table where every row hashes the previous row's hash plus its own payload so edits break the chain.
+    example: Tampering with Row 2 immediately invalidates Row 3's prev_hash check.
+    first_topic: LES-203
+  - id: TERM-IMPLICIT-FLOW
+    term: OAuth implicit flow
+    short_definition: A deprecated OAuth 2.0 flow returning tokens straight inside browser URL fragments; forbidden under RFC 9700.
+    example: Replace response_type=token with Authorization Code + PKCE (S256).
+    first_topic: LES-203
+  - id: TERM-OAUTH-21
+    term: OAuth 2.1 / RFC 9700
+    short_definition: Modern OAuth security rules mandating PKCE, exact redirect URI matching, and removal of insecure legacy flows.
+    example: All banking mobile and web clients use Authorization Code + PKCE (S256).
+    first_topic: LES-203
+  - id: TERM-PKCE
+    term: PKCE (Proof Key for Code Exchange)
+    short_definition: An OAuth extension (RFC 7636) binding an authorization code to a secret client-held verifier hashed with SHA-256.
+    example: Use code_challenge_method=S256 so stolen auth codes cannot be exchanged.
+    first_topic: LES-203
+  - id: TERM-WORM
+    term: WORM (Write Once, Read Many)
+    short_definition: Immutable archive storage preventing silent edits or deletions during the locked retention period.
+    example: Ship signed audit hash-chain tips to WORM storage off-host.
+    first_topic: LES-203
+  - id: TERM-2PC
+    term: 2PC (Two-Phase Commit)
+    short_definition: A distributed locking protocol where all databases hold locks until every participant confirms; unsuitable across external banks.
+    example: Prefer orchestrated Sagas over 2PC when talking to clearing rails.
+    first_topic: TOP-204
+  - id: TERM-PENDING-INQUIRY
+    term: PENDING_INQUIRY state
+    short_definition: A safe holding state used when an external payment call times out so refunds wait for confirmed status.
+    example: Never blind-refund a timed-out pacs.008 — move to PENDING_INQUIRY first.
+    first_topic: TOP-204
+  - id: TERM-SAGA
+    term: Saga pattern
+    short_definition: A sequence of short local database steps coordinated with compensating reversal entries if a later step fails.
+    example: Undo a failed clearing payment with new compensating entries summing to zero.
+    first_topic: TOP-204
+  - id: TERM-SAGA-ORCHESTRATOR
+    term: Saga orchestrator
+    short_definition: A durable controller storing workflow state in PostgreSQL and driving each forward or compensating step idempotently.
+    example: A sweeper queries stuck saga rows with FOR UPDATE SKIP LOCKED after a crash.
+    first_topic: TOP-204
+  - id: TERM-FOUR-EYES
+    term: Four-eyes control
+    short_definition: Segregation of duties requiring one person to prepare a money-moving correction and a second person to approve it.
+    example: Dual sign-off is required before posting a duplicate-payment reversal.
+    first_topic: TOP-205
+  - id: TERM-RECON-BREAK
+    term: Reconciliation break
+    short_definition: Any missing entry, duplicate UETR, or amount mismatch between the internal ledger and an external bank statement.
+    example: Route external-only breaks into a tracked exception queue with aging timers.
+    first_topic: TOP-205
+  - id: TERM-RECONCILIATION
+    term: End-of-day reconciliation
+    short_definition: Daily comparison of internal ledger postings against external clearing bank camt.053 statements down to exact minor units.
+    example: Match on UETR + currency + amount_cents and check COUNT(*) > 1 on both sides.
+    first_topic: TOP-205
+  - id: TERM-SUSPENSE-ACCOUNT
+    term: Suspense account
+    short_definition: A temporary ledger holding account isolating unresolved breaks visibly until investigated and properly cleared.
+    example: Book unexplained external statement lines to suspense pending recall or fee proof.
+    first_topic: TOP-205
+  - id: TERM-TIMING-DIFFERENCE
+    term: Timing difference
+    short_definition: A payment posted internally near cut-off that legitimately settles on the next business day's bank statement.
+    example: Track a 16:59 UTC transfer as open at T+0 and verify it clears on T+1.
+    first_topic: TOP-205
+  - id: TERM-CENTRAL-BANK-MONEY
+    term: Central bank money
+    short_definition: Reserves held directly at the central bank (such as the Eurosystem), carrying zero commercial-bank default risk.
+    example: TIPS settles instant euro credit transfers atomically in central bank money.
+    first_topic: TOP-206
+  - id: TERM-PACS-028
+    term: pacs.028 (ISO 20022)
+    short_definition: A payment status request message sent to ask whether a timed-out transfer settled or was rejected.
+    example: Send pacs.028 using the original UETR — never create a new UETR on timeout.
+    first_topic: TOP-206
+  - id: TERM-PREFUNDED-LIQUIDITY
+    term: Prefunded liquidity
+    short_definition: Cash deposited in advance inside a dedicated settlement account so instant payments can settle immediately 24/7.
+    example: Monitor TIPS cash balance around the clock to avoid weekend liquidity rejections.
+    first_topic: TOP-206
+  - id: TERM-SCT-INST
+    term: SCT Inst (SEPA Instant)
+    short_definition: The European Payments Council rulebook for 24/7/365 real-time euro credit transfers.
+    example: Verify current scheme caps and deadlines online — marked [UNVERIFIED] offline.
+    first_topic: TOP-206
+  - id: TERM-TIPS
+    term: TIPS (TARGET Instant Payment Settlement)
+    short_definition: The Eurosystem's 24/7/365 platform settling instant euro payments in central bank money.
+    example: Originator banks send pacs.008 through TIPS and await ACSC or RJCT confirmation.
+    first_topic: TOP-206
+  - id: TERM-DCS
+    term: DCS (Distributed Configuration Store)
+    short_definition: A replicated consensus store (such as etcd or Consul) holding cluster state and the active leader lease.
+    example: Patroni uses a 3-node etcd DCS to prevent split-brain promotions.
+    first_topic: TOP-207
+  - id: TERM-FAILURE-DOMAIN
+    term: Failure domain
+    short_definition: A group of machines that can fail together from one shared fault like a hypervisor, rack, power feed, or site.
+    example: Place pg01, pg02, and the witness VM in three separate failure domains.
+    first_topic: TOP-207
+  - id: TERM-LEADER-LEASE
+    term: Leader lease (TTL)
+    short_definition: A time-limited lock in the DCS that the primary must keep renewing to prove it still holds majority quorum.
+    example: If the lease TTL expires after isolation, only a majority partition may elect a new leader.
+    first_topic: TOP-207
+  - id: TERM-RAFT
+    term: Raft consensus
+    short_definition: A consensus algorithm (used by etcd) requiring a strict majority of voters to elect leaders and commit state.
+    example: A 3-node Raft cluster requires 2 of 3 votes to stay writable.
+    first_topic: TOP-207
+  - id: TERM-WATCHDOG
+    term: Linux watchdog (/dev/watchdog)
+    short_definition: A kernel/hardware timer that forcibly resets a host if Patroni stops kicking it, stopping zombie primaries.
+    example: Keep watchdog reset strictly shorter than the leader-lease TTL.
+    first_topic: TOP-207
+  - id: TERM-FAILOVER
+    term: Unplanned failover
+    short_definition: An emergency promotion of a standby after the primary crashes or loses quorum unexpectedly.
+    example: Reserve failover for real outages; use switchover for routine patching.
+    first_topic: TOP-208
+  - id: TERM-PATRONI
+    term: Patroni
+    short_definition: An open-source PostgreSQL high-availability template managing leader elections, watchdog fencing, and failover.
+    example: Use patronictl list to view Role, State, Timeline, and Lag across cluster nodes.
+    first_topic: TOP-208
+  - id: TERM-PG-REWIND
+    term: pg_rewind
+    short_definition: A PostgreSQL tool that quickly re-syncs a former primary back onto a new timeline by copying only changed blocks.
+    example: Avoids slow multi-terabyte pg_basebackup rebuilds after short failovers.
+    first_topic: TOP-208
+  - id: TERM-SWITCHOVER
+    term: Planned switchover
+    short_definition: A controlled, zero-data-loss leadership handoff from a healthy primary to a caught-up sync standby.
+    example: Run patronictl switchover before patching Ubuntu on the current primary.
+    first_topic: TOP-208
+  - id: TERM-TIMELINE
+    term: PostgreSQL timeline ID
+    short_definition: A version counter incremented each time a standby promotes so old and new WAL histories never collide.
+    example: Promoting pg02 advances the cluster from Timeline 1 to Timeline 2.
+    first_topic: TOP-208
+  - id: TERM-WAL-LOG-HINTS
+    term: wal_log_hints
+    short_definition: A PostgreSQL setting logging full pages on hint-bit updates so pg_rewind works safely without full checksums.
+    example: Set wal_log_hints = on and initialize clusters with --data-checksums.
+    first_topic: TOP-208
+  - id: TERM-BIT-ROT
+    term: Bit rot (silent data corruption)
+    short_definition: Unplanned flipping of stored bits on disk or backup media that corrupts data without crashing the drive.
+    example: Page checksums catch a single flipped bit during reads or offline scans.
+    first_topic: TOP-209
+  - id: TERM-DATA-CHECKSUMS
+    term: PostgreSQL data checksums
+    short_definition: Per-page 8 KB integrity checksums enabled via initdb --data-checksums to detect silent storage corruption.
+    example: Check SHOW data_checksums; to verify protection is active on every cluster node.
+    first_topic: TOP-209
+  - id: TERM-PG-CHECKSUMS
+    term: pg_checksums
+    short_definition: A PostgreSQL CLI tool that checks, enables, or disables data page checksums on a cleanly stopped cluster.
+    example: Run pg_checksums --check on a restored backup copy inside a sandbox VM.
+    first_topic: TOP-209
+  - id: TERM-PGBACKREST-VERIFY
+    term: pgBackRest verify
+    short_definition: A repository verification command checking recorded file hashes and WAL archive continuity.
+    example: Schedule pgbackrest verify so missing WAL segments fail loudly instead of silently.
+    first_topic: TOP-209
+  - id: TERM-RPO-ZERO
+    term: RPO = 0 verification
+    short_definition: Proving zero committed transactions are lost by matching recovered rows against an external canary commit log.
+    example: Confirm every acknowledged canary tx_id exists on the promoted standby and SUM(amount) = 0.
+    first_topic: TOP-209
+  - id: TERM-AUTHORIZATION-CODE-INTERCEPTION
+    term: Authorization code interception
+    short_definition: An attack where a rogue app or proxy steals a short-lived OAuth authorization code and tries to swap it for tokens.
+    example: Mandatory PKCE (S256) makes intercepted codes useless without the secret code_verifier.
+    first_topic: TOP-210
+  - id: TERM-MIX-UP-ATTACK
+    term: OAuth mix-up attack
+    short_definition: Tricking a multi-IdP client into sending a valid authorization code from an honest server to an attacker's token endpoint.
+    example: Defend by validating the RFC 9207 iss parameter on every authorization callback.
+    first_topic: TOP-210
+  - id: TERM-OPEN-REDIRECT
+    term: Open redirector
+    short_definition: An endpoint that bounces users to any URL given in a query parameter, enabling OAuth code theft.
+    example: Never expose /goto?url=... on a banking client domain registered with OAuth.
+    first_topic: TOP-210
+  - id: TERM-REFRESH-TOKEN-ROTATION
+    term: Refresh token rotation
+    short_definition: Issuing a brand-new refresh token on every refresh call and revoking the entire family if an old one is replayed.
+    example: Reuse of a rotated refresh token signals theft and forces fresh customer login.
+    first_topic: TOP-210
+  - id: TERM-ROPC
+    term: ROPC (Resource Owner Password Credentials)
+    short_definition: A deprecated OAuth grant (grant_type=password) that sends raw user passwords directly through a client app.
+    example: RFC 9700 bans ROPC because it breaks MFA and exposes passwords unnecessarily.
+    first_topic: TOP-210
+  - id: TERM-BEARER-TOKEN
+    term: Bearer token
+    short_definition: An unbound access token that works like cash — anyone who steals the token string can replay it until expiry.
+    example: Replace raw Bearer tokens with mTLS or DPoP sender-constrained tokens on banking APIs.
+    first_topic: TOP-211
+  - id: TERM-CNF-CLAIM
+    term: cnf (Confirmation) claim
+    short_definition: A JWT claim storing a cryptographic hash (thumbprint) of the certificate or public key allowed to use the token.
+    example: mTLS sets cnf.x5t#S256 while DPoP sets cnf.jkt.
+    first_topic: TOP-211
+  - id: TERM-DPOP
+    term: DPoP (RFC 9449)
+    short_definition: Demonstrating Proof of Possession — an OAuth method binding tokens to an ephemeral client key using per-request signed headers.
+    example: Use DPoP for customer SPAs and mobile banking apps where X.509 client certs are impractical.
+    first_topic: TOP-211
+  - id: TERM-RFC-8705
+    term: RFC 8705 (mTLS OAuth)
+    short_definition: The OAuth standard for Mutual-TLS client authentication and X.509 certificate-bound access tokens.
+    example: Ideal for server-to-server partner bank SEPA APIs over private PKI.
+    first_topic: TOP-211
+  - id: TERM-SENDER-CONSTRAINED
+    term: Sender-constrained token
+    short_definition: An access or refresh token bound cryptographically to the caller's private key so stolen copies fail with HTTP 401.
+    example: The API checks both the JWT signature and live proof matching the cnf thumbprint.
+    first_topic: TOP-211
+  - id: TERM-OIDC
+    term: OIDC (OpenID Connect)
+    short_definition: An identity and authentication layer built on top of OAuth 2.0 that issues signed JWT ID Tokens and standardizes discovery metadata.
+    example: Retail web apps use OIDC with Keycloak to authenticate customers and fetch signing keys via Discovery.
+    first_topic: TOP-212
+  - id: TERM-JWKS
+    term: JWKS (JSON Web Key Set)
+    short_definition: A JSON document (RFC 7517) published by an Identity Provider listing active and overlapping public keys indexed by kid for JWT signature verification.
+    example: Payments API fetches jwks_uri from Discovery and matches the JWT header kid during key rotation.
+    first_topic: TOP-212
+  - id: TERM-ID-TOKEN
+    term: ID Token (OIDC)
+    short_definition: A signed JWT issued by an OIDC provider proving who authenticated and when (sub, auth_time, nonce) — intended for the client app, not backend APIs.
+    example: Verify the ID Token nonce on login callback, and send an audience-scoped Access Token to payments-api.
+    first_topic: TOP-212
+  - id: TERM-KEYCLOAK-REALM
+    term: Keycloak Realm
+    short_definition: An isolated identity tenant in Keycloak with its own users, clients, roles, MFA policies, and signing keys.
+    example: Separate meridian-retail and meridian-staff into distinct realms so customer tokens cannot reach admin APIs.
+    first_topic: TOP-212
+  - id: TERM-BOLA
+    term: BOLA (Broken Object Level Authorization)
+    short_definition: OWASP API1 — a flaw where an authenticated user accesses or modifies another user's record by changing an object ID in the request.
+    example: Enforce WHERE account_id = $1 AND owner_id = $jwt_sub on every banking query.
+    first_topic: TOP-213
+  - id: TERM-BFLA
+    term: BFLA (Broken Function Level Authorization)
+    short_definition: OWASP API5 — a flaw where privileged or admin endpoints fail to verify the caller's role or scope, letting regular users invoke admin actions.
+    example: Require explicit staff:compliance roles on POST /v1/admin/freeze-account with default-deny middleware.
+    first_topic: TOP-213
+  - id: TERM-BOPLA
+    term: BOPLA (Broken Object Property Level Authorization)
+    short_definition: OWASP API3 — combines Excessive Data Exposure on reads and Mass Assignment on writes when APIs fail to allowlist object fields.
+    example: Use strict Input DTOs to reject unexpected role or daily_limit_cents fields on PATCH /v1/profile.
+    first_topic: TOP-213
+  - id: TERM-SSRF
+    term: SSRF (Server-Side Request Forgery)
+    short_definition: OWASP API7 — tricking a server into sending outbound HTTP requests to internal IPs or cloud metadata endpoints.
+    example: Block RFC 1918, 127.0.0.0/8, and 169.254.169.254 after DNS resolution and route webhooks via a DMZ egress proxy.
+    first_topic: TOP-213
+  - id: TERM-DYNAMIC-SECRETS
+    term: Dynamic secrets
+    short_definition: Unique, short-lived credentials generated on demand by a secrets engine (such as OpenBao/Vault) and automatically revoked when their lease expires.
+    example: Mint a 4-hour PostgreSQL role per payments-svc pod instead of sharing a static password.
+    first_topic: TOP-214
+  - id: TERM-DUAL-SECRET-ROTATION
+    term: Dual-secret (overlapping) rotation
+    short_definition: Rotating a static credential using two active slots (slot_A and slot_B) so workloads cut over cleanly before the old slot is revoked.
+    example: Provision slot_B, cut over apps, confirm zero traffic on slot_A, then revoke slot_A with zero downtime.
+    first_topic: TOP-214
+  - id: TERM-OBJECT-LOCK
+    term: S3 Object Lock (Compliance Mode)
+    short_definition: A WORM storage lock preventing any user — including root or storage administrators — from overwriting or deleting an object before its retention date.
+    example: Archive hash-chained banking audit batches for 7 years using Compliance Mode in an isolated Audit account.
+    first_topic: TOP-214
+  - id: TERM-K3S
+    term: k3s (Lightweight Kubernetes)
+    short_definition: A CNCF-certified, lightweight Kubernetes distribution packaged as a single binary suitable for hardened on-premises labs and edge clusters.
+    example: Enable --protect-kernel-defaults and a NetworkPolicy-enforcing CNI when hardening k3s.
+    first_topic: LES-301
+  - id: TERM-PSA-RESTRICTED
+    term: Pod Security Admission (Restricted)
+    short_definition: Kubernetes's strictest built-in namespace admission profile enforcing non-root execution, dropping ALL capabilities, seccomp, and blocking privileged pods.
+    example: "Label the payments namespace with pod-security.kubernetes.io/enforce: restricted."
+    first_topic: LES-301
+  - id: TERM-NETWORK-POLICY
+    term: Kubernetes NetworkPolicy
+    short_definition: A namespace-scoped firewall specification controlling allowed pod ingress and egress flows — requires a policy-enforcing CNI to take effect.
+    example: Apply default-deny Ingress + Egress first, then allowlist CoreDNS UDP/TCP 53 and ledger-db TCP 5432.
+    first_topic: LES-301
+  - id: TERM-SECCOMP
+    term: seccomp (RuntimeDefault)
+    short_definition: A Linux kernel syscall filter that blocks dangerous system calls inside a container to reduce container-escape risk.
+    example: "Set seccompProfile.type: RuntimeDefault on every banking pod securityContext."
+    first_topic: LES-301
+  - id: TERM-PROXMOX-VE
+    term: Proxmox VE
+    short_definition: An open-source enterprise virtualization platform built on Debian, KVM/QEMU, Corosync HA clustering, Ceph/ZFS, and Proxmox Backup Server.
+    example: Evaluate Proxmox VE with per-socket enterprise support as a Wave 1-2 target in a Broadcom VCF exit plan.
+    first_topic: LES-302
+  - id: TERM-VIRT-V2V
+    term: virt-v2v
+    short_definition: An open-source VM migration tool that converts foreign hypervisor disk images (e.g., VMware VMDK) to KVM/QCOW2 and injects VirtIO guest drivers.
+    example: Consolidate VMware snapshots and run virt-v2v for legacy pet VMs that cannot be rebuilt via IaC.
+    first_topic: LES-302
+  - id: TERM-EXIT-STRATEGY
+    term: DORA ICT Exit Strategy
+    short_definition: A documented, realistic, and tested plan required under EU DORA Article 28 to transition off a critical ICT provider without disrupting banking services.
+    example: Prove exit readiness with timed migration waves, IaC rebuilds, and verified backup restores.
+    first_topic: LES-302
+  - id: TERM-ETCD-KMS
+    term: Kubernetes KMS v2 Encryption Provider
+    short_definition: A kube-apiserver encryption plugin interface using envelope encryption so etcd stores ciphertext while an external HSM protects the root KEK.
+    example: List kms (v2) first in EncryptionConfiguration so all new Secret objects store k8s:enc:kms:v2 ciphertext.
+    first_topic: LES-303
+  - id: TERM-ENVELOPE-ENCRYPTION
+    term: Envelope encryption (DEK / KEK)
+    short_definition: A two-tier cryptographic pattern where a fast local Data Encryption Key (DEK) encrypts payloads and a protected Key Encryption Key (KEK) wraps the DEK.
+    example: kube-apiserver encrypts Secrets with an AES-GCM DEK wrapped by an HSM-resident KEK.
+    first_topic: LES-303
+  - id: TERM-K8S-RBAC
+    term: Kubernetes RBAC (Role / RoleBinding)
+    short_definition: Kubernetes's role-based access control system governing which subjects may perform specific verbs on specific API resources.
+    example: Prefer namespace-scoped Roles without wildcards and lock cluster-admin behind break-glass approval.
+    first_topic: LES-303
+  - id: TERM-CIS-BENCHMARK
+    term: CIS Benchmark
+    short_definition: Consensus-driven security configuration baselines published by the Center for Internet Security (Level 1 practical baseline, Level 2 defense-in-depth).
+    example: Harden Ubuntu 24.04 LTS banking hosts against the verified latest CIS Benchmark revision via Ansible.
+    first_topic: TOP-304
+  - id: TERM-APPARMOR
+    term: AppArmor
+    short_definition: Ubuntu's path-based Linux Mandatory Access Control (MAC) framework confining services to explicit file and capability profiles.
+    example: Run AppArmor profiles in enforce mode rather than complain mode on production banking nodes.
+    first_topic: TOP-304
+  - id: TERM-AUDITD
+    term: auditd (Linux Audit Daemon)
+    short_definition: The Linux kernel auditing subsystem recording security-relevant file changes, privilege escalations, and syscalls with optional immutable (-e 2) rules.
+    example: Monitor /etc/passwd, /etc/sudoers, and /etc/ssh/sshd_config with auditd and ship logs to WORM SIEM.
+    first_topic: TOP-304
+  - id: TERM-SYSCTL-HARDENING
+    term: Kernel sysctl hardening
+    short_definition: Tuning Linux kernel runtime parameters under /etc/sysctl.d/ to enforce ASLR, hide kernel pointers, block ICMP redirects, and enable SYN cookies.
+    example: Enforce net.ipv4.ip_forward=0 on pg-ledger while documenting an explicit exception for k3s-worker nodes.
+    first_topic: TOP-304
+  - id: TERM-SBOM
+    term: SBOM (Software Bill of Materials)
+    short_definition: A machine-readable inventory (SPDX or CycloneDX) listing every OS package, library, and transitive dependency inside a software artifact.
+    example: Query digest-indexed CycloneDX SBOMs to find every image containing a vulnerable OpenSSL version in seconds.
+    first_topic: TOP-305
+  - id: TERM-IMAGE-DIGEST
+    term: OCI Image SHA-256 Digest Pinning
+    short_definition: Referencing a container image by its immutable content-addressed @sha256 hash instead of a mutable tag like :latest.
+    example: Pin registry.meridian.internal/payments/sepa-router@sha256:a1b2c3... in production manifests.
+    first_topic: TOP-305
+  - id: TERM-AIRGAPPED-MIRROR
+    term: Offline / Air-Gapped Mirror Registry
+    short_definition: An internal container registry serving vetted, scanned, and signed images to production clusters that have zero direct internet egress.
+    example: Promote approved digests from DMZ quarantine into registry.meridian.internal.
+    first_topic: TOP-305
+  - id: TERM-IMAGE-ATTESTATION
+    term: Container Image Signing & Attestation
+    short_definition: Cryptographically signing an immutable image digest and binding build provenance or SBOM metadata so admission control can verify trust.
+    example: Admission policy rejects any pod whose @sha256 digest lacks a valid Meridian signing signature.
+    first_topic: TOP-305
+  - id: TERM-TAIL-LATENCY
+    term: Tail Latency (p95 / p99)
+    short_definition: High-percentile latency measuring the slowest 5% (p95) or 1% (p99) of requests, exposing stalls hidden by arithmetic averages.
+    example: Even when mean latency is 138 ms, p99 = 4,650 ms reveals a 2% lock-wait outage.
+    first_topic: TOP-306
+  - id: TERM-GOLDEN-SIGNALS
+    term: Four Golden Signals
+    short_definition: "The four core SRE monitoring dimensions: Latency, Traffic, Errors, and Saturation."
+    example: Track 2xx latency histograms separately from 5xx error rates and DB connection pool saturation.
+    first_topic: TOP-306
+  - id: TERM-STRUCTURED-LOGGING
+    term: Structured JSON Logging
+    short_definition: Emitting machine-parseable JSON log lines with standardized fields (UTC timestamp, service, uetr, trace_id, latency_ms) and PCI redaction.
+    example: Filter payments.jsonl by uetr to jump straight from a p99 alert to the slow transfer.
+    first_topic: TOP-306
+  - id: TERM-ALERT-FATIGUE
+    term: Alert Fatigue
+    short_definition: Desensitization of on-call engineers caused by frequent noisy, non-actionable alerts, increasing the risk of missing real outages.
+    example: Replace noisy CPU > 70% pages with symptom-based p99 latency and error-rate alerts.
+    first_topic: TOP-306
+  - id: TERM-FSYNC-LATENCY
+    term: etcd fsync Latency (wal_fsync)
+    short_definition: The time required to flush Raft write-ahead log entries synchronously to disk via fdatasync(); etcd requires p99 < 10 ms.
+    example: Isolate /var/lib/etcd onto dedicated NVMe so nightly ETL never spikes wal_fsync above 10 ms.
+    first_topic: TOP-307
+  - id: TERM-IOPS
+    term: IOPS (Input/Output Operations Per Second)
+    short_definition: A storage performance measure of random read/write operations per second, paired with tail latency for database and etcd sizing.
+    example: Validate NVMe slices with fio small-block synchronous writes before production go-live.
+    first_topic: TOP-307
+  - id: TERM-ETCD-SNAPSHOT
+    term: etcd Consistent Snapshot & Defrag
+    short_definition: A point-in-time Raft state backup captured via etcdctl snapshot save and verified with snapshot status, paired with rolling one-node defragmentation.
+    example: Encrypt hourly etcd snapshots to off-host WORM storage and defrag one member at a time.
+    first_topic: TOP-307
+  - id: TERM-WRITE-AMPLIFICATION
+    term: Storage Write Amplification
+    short_definition: Extra physical flash writes performed by an SSD controller relative to logical writes, worsening sharply when volumes exceed 70%–75% full.
+    example: Keep NVMe volumes under 70% capacity to prevent garbage-collection fsync spikes.
+    first_topic: TOP-307
+  - id: TERM-CAP-THEOREM
+    term: CAP Theorem (CP vs AP)
+    short_definition: A distributed systems principle stating that during a network partition (P), a stateful store must choose Consistency (CP) or Availability (AP).
+    example: Core banking ledgers choose CP so minority partitioned sites reject writes instead of double-spending.
+    first_topic: LES-401
+  - id: TERM-ACTIVE-ACTIVE
+    term: Active-Active Topology
+    short_definition: A multi-site architecture where two or more datacenters simultaneously serve live production traffic.
+    example: Run stateless API gateways Active-Active and use Cell-Based Active-Active for sharded ledgers.
+    first_topic: LES-401
+  - id: TERM-ACTIVE-PASSIVE
+    term: Active-Passive Topology
+    short_definition: A multi-site architecture where one primary site handles all live writes while a standby site replicates WAL for failover.
+    example: Pair Stockholm Primary + Helsinki Sync Standby with an Oslo witness for CP RPO = 0 failover.
+    first_topic: LES-401
+  - id: TERM-CELL-ARCHITECTURE
+    term: Cell-Based Architecture
+    short_definition: Partitioning customers or regions into independent shards (cells) where each cell has one authoritative primary, capping blast radius.
+    example: Cell-SE runs primary in Stockholm while Cell-FI runs primary in Helsinki with zero split-brain.
+    first_topic: LES-401
+  - id: TERM-CHAOS-GAME-DAY
+    term: Controlled Chaos Game Day
+    short_definition: A scheduled, disciplined resilience exercise that tests a steady-state hypothesis under bounded fault injection with hard abort criteria.
+    example: Run a 45-minute staging brownout Game Day with Incident Commander, Injector, Observer, and Safety Officer roles.
+    first_topic: LES-402
+  - id: TERM-TC-NETEM
+    term: Linux tc-netem
+    short_definition: A Linux Traffic Control queuing discipline that emulates WAN delay, jitter, packet loss, duplication, and corruption on a network interface.
+    example: Inject delay 120ms 20ms loss 10% strictly inside ip netns exec chaos-cli.
+    first_topic: LES-402
+  - id: TERM-BLAST-RADIUS
+    term: Blast Radius
+    short_definition: The maximum scope of users, services, or infrastructure that could be impacted if an experiment or fault goes wrong.
+    example: Contain blast radius by testing inside isolated staging network namespaces with an auto-rollback timer.
+    first_topic: LES-402
+  - id: TERM-STEADY-STATE
+    term: Steady-State Hypothesis
+    short_definition: A measurable baseline of healthy business/SLO behavior verified before and during a chaos experiment.
+    example: Verify SEPA API holds >= 99.9% success and p99 < 600 ms before injecting tc-netem delay.
+    first_topic: LES-402
+  - id: TERM-DORA-TESTING
+    term: DORA Operational Resilience Testing (Chapter IV)
+    short_definition: EU Regulation (EU) 2022/2554 Articles 24-27 mandating annual technical resilience testing of critical ICT systems and tracked remediation.
+    example: Execute and archive annual timed DR failover and failback drills for the Core SEPA Ledger.
+    first_topic: LES-403
+  - id: TERM-TLPT
+    term: TLPT (Threat-Led Penetration Testing)
+    short_definition: TIBER-EU aligned adversarial red-team testing required at least every 3 years for designated significant financial entities under EU DORA.
+    example: Engage an independent external red team to test live critical payment defenses.
+    first_topic: LES-403
+  - id: TERM-DR-EVIDENCE
+    term: Timed DR Failover Evidence Package
+    short_definition: A tamper-evident audit bundle capturing UTC T0..T4 milestones, Measured RTO, canary RPO = 0 proof, and SHA-256 checksums in WORM storage.
+    example: Seal dora-dr-report.json with SHA256SUMS and archive to WORM after every annual drill.
+    first_topic: LES-403
+  - id: TERM-ICT-CONCENTRATION
+    term: ICT Third-Party Concentration Risk
+    short_definition: Systemic exposure from over-relying on a single critical ICT provider or subcontractor, governed by EU DORA Chapter V exit-planning rules.
+    example: Maintain and periodically test a secondary HSM/clearing exit plan.
+    first_topic: LES-403
+  - id: TERM-SLI
+    term: SLI (Service Level Indicator)
+    short_definition: A quantitative ratio of good events to total valid events (good / valid) measuring customer-perceived service quality.
+    example: Measure valid SEPA requests completing with HTTP 2xx in <= 800 ms divided by total valid requests.
+    first_topic: TOP-404
+  - id: TERM-SLO
+    term: SLO (Service Level Objective)
+    short_definition: An internal target value for an SLI over a rolling window (e.g., 99.95% over 30 days), set stricter than the external SLA.
+    example: Set a 99.95% internal SLO to protect a 99.90% partner bank SLA.
+    first_topic: TOP-404
+  - id: TERM-ERROR-BUDGET
+    term: Error Budget & Burn Rate
+    short_definition: The allowed unreliability margin (100% - SLO) over a rolling window, plus the burn rate measuring how fast incidents consume it.
+    example: A 14.4x burn rate across 1h and 5m windows consumes 2% of a 30-day budget per hour and pages P1.
+    first_topic: TOP-404
+  - id: TERM-CHANGE-FREEZE
+    term: Error-Budget Change Freeze
+    short_definition: A pre-agreed governance rule halting non-essential feature deploys when the 30-day error budget hits 0%, allowing only P0 security, rollbacks, and reliability fixes.
+    example: CI blocks feature PRs until rolling 30-day budget recovers above 20%.
+    first_topic: TOP-404
+  - id: TERM-EXPONENTIAL-BACKOFF
+    term: Exponential Backoff with Full Jitter
+    short_definition: A retry scheduling algorithm that doubles the delay ceiling per attempt and randomizes between 0 and the ceiling to prevent synchronized spikes.
+    example: Sleep random(0, min(cap, base * 2^attempt)) before retrying a transient 503 with an Idempotency-Key.
+    first_topic: TOP-405
+  - id: TERM-CIRCUIT-BREAKER
+    term: Circuit Breaker Pattern
+    short_definition: A resilience state machine (Closed -> Open -> Half-Open) that fails fast locally when a dependency's error rate spikes, protecting both caller and callee.
+    example: Trip the Sanctions API breaker OPEN for 30 s and route transfers to PENDING_SANCTIONS_REVIEW.
+    first_topic: TOP-405
+  - id: TERM-BULKHEAD
+    term: Bulkhead Isolation Pattern
+    short_definition: Assigning separate, capped connection or thread pools per downstream dependency so one slow service cannot exhaust resources for unrelated features.
+    example: Cap Marketing Offers to 10 threads so its outage has zero impact on Core Ledger's 80-connection pool.
+    first_topic: TOP-405
+  - id: TERM-RETRY-STORM
+    term: Retry Storm (Thundering Herd)
+    short_definition: A cascading overload caused by many clients retrying simultaneously or across stacked service hops during a dependency recovery.
+    example: Prevent 27x retry storms by retrying at one layer with Full Jitter and a 10% retry budget.
+    first_topic: TOP-405
+  - id: TERM-BLAMELESS-POSTMORTEM
+    term: Blameless postmortem
+    short_definition: An incident review culture assuming engineers acted rationally with available context, focusing on systemic engineering guardrails rather than punishing individuals.
+    example: Replace 'human error — retrain operator' with automated canary gates and connection-pool caps.
+    first_topic: TOP-406
+  - id: TERM-DORA-MAJOR-INCIDENT
+    term: Major ICT-related incident (DORA)
+    short_definition: An operational or security ICT incident breaching EU DORA materiality thresholds (critical service, clients, downtime, value, or data loss) requiring mandatory NCA reporting.
+    example: A 47-minute SEPA Instant outage affecting 18,400 customers triggers Initial, Intermediate, and Final NCA reports.
+    first_topic: TOP-406
+  - id: TERM-FIVE-WHYS
+    term: Multi-branch Five Whys
+    short_definition: A root-cause analysis method tracing multiple contributing chains (code, config, alerts, runbooks) without stopping at a single human action.
+    example: Uncover both the missing canary check and the missing PgBouncer headroom alert.
+    first_topic: TOP-406
+  - id: TERM-NCA
+    term: NCA (National Competent Authority)
+    short_definition: The national EU financial supervisor responsible for overseeing a bank's DORA compliance and receiving major ICT incident reports and Registers of Information.
+    example: Compliance submits verified DORA Initial, Intermediate, and Final incident packets to the bank's NCA.
+    first_topic: TOP-406
+  - id: TERM-CONTROL-MATRIX
+    term: Canonical control matrix
+    short_definition: A single version-controlled registry mapping internal technical controls (CTL-*) 1:N across multiple regulatory frameworks such as DORA, BCBS 239, and PCI DSS.
+    example: Map CTL-LOG-01 (hash-chained WORM log) simultaneously to DORA Art. 9, BCBS 239 P3, and PCI Req. 10.3.
+    first_topic: LES-501
+  - id: TERM-EVIDENCE-ARTIFACT
+    term: Automated evidence artifact
+    short_definition: A machine-generated, UTC-timestamped, SHA-256-hashed JSON/YAML compliance record archived in WORM storage to replace manual audit screenshots.
+    example: Nightly verify_hash_chain.py outputs evidence_ctl_log_01.json with its SHA-256 digest.
+    first_topic: LES-501
+  - id: TERM-TEST-ONCE-COMPLY-MANY
+    term: Test Once, Comply Many
+    short_definition: A compliance architecture principle where one automated technical test generates reusable audit evidence for multiple overlapping regulations.
+    example: One quarterly PITR failover drill satisfies both DORA resilience testing and BCBS 239 stress timeliness.
+    first_topic: LES-501
+  - id: TERM-FINOPS
+    term: FinOps
+    short_definition: A collaborative financial management practice aligning Engineering, Finance, and Architecture on cloud/IT unit economics and value without weakening resilience.
+    example: Pair 3-year reserved baseline DB pricing with autoscaled stateless API pods for payday bursts.
+    first_topic: LES-502
+  - id: TERM-PEAK-TPS
+    term: Peak TPS (Transactions Per Second)
+    short_definition: The maximum burst transaction rate during payday mornings or holiday peaks (often 8x–15x average TPS) used to size N+1 banking capacity.
+    example: Size the SEPA cluster for 440 Year-5 Peak TPS with 1.5x burst margin and 65% post-failover ceiling.
+    first_topic: LES-502
+  - id: TERM-TCO
+    term: 5-Year TCO (Total Cost of Ownership)
+    short_definition: Full multi-year platform cost including compute, HA replicas, compounding WORM storage, cross-AZ egress, HSMs, SRE labor, and legacy dual-run bubbles.
+    example: Include the EUR 420k/yr Year 1–2 legacy dual-run bubble so the CFO sees true cash flow.
+    first_topic: LES-502
+  - id: TERM-UNIT-ECONOMICS
+    term: Unit economics (cost per 1,000 TX)
+    short_definition: Normalizing total platform TCO against business output (such as EUR per 1,000 settled payments) to measure architectural scaling efficiency.
+    example: Unit cost drops from EUR 14.20/1k during dual-run to EUR 5.00/1k in Year 5 after legacy retirement.
+    first_topic: LES-502
+  - id: TERM-ACL
+    term: ACL (Anti-Corruption Layer)
+    short_definition: A boundary translation layer isolating a clean modern domain model from cryptic legacy formats, encodings, and status codes.
+    example: Translate legacy fixed-width strings into ISO 20022 JSON and BIGINT minor units inside the ACL.
+    first_topic: LES-503
+  - id: TERM-ARB
+    term: ARB (Architecture Review Board)
+    short_definition: A cross-functional banking governance forum (Architecture, CISO, CRO/Compliance, CFO, Ops) that reviews and approves major target architectures and ADRs.
+    example: Defend the Strangler-Fig SEPA cutover before the ARB with ADRs, parity logs, and 5-year TCO.
+    first_topic: LES-503
+  - id: TERM-SHADOW-TRAFFIC
+    term: Shadow (dark) traffic
+    short_definition: Forking live production requests to a new service with all external side effects stubbed/isolated to prove cent-for-cent parity before cutover.
+    example: Run 14 days of stubbed shadow SEPA traffic requiring 0 cent fee/balance mismatches.
+    first_topic: LES-503
+  - id: TERM-STRANGLER-FIG
+    term: Strangler-Fig pattern
+    short_definition: Incremental legacy modernization placing a routing facade in front of a monolith and migrating bounded slices/cohorts until legacy can be retired safely.
+    example: Migrate 1% staff accounts first, verify camt.053 reconciliation, then expand to 100% retail.
+    first_topic: LES-503
+  - id: TERM-CRITICAL-DATA-ELEMENT
+    term: Critical Data Element (BCBS 239 CDE)
+    short_definition: A key financial or risk field (such as exposure amount_cents or counterparty LEI) requiring a designated golden source, quality checks, and column-level lineage.
+    example: Bind amount_cents in LCR reports directly to immutable core.ledger_postings.
+    first_topic: TOP-504
+  - id: TERM-DATA-LINEAGE
+    term: Automated data lineage
+    short_definition: Runtime-captured end-to-end provenance tracing how data moves and transforms from golden source tables to regulatory risk reports.
+    example: Trace Friday's EUR 412.5M retail deposit total back to exact ledger snapshot LSNs in seconds.
+    first_topic: TOP-504
+  - id: TERM-LINEAGE-DAG
+    term: Lineage DAG (Directed Acyclic Graph)
+    short_definition: A cycle-free dependency graph of datasets and transformation jobs enabling backward provenance tracing and forward schema-change impact analysis.
+    example: Query the Lineage DAG in CI before renaming counterparty_lei to find all affected risk marts.
+    first_topic: TOP-504
+  - id: TERM-OPENLINEAGE
+    term: OpenLineage
+    short_definition: An open standard for automatically emitting runtime lineage metadata (inputs, outputs, git SHA, column facets) from ETL/ELT jobs.
+    example: Emit OpenLineage COMPLETE events on every ledger-to-LCR pipeline run.
+    first_topic: TOP-504
+  - id: TERM-PAN-TOKENIZATION
+    term: PAN tokenization
+    short_definition: Replacing a raw 16-digit payment card Primary Account Number (PAN) with an irreversible random surrogate token so downstream systems stay out of PCI DSS scope.
+    example: Propagate tok_9f3a... and last4=1111 to Analytics and Support instead of raw PANs.
+    first_topic: TOP-505
+  - id: TERM-SEGMENTATION-TESTING
+    term: CDE segmentation testing (PCI Req. 11.4.5)
+    short_definition: Active network probing from out-of-scope zones toward the Cardholder Data Environment verifying 100% packet blocking on a scheduled and post-change cadence.
+    example: Run semi-annual TCP/UDP probes from zone-analytics to zone-cde-vault confirming 100% DROP.
+    first_topic: TOP-505
+  - id: TERM-TOKEN-VAULT
+    term: Token Vault
+    short_definition: A hardened, HSM-backed service inside the minimal PCI CDE that securely maps random surrogate tokens to encrypted PANs and restricts /detokenize via mTLS.
+    example: Only allowlisted CDE settlement workers with mTLS client certs can call /detokenize.
+    first_topic: TOP-505
+  - id: TERM-CTPP
+    term: CTPP (Critical ICT Third-Party Service Provider)
+    short_definition: A systemic ICT vendor designated by the European Supervisory Authorities (ESAs) under EU DORA Chapter V for direct Lead Overseer supervision.
+    example: Major hyperscalers supporting multiple EU banks' critical functions are CTPP candidates.
+    first_topic: TOP-506
+  - id: TERM-DORA-ROI
+    term: DORA Register of Information (RoI)
+    short_definition: The mandatory relational registry under DORA Art. 28(3) tracking all ICT third-party contracts, LEIs, Critical or Important Functions, and sub-contractor chains.
+    example: Validate all 20-character LEIs and sub-contractor links in CI before NCA RoI submission.
+    first_topic: TOP-506
+  - id: TERM-ICT-CONCENTRATION-RISK
+    term: ICT concentration risk
+    short_definition: Exposure arising from relying heavily on one direct vendor or hidden 4th-party sub-contractor (such as one cloud region) across multiple critical banking functions.
+    example: Block onboarding when 3 of 3 SEPA vendors converge on Cloud-Alpha / eu-north-1.
+    first_topic: TOP-506
+  - id: TERM-STEP-IN-RIGHTS
+    term: Step-in rights
+    short_definition: A contractual clause empowering the bank to temporarily direct or take over a critical vendor's operations during insolvency or severe failure.
+    example: Invoke step-in rights to keep payment switching alive if a processor enters administration.
+    first_topic: TOP-507
+  - id: TERM-ESCROW-AGREEMENT
+    term: Build-verified source escrow
+    short_definition: A neutral third-party deposit holding source code, vendored dependencies, IaC, and DB schemas with periodic automated build checks.
+    example: Run quarterly CI escrow builds offline so code compiles without the vendor's VPN.
+    first_topic: TOP-507
+  - id: TERM-CONCENTRATION-RISK
+    term: ICT concentration risk (TOP-507)
+    short_definition: Systemic exposure caused by multiple critical banking functions or vendors sharing one underlying supplier or fourth-party cloud region.
+    example: Map fourth-party cloud regions in the DORA Register of Information to spot hidden single points of failure.
+    first_topic: TOP-507
+  - id: TERM-PUE
+    term: PUE (Power Usage Effectiveness)
+    short_definition: The ratio of Total Facility Power to IT Equipment Power, measuring datacenter cooling and electrical overhead (ideal approaches 1.0).
+    example: At PUE 1.35, 20 kW of banking servers draw 27 kW of billed facility power.
+    first_topic: TOP-508
+  - id: TERM-ERLANG-SHIFT
+    term: 24x7 Shift FTE coverage
+    short_definition: The headcount needed to staff one continuous 8,760-hour/year operational seat under statutory working-time and leave rules (~5.0–5.5 FTEs).
+    example: Divide 8,760 hours by ~1,700 productive hours/FTE plus handover overlap to avoid labor underestimation.
+    first_topic: TOP-508
+  - id: TERM-HARDWARE-REFRESH
+    term: Hardware refresh cycle
+    short_definition: The planned 3–5 year lifecycle amortization and capital replacement schedule for servers, NVMe storage, switches, and HSMs.
+    example: Budget Year-5 CapEx replacement before vendor support surcharges spike.
+    first_topic: TOP-508
+  - id: TERM-LITTLES-LAW
+    term: Little's Law (L = lambda * W)
+    short_definition: The fundamental queueing identity stating average in-flight concurrency (L) equals arrival rate (lambda) times mean response time (W).
+    example: At 900 TPS and 14.3 ms latency, average active DB concurrency is ~13 sessions.
+    first_topic: TOP-509
+  - id: TERM-MM1-QUEUE
+    term: M/M/1 queueing model
+    short_definition: A single-server queue model showing response time W = S / (1 - rho) spikes nonlinearly as utilization approaches 100%.
+    example: Cap peak utilization at <= 65% so payroll bursts never hit the 90%+ latency cliff.
+    first_topic: TOP-509
+  - id: TERM-WAL-AMPLIFICATION
+    term: WAL amplification
+    short_definition: The 5x–15x expansion of Write-Ahead Log bytes over logical row size caused by full_page_writes, B-tree index updates, and checkpoints.
+    example: Measure real amplified WAL/tx via pg_wal_lsn_diff under load before sizing 5-year storage.
+    first_topic: TOP-509
+  - id: TERM-BURST-FACTOR
+    term: Peak burst factor
+    short_definition: The multiplier between daily average TPS and short high-intensity peaks such as Nordic salary mornings or instant-payment spikes.
+    example: Apply a 25x–30x burst factor plus 5-year compound growth when sizing core ledgers.
+    first_topic: TOP-509
+  - id: TERM-SINGLE-WRITER
+    term: Single-Writer invariant
+    short_definition: A core-migration rule ensuring every account has exactly one authoritative system of record accepting writes at any moment.
+    example: Enforce server-side epoch fencing so Legacy rejects writes (HTTP 409) once a cohort flips to Modern.
+    first_topic: TOP-510
+  - id: TERM-COHORT-ROUTING
+    term: Deterministic cohort routing
+    short_definition: Routing customer or account cohorts consistently to either Legacy or Modern core via a durable, epoch-versioned ownership registry.
+    example: Migrate Cohort R-01 (staff) first, then R-02 (simple retail), while keeping tightly linked facilities together.
+    first_topic: TOP-510
+  - id: TERM-SHADOW-READ
+    term: Shadow read (dark launch)
+    short_definition: Asynchronously mirroring live read requests to a new core in parallel with legacy to verify exact output parity without impacting customers.
+    example: Diff 4M live balance reads across Legacy and Modern to catch 1-cent interest rounding bugs before cutover.
+    first_topic: TOP-511
+  - id: TERM-ABORT-GATE
+    term: Automated Abort Gate
+    short_definition: A machine-enforced quantitative threshold (parity drift, error rate, p99 latency, CDC lag) that halts migration progression immediately.
+    example: Trip an automatic ABORT if persistent balance parity breaks exceed 0 cents.
+    first_topic: TOP-511
+  - id: TERM-ROLLBACK-SWITCH
+    term: Rollback switch
+    short_definition: A pre-tested deterministic routing and epoch-fencing mechanism that safely reverts a cohort to Legacy before the Point of No Return.
+    example: Rehearse flipping Cohort R-02 back to Legacy within 2 minutes during staging smoke drills.
+    first_topic: TOP-511
+  - id: TERM-POINT-OF-NO-RETURN
+    term: Point of No Return (PoNR)
+    short_definition: The cutover milestone after which live customer writes or settled external payments make blind switchback unsafe, requiring roll-forward recovery.
+    example: Lock rollback_enabled = false once external SEPA Instant settlement opens on Modern.
+    first_topic: TOP-511
+  - id: TERM-STATUTORY-RETENTION
+    term: Statutory retention window
+    short_definition: The legally mandated preservation period (typically 5–10 years under EU AML, tax, and banking law) for financial ledgers and audit trails.
+    example: Lock exported 2021 ledger Parquet archives in WORM Compliance Mode until 2031.
+    first_topic: TOP-512
+  - id: TERM-LEGAL-HOLD
+    term: Legal hold
+    short_definition: A formal preservation directive suspending all scheduled deletions or purges for records involved in litigation or regulatory investigation.
+    example: Automated retention purge jobs must abort whenever legal_hold == true.
+    first_topic: TOP-512
+  - id: TERM-CRYPTO-SHREDDING
+    term: Crypto-shredding
+    short_definition: Permanently destroying scoped encryption keys to render archived PII unrecoverable post-retention while keeping immutable WORM hashes intact.
+    example: Destroy the 2016 retention-cohort HSM key to fulfill GDPR erasure without mutating WORM files.
+    first_topic: TOP-512
+  - id: TERM-DECOMMISSION-RUNBOOK
+    term: Decommissioning runbook
+    short_definition: "A gated retirement sequence: zero-traffic discovery, read-only freeze, verified WORM archival, scream test, IAM/cert revocation, and NIST 800-88 wipe."
+    example: Run a 21-day network-isolated scream test before wiping disks to catch forgotten quarterly batch jobs.
+    first_topic: TOP-512
+  - id: TERM-ARCHIMATE
+    term: ArchiMate 3.2
+    short_definition: The Open Group's standard enterprise architecture modeling language connecting Motivation, Business, Application, and Technology layers.
+    example: Trace EU DORA Art. 11 from Motivation down to Patroni synchronous PostgreSQL nodes.
+    first_topic: TOP-513
+  - id: TERM-VIEWPOINT
+    term: Architecture Viewpoint
+    short_definition: A stakeholder-tailored filter over a single architecture model answering one audience's specific concerns (CFO, CISO, or Engineering).
+    example: Present TCO and migration waves to the CFO, and trust boundaries/controls to the CISO.
+    first_topic: TOP-513
+  - id: TERM-TRACEABILITY-MATRIX
+    term: Regulatory Traceability Matrix
+    short_definition: An end-to-end mapping linking regulatory mandates to requirements, technical controls, ADRs, and verification drill evidence with zero orphans.
+    example: Prove BCBS 239 lineage by mapping each rule to WORM manifests, ADR-015, and offline retrieval drills.
+    first_topic: TOP-513

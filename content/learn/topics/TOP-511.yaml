@@ -1,0 +1,428 @@
+schema_version: "1.0"
+id: "TOP-511"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Modernization"
+title: "Shadow-Read Reconciliation, Abort Gates & Rollback Switch"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "De-risk live core banking cutovers by running **asynchronous shadow-read parity comparisons**, enforcing **automated quantitative abort gates**, and designing a deterministic **rollback switch** with a clearly declared **Point of No Return (PoNR)**."
+  prerequisites:
+    - "Understanding of ACL & Single-Writer Cohort Routing (TOP-510) and End-of-Day Reconciliation (TOP-205)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline shadow-read diff comparator and abort-gate evaluator lab)."
+  why_bank_cares: "Unit tests and staging environments never replicate 25 years of production edge cases — negative interest rounding, dormant-account fee waivers, or Nordic holiday calendar quirks. **Shadow reads** prove exact production parity before customers ever touch the new core, while **automated abort gates** and a **tested rollback switch** stop a defective cutover before financial damage compounds."
+  concepts:
+    - heading: "1. Shadow-Read (Dark Launch) Parity Comparison"
+      body: "While `CORE-LEG` remains the sole authoritative writer, the API facade returns the Legacy response to the customer and **asynchronously forks a non-blocking shadow read** to `CORE-MOD` (populated via CDC/change-data-capture). A **Parity Comparator** diffs balances, available funds, interest accruals, and status codes in exact minor units without adding latency or failure risk to live customer calls."
+    - heading: "2. Normalizing Benign Differences vs True Parity Breaks"
+      body: "Shadow reads naturally experience a small CDC replication lag (e.g., 50–300 ms). The comparator must handle **expected replication-window timing skew** (e.g., by comparing at a matching transaction sequence/waterline or re-checking after 1 second) while flagging any persistent **minor-unit balance drift (even 1 cent)** as a hard **P1 parity break**."
+    - heading: "3. Automated Quantitative Abort Gates"
+      body: "Human optimism under cutover pressure is dangerous. Define **machine-enforced Abort Gates** before cutover night — for example: **(a) Balance/ledger mismatch > 0 cents**, **(b) HTTP 5xx error rate > 0.1% over 2 minutes**, **(c) p99 latency > 250 ms**, or **(d) Outbox/reconciliation lag > 30 seconds**. Breaching any gate halts cohort progression automatically."
+    - heading: "4. The Rollback Switch (Pre-PoNR Reversibility)"
+      body: "Before opening external settlement rails or committing irreversible new-only mutations, a **Rollback Switch** can cleanly fence `CORE-MOD`, drain in-flight requests, and flip the cohort routing epoch back to `CORE-LEG` within minutes. Every rollback switch must be **drilled in staging** — an untested rollback switch is usually broken."
+    - heading: "5. Declaring the Point of No Return (PoNR) & Roll-Forward Mode"
+      body: "Once `CORE-MOD` has accepted live customer writes and dispatched settled **SEPA Instant / TIPS (`pacs.008`)** payments that `CORE-LEG` never recorded, flipping blindly back to `CORE-LEG` would **erase customer transactions and double-spend money**. That milestone is the **Point of No Return (PoNR)**. After PoNR, recovery MUST be **roll-forward (fix forward)** or controlled reverse-delta sync, never blind switchback."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Cohort R-02 Shadow-Read & Cutover Gate"
+    scenario: "Nordic Meridian Bank prepares to cut over 50,000 retail accounts (Cohort `R-02`) after 14 days of dark-launch shadow reads."
+    steps:
+      - "Step 1: Run 100% shadow reads for `GET /accounts/{id}/balance` and `GET /statements` for 14 days; CDC feeds `CORE-MOD` continuously while `CORE-LEG` serves customers."
+      - "Step 2: On Day 3, the Parity Comparator catches a **1-cent rounding drift** on 0.04% of monthly interest calculations (`ROUND_HALF_UP` vs banker's rounding `ROUND_HALF_EVEN`). The **Abort Gate** automatically blocks cutover approval."
+      - "Step 3: Engineering fixes the rounding rule in `CORE-MOD` and runs 7 consecutive zero-drift days (0 mismatches across 4.2M shadow reads, p99 = 38 ms)."
+      - "Step 4: During cutover night, Cohort `R-02` flips with `rollback_enabled = true` during internal smoke tests; once external TIPS settlement opens (PoNR declared in war room), the runbook locks `rollback_enabled = false` and switches to roll-forward incident posture."
+  diagram_path: "diagrams/top-511-shadow-read-rollback.svg"
+  diagram_caption: "Figure 1: Asynchronous shadow-read parity comparator feeding automated Abort Gates, with a pre-PoNR Rollback Switch and post-PoNR Roll-Forward boundary."
+  common_mistakes:
+    - "Running shadow reads synchronously in the critical request path so a slow or failing new core degrades live customer latency."
+    - "Ignoring a 'tiny 0.01% mismatch rate' during shadow reads — in banking, even 1 cent of unexplained drift indicates a real accounting bug."
+    - "Flipping a rollback switch blindly AFTER the Point of No Return (post-write / post-SEPA settlement), silently losing committed customer transactions."
+    - "Relying on manual war-room opinions instead of automated, pre-agreed quantitative Abort Gates."
+    - "Allowing shadow-read traffic to trigger side effects (sending real SMS/emails, charging fees, or calling external clearing rails)."
+  key_terms:
+    - "TERM-SHADOW-READ"
+    - "TERM-ABORT-GATE"
+    - "TERM-ROLLBACK-SWITCH"
+    - "TERM-POINT-OF-NO-RETURN"
+    - "TERM-RECON-BREAK"
+  summary:
+    - "Run **asynchronous, side-effect-free shadow reads** to prove 100% minor-unit parity on live production traffic before cutover."
+    - "Enforce **automated quantitative Abort Gates** (zero ledger drift, error-rate and p99 ceilings) so defective cutovers halt immediately."
+    - "Test your **Rollback Switch** pre-PoNR, and strictly lock it once live writes and external settlement cross the **Point of No Return**."
+  sources:
+    - title: "GitHub Engineering — Scientist Pattern (Controlled Shadow-Read Parity Verification)"
+      url: "https://github.com/github/scientist"
+      status: "Verified"
+      cost: "Free"
+    - title: "Google SRE Book — Release Engineering & Canary / Automated Rollback Gates"
+      url: "https://sre.google/sre-book/release-engineering/"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python shadow-read parity comparator, automated abort-gate evaluator, and PoNR-guarded rollback switch inside `/tmp/shadow_rollback_lab`."
+  time_needed: "45 minutes (shadow-read diff check + abort-gate evaluation + PoNR rollback guard + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/shadow_rollback_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic account responses in `/tmp/shadow_rollback_lab` — never sends live traffic or modifies host settings."
+  setup:
+    - "Create `/tmp/shadow_rollback_lab`."
+  steps:
+    - step: 1
+      title: "Compare Legacy vs Modern shadow-read balances and isolate 1-cent rounding drift"
+      command: |
+        mkdir -p /tmp/shadow_rollback_lab && python3 - <<'PY'
+        samples = [
+            {"acct": "SE01", "legacy_cents": 10050, "modern_cents": 10050, "modern_ms": 22},
+            {"acct": "SE02", "legacy_cents": 25001, "modern_cents": 25000, "modern_ms": 28},
+            {"acct": "SE03", "legacy_cents": 99900, "modern_cents": 99900, "modern_ms": 31},
+        ]
+        breaks = [s for s in samples if s["legacy_cents"] != s["modern_cents"]]
+        print("TOTAL_READS:", len(samples), "PARITY_BREAKS:", len(breaks))
+        for b in breaks:
+            print("DRIFT:", b["acct"], "delta_cents=", b["modern_cents"] - b["legacy_cents"])
+        PY
+      expected_output: "Prints 'TOTAL_READS: 3 PARITY_BREAKS: 1' and flags SE02 with delta_cents= -1 (not yet run on your host)."
+    - step: 2
+      title: "Evaluate automated Abort Gates against cutover telemetry"
+      command: |
+        python3 - <<'PY'
+        GATES = {"max_parity_breaks": 0, "max_5xx_pct": 0.10, "max_p99_ms": 250}
+        def check_gates(metrics: dict):
+            failed = []
+            if metrics["parity_breaks"] > GATES["max_parity_breaks"]:
+                failed.append("PARITY_DRIFT")
+            if metrics["error_5xx_pct"] > GATES["max_5xx_pct"]:
+                failed.append("ERROR_RATE")
+            if metrics["p99_ms"] > GATES["max_p99_ms"]:
+                failed.append("LATENCY_SLO")
+            return ("GO", []) if not failed else ("ABORT", failed)
+        print("RUN_A:", check_gates({"parity_breaks": 0, "error_5xx_pct": 0.02, "p99_ms": 42}))
+        print("RUN_B:", check_gates({"parity_breaks": 1, "error_5xx_pct": 0.01, "p99_ms": 38}))
+        PY
+      expected_output: "Prints 'RUN_A: ('GO', [])' and 'RUN_B: ('ABORT', ['PARITY_DRIFT'])' (not yet run on your host)."
+    - step: 3
+      title: "Enforce Point-of-No-Return (PoNR) safety lock on the Rollback Switch"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        def attempt_rollback(cohort_state: dict):
+            if cohort_state["ponr_crossed"]:
+                return {"action": "BLOCKED", "reason": "PoNR crossed (live settled writes exist) -> execute ROLL-FORWARD"}
+            return {"action": "ROLLED_BACK_TO_LEGACY", "new_epoch": cohort_state["epoch"] + 1}
+        res = {
+            "pre_ponr": attempt_rollback({"epoch": 4, "ponr_crossed": False}),
+            "post_ponr": attempt_rollback({"epoch": 5, "ponr_crossed": True}),
+        }
+        out = pathlib.Path("/tmp/shadow_rollback_lab/rollback_guard.json")
+        out.write_text(json.dumps(res, indent=2))
+        print(out.read_text())
+        PY
+      expected_output: "Prints JSON showing ROLLED_BACK_TO_LEGACY pre-PoNR and BLOCKED post-PoNR saved to /tmp/shadow_rollback_lab/rollback_guard.json (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/shadow_rollback_lab/rollback_guard.json"
+    expected_output: "Confirms /tmp/shadow_rollback_lab/rollback_guard.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/shadow_rollback_lab"
+    note: "Deletes only the disposable /tmp/shadow_rollback_lab directory."
+  injected_fault:
+    title: "Blind Post-PoNR Rollback Erases Live Settled Payments"
+    broken_snippet: |
+      # Emergency operator script invoked 45 minutes after live cutover:
+      if modern_p99_ms > 400:
+          set_cohort_owner(cohort="R-02", owner="LEGACY")  # No PoNR check!
+    symptom: "Cohort R-02 already processed 1,420 live SEPA Instant debits on Modern. Switching routing back to Legacy restores pre-cutover balances, letting customers spend the same money twice."
+    diagnosis_prompt: "Why is automatic switchback catastrophic once live writes and external payments have settled, and how should the rollback script be guarded?"
+    fix: "Add a hard `ponr_crossed` lock that disables blind rollback once live customer writes/settlement open; post-PoNR degradation must trigger **roll-forward mitigation** (throttling, hotfix, or reverse-delta sync under freeze)."
+
+practical:
+  title: "Cutover Abort-Gate & Rollback Runbook (Nordic Meridian Bank Cohort R-02)"
+  brief: "Author an executive-grade **Shadow-Read, Abort-Gate & Rollback Runbook** for Nordic Meridian Bank's 50,000-account Cohort `R-02` cutover. Specify the asynchronous shadow-read architecture, exact Go/No-Go quantitative Abort Gates, pre-PoNR rollback procedure, and post-PoNR roll-forward escalation."
+  constraints:
+    - "Shadow reads must add zero latency to customer responses and trigger zero external side effects."
+    - "Zero tolerance (0 cents) for unexplained persistent balance/interest parity breaks."
+    - "Must define the exact Point of No Return (PoNR) trigger and prohibit blind post-PoNR switchback."
+  deliverables:
+    - "Shadow-read architecture & CDC lag normalization rule."
+    - "Quantitative Abort-Gate threshold table (Metric, Threshold, Window, Automated Action)."
+    - "Pre-PoNR Rollback Switch procedure + Post-PoNR Roll-Forward decision tree."
+  rubric:
+    - criterion: "Asynchronous, non-blocking, side-effect-free shadow-read design with CDC lag handling"
+      points: 25
+    - criterion: "Clear quantitative Abort Gates (0-cent ledger drift, 5xx %, p99 latency, outbox/CDC lag)"
+      points: 25
+    - criterion: "Tested pre-PoNR Rollback Switch with epoch fencing and drain window"
+      points: 20
+    - criterion: "Explicit Point of No Return (PoNR) definition and hard lock against blind post-PoNR switchback"
+      points: 20
+    - criterion: "Structured post-PoNR roll-forward / incident containment playbook"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Shadow-Read & Parity Comparator**
+    - Edge facade serves `CORE-LEG` directly and asynchronously mirrors read payloads to `CORE-MOD` with `X-Shadow-Mode: true` (suppressing notifications, audit-billing, and external calls).
+    - Comparator normalizes CDC lag by comparing at matching transaction sequence watermarks or re-verifying transient diffs after 1,000 ms. Any persistent delta != 0 minor units raises a P1 parity break.
+
+    **2. Automated Abort Gates**
+    - **Ledger / Balance Drift:** > 0 persistent breaks -> Automatic ABORT (block cutover).
+    - **HTTP 5xx Error Rate:** > 0.1% over 2 min -> Automatic ABORT / Pre-PoNR Rollback.
+    - **p99 Latency:** > 250 ms over 3 min -> Automatic ABORT / Throttle.
+    - **CDC / Outbox Lag:** > 30 s -> Automatic ABORT (prevent stale cutover snapshot).
+
+    **3. Pre-PoNR Rollback vs Post-PoNR Roll-Forward**
+    - **Pre-PoNR (Smoke Test Window):** External SEPA/TIPS rails remain paused for Cohort `R-02`; only synthetic canary writes run. If any gate trips, execute `rollback_switch --cohort R-02` (fences Modern, increments epoch, returns routing to Legacy in < 2 min).
+    - **PoNR Declaration:** Opening live customer writes and external TIPS/SEPA settlement locks `ponr_crossed = true`. Post-PoNR, blind rollback is prohibited; mitigate via traffic throttling, rapid hotfix, or controlled maintenance freeze + forward repair.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T511-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Shadow-Read Isolation"
+      prompt: "How must shadow reads be executed relative to live customer requests?"
+      options:
+        - "Asynchronously (non-blocking) and side-effect-free so Modern failures or slowness never impact live customers"
+        - "Synchronously blocking the customer response until both cores finish"
+        - "Only by sending real SMS alerts from both cores"
+        - "By deleting the legacy response"
+      correct_index: 0
+      explanation: "Asynchronous shadow reads protect customer latency and availability while gathering live parity evidence."
+    - id: "T511-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Point of No Return"
+      prompt: "What defines the 'Point of No Return (PoNR)' during a core banking cohort cutover?"
+      options:
+        - "When the project kickoff slide deck is created"
+        - "The moment live customer writes and/or settled external payments commit on Modern such that blind switchback to Legacy would lose money or double-spend"
+        - "When the first unit test passes in CI"
+        - "When shadow reads start"
+      correct_index: 1
+      explanation: "Once irreversible state diverges on Modern, blind rollback destroys committed transactions."
+    - id: "T511-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "1-Cent Rounding Drift"
+      prompt: "During 14 days of shadow reads, 12 out of 500,000 interest calculations differ by 1 cent (`0.01 EUR`) between Legacy and Modern. What should the Abort Gate do?"
+      options:
+        - "Ignore it because 0.002% is small"
+        - "Proceed with cutover and fix it next year"
+        - "Block cutover (ABORT) until the rounding rule mismatch is fixed and 100% parity is verified"
+        - "Turn off the parity comparator"
+      correct_index: 2
+      explanation: "Systematic 1-cent drift indicates a real accounting/rounding bug that compounds across millions of postings."
+    - id: "T511-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "CDC Replication Lag"
+      prompt: "A customer receives a deposit on Legacy, and 40 ms later checks their balance. The shadow read on Modern momentarily shows the old balance because CDC lag is 120 ms. How should the comparator handle this?"
+      options:
+        - "Declare permanent corruption immediately"
+        - "Disable CDC"
+        - "Delete the customer account"
+        - "Compare against a matching sequence watermark or re-read after a short lag window before classifying a persistent parity break"
+      correct_index: 3
+      explanation: "Distinguishing transient CDC lag from persistent calculation drift prevents noisy false-positive aborts."
+    - id: "T511-P05"
+      pool: "primary"
+      kind: "recall"
+      topic: "Automated Abort Gates"
+      prompt: "Why are cutover Abort Gates automated rather than left purely to verbal war-room consensus?"
+      options:
+        - "Automation removes schedule pressure and human bias when objective parity, latency, or error thresholds are breached"
+        - "Engineers cannot read dashboards"
+        - "Regulators ban human operators"
+        - "Computers never need monitoring"
+      correct_index: 0
+      explanation: "Pre-committed quantitative gates prevent 'sunk-cost optimism' during stressful late-night cutovers."
+    - id: "T511-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Post-PoNR Incident"
+      prompt: "Two hours after PoNR (10,000 live payments settled on Modern), Modern experiences a 4% timeout spike due to a missing index. What is the right action?"
+      options:
+        - "Blindly flip routing back to Legacy"
+        - "Execute roll-forward mitigation (throttle non-critical reads, apply `CREATE INDEX CONCURRENTLY`, or hotfix) without rolling back to stale Legacy"
+        - "Drop the Modern database"
+        - "Turn off TLS"
+      correct_index: 1
+      explanation: "Post-PoNR recovery must roll forward to preserve committed financial state."
+    - id: "T511-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Shadow Side Effects"
+      prompt: "During shadow-read testing of the Loan Statement API, customers receive duplicate 'Statement Viewed' push notifications. What went wrong?"
+      options:
+        - "PostgreSQL WAL filled up"
+        - "DNS failed"
+        - "The shadow request lacked a side-effect suppression flag (`X-Shadow-Mode: true`) to stub outbound notifications"
+        - "B-tree indexes corrupted"
+      correct_index: 2
+      explanation: "Shadow-mode requests must suppress all external notifications, billing hooks, and clearing dispatches."
+    - id: "T511-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Untested Rollback Switch"
+      prompt: "During a pre-PoNR smoke-test failure, operators run the rollback switch, only to discover Legacy rejects the traffic because its firewall rule was already deleted. Root cause?"
+      options:
+        - "Too many shadow reads"
+        - "Wrong currency code"
+        - "High PUE"
+        - "The rollback switch was never end-to-end rehearsed in staging and Legacy paths were torn down before PoNR"
+      correct_index: 3
+      explanation: "Keep Legacy warm and rehearse the full rollback switch before production cutover."
+    - id: "T511-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Shadow Traffic Overload"
+      prompt: "Mirroring 100% of peak retail read traffic to an undersized Modern staging cluster saturates its CPU. What is the safest way to ramp shadow reads?"
+      options:
+        - "Ramp shadow-read sampling progressively (1% -> 10% -> 50% -> 100%) with circuit-breaker drop if shadow queue backs up"
+        - "Block live customers until Modern catches up"
+        - "Skip shadow reads completely"
+        - "Run shadow reads only once a year"
+      correct_index: 0
+      explanation: "Progressive sampling with a non-blocking circuit breaker protects both Legacy and Modern."
+    - id: "T511-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `TOP-511` offline shadow-read and rollback guard lab?"
+      options:
+        - "rm -rf /var/lib/apt"
+        - "rm -rf /tmp/shadow_rollback_lab"
+        - "rm -rf /etc/passwd"
+        - "killall python3"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/shadow_rollback_lab`."
+
+    - id: "T511-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Dark Launch"
+      prompt: "Why is shadow-read testing also called 'dark launching'?"
+      options:
+        - "Datacenter lights are turned off"
+        - "Logs are encrypted with ROT13"
+        - "The new system runs on live production traffic invisibly without exposing its outputs to customers"
+        - "It only runs after midnight"
+      correct_index: 2
+      explanation: "Dark launching validates production behavior silently before customers see it."
+    - id: "T511-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Rollback Switch Timing"
+      prompt: "During which phase is a deterministic Rollback Switch safe to execute?"
+      options:
+        - "Six months after decommissioning Legacy"
+        - "After 50,000 live SEPA Instant transfers have settled on Modern"
+        - "Any time, without checking state"
+        - "Strictly BEFORE the Point of No Return (PoNR), while no un-synced live customer writes exist on Modern"
+      correct_index: 3
+      explanation: "Rollback is clean and lossless only before PoNR."
+    - id: "T511-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "CDC Lag Abort Gate"
+      prompt: "Ten minutes before Cohort R-02 cutover, CDC replication lag from Legacy to Modern spikes to 4 minutes (abort threshold: 30 seconds). What should happen?"
+      options:
+        - "Abort/delay cutover until CDC catches up to near-zero so the final drain-freeze snapshot is fast and complete"
+        - "Proceed immediately and ignore missing rows"
+        - "Delete the CDC pipeline"
+        - "Turn off checksums"
+      correct_index: 0
+      explanation: "Starting cutover with high CDC lag risks extended freeze windows or stale balances."
+    - id: "T511-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Canary Write Validation"
+      prompt: "How can a bank test real write paths on Modern before declaring PoNR for real customers?"
+      options:
+        - "Test directly on VIP corporate accounts"
+        - "Execute synthetic canary accounts and internal staff test transfers during the pre-PoNR smoke window"
+        - "Disable ACID transactions"
+        - "Skip write testing"
+      correct_index: 1
+      explanation: "Canary and staff accounts validate end-to-end writes safely before opening customer traffic."
+    - id: "T511-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "Parity Comparator Scope"
+      prompt: "Which fields should a banking shadow-read comparator validate beyond raw account balance?"
+      options:
+        - "Only HTTP header capitalization"
+        - "Only server hostname"
+        - "Available balance (holds/overdraft), accrued interest, account status, currency code, and statement line order/amounts"
+        - "Only response JSON whitespace"
+      correct_index: 2
+      explanation: "Customer-visible balances depend on holds, overdraft limits, interest, and status flags — not just ledger balance."
+    - id: "T511-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Rollback Fencing"
+      prompt: "When executing a pre-PoNR rollback from Modern back to Legacy, what must happen to the routing epoch?"
+      options:
+        - "Decrement the epoch back to 1"
+        - "Keep the same epoch number"
+        - "Remove epoch checks"
+        - "Increment the epoch monotonically (e.g., epoch 4 -> epoch 5) so Modern fences any delayed writes"
+      correct_index: 3
+      explanation: "Monotonically increasing epochs prevent replay or stale-cache collisions on rollback too."
+    - id: "T511-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "PII in Parity Diff Logs"
+      prompt: "When the Parity Comparator logs a mismatch for engineering investigation, how should customer data be handled?"
+      options:
+        - "Log pseudonymized account UUIDs, field names, and numeric deltas — never dump raw PANs or full customer PII into debug logs"
+        - "Email full unmasked customer statements to all staff"
+        - "Publish diffs on a public webpage"
+        - "Disable logging"
+      correct_index: 0
+      explanation: "Parity telemetry must respect PCI DSS v4.0.1 and GDPR data minimization."
+    - id: "T511-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "False-Positive Diffs"
+      prompt: "Shadow-read diffs flag 100% of responses as mismatched because `generated_at` timestamps differ by 15 ms. Fix?"
+      options:
+        - "Ignore all balance fields too"
+        - "Exclude non-deterministic metadata (`generated_at`, `request_id`) from strict equality while asserting exact match on all financial fields"
+        - "Hardcode the clock to 2020"
+        - "Stop running shadow reads"
+      correct_index: 1
+      explanation: "Canonicalize nondeterministic metadata while keeping strict 0-cent financial checks."
+    - id: "T511-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Timeout Masking"
+      prompt: "Shadow reads are configured with a 30-second timeout inside the main API thread pool, exhausting worker threads when Modern slows down. Fix?"
+      options:
+        - "Increase timeout to 5 minutes"
+        - "Remove timeouts"
+        - "Isolate shadow dispatch into a separate bounded async queue/worker pool with short timeout (e.g., 500 ms) and drop-on-full policy"
+        - "Add more legacy tables"
+      correct_index: 2
+      explanation: "Bulkhead isolation ensures shadow testing can never starve primary customer worker threads."
+    - id: "T511-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "War-Room PoNR Governance"
+      prompt: "Who should formally sign off crossing the Point of No Return during a major banking cohort cutover?"
+      options:
+        - "An anonymous cron job"
+        - "A junior intern without notice"
+        - "External social media users"
+        - "The designated Cutover Commander + Business/Risk Owner after all automated pre-PoNR gates report green"
+      correct_index: 3
+      explanation: "Crossing PoNR is an explicit, audited governance milestone backed by green automated telemetry."

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t212-title t212-desc">
+  <title id="t212-title">OIDC Authorization Code + PKCE Flow with Keycloak Discovery, JWKS Rotation, and Fail-Closed API Verification</title>
+  <desc id="t212-desc">Architecture diagram showing Retail SPA authenticating via Keycloak meridian-retail realm with PKCE S256, Payments API fetching public keys from JWKS by kid, and rejecting cross-service wrong-audience tokens with HTTP 401.</desc>
+  <defs>
+    <marker id="arr212-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr212-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arr212-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">OIDC &amp; Keycloak Integration: Discovery, JWKS &amp; Fail-Closed Checks</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Isolate customer vs staff realms, fetch signing keys dynamically via JWKS (kid), and enforce iss/aud/alg on every API call.</text>
+
+  <!-- Client box -->
+  <rect x="24" y="76" width="168" height="104" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>
+  <text x="108" y="98" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0f172a">Retail Banking SPA</text>
+  <text x="108" y="114" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#475569">client: retail-web</text>
+  <text x="108" y="132" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.4" fill="#334155">Auth Code + PKCE (S256)</text>
+  <text x="108" y="147" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.4" fill="#334155">Verifies ID Token nonce</text>
+  <text x="108" y="162" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.4" fill="#047857">Sends Access Token to API</text>
+
+  <!-- Keycloak box -->
+  <rect x="292" y="76" width="224" height="104" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.5"/>
+  <text x="404" y="97" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0b3b66">Keycloak IdP (Container)</text>
+  <text x="404" y="113" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#0b3b66">realm: meridian-retail</text>
+  <text x="404" y="130" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.7" fill="#334155">/.well-known/openid-configuration</text>
+  <text x="404" y="145" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.7" fill="#334155">/certs (JWKS: kid-v1, kid-v2)</text>
+  <text x="404" y="163" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" font-weight="bold" fill="#991b1b">/admin blocked at DMZ proxy</text>
+
+  <!-- Payments API box -->
+  <rect x="614" y="76" width="182" height="104" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="705" y="97" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#047857">Core Payments API</text>
+  <text x="705" y="113" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#064e3b">aud: payments-api</text>
+  <text x="705" y="130" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#064e3b">1. Pin alg: RS256 / ES256</text>
+  <text x="705" y="144" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#064e3b">2. Verify sig via JWKS kid</text>
+  <text x="705" y="158" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#064e3b">3. Match iss, aud, exp &lt;= 60s</text>
+
+  <!-- Arrows top row -->
+  <line x1="192" y1="112" x2="286" y2="112" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr212-navy)"/>
+  <text x="239" y="105" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#0b3b66">1. Login + PKCE</text>
+  <line x1="292" y1="142" x2="198" y2="142" stroke="#047857" stroke-width="1.8" marker-end="url(#arr212-grn)"/>
+  <text x="245" y="156" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#047857">2. ID + Access JWT</text>
+
+  <line x1="614" y1="128" x2="522" y2="128" stroke="#0b3b66" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#arr212-navy)"/>
+  <text x="568" y="119" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#0b3b66">Fetch JWKS</text>
+  <text x="568" y="143" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#475569">(cached + cooldown)</text>
+
+  <!-- Bottom comparison: Valid vs Rejected -->
+  <rect x="24" y="198" width="376" height="82" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.2"/>
+  <text x="40" y="218" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#047857">Accepted Call (Valid Audience &amp; Rotated kid-v2)</text>
+  <text x="40" y="236" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#064e3b">hdr: {"alg":"RS256","kid":"kid-v2"}</text>
+  <text x="40" y="251" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#064e3b">jwt: {"iss":".../meridian-retail","aud":["payments-api"]}</text>
+  <text x="40" y="268" font-family="DejaVu Sans, sans-serif" font-size="8.5" font-weight="bold" fill="#047857">Result: 200 OK — zero downtime during key rotation</text>
+
+  <rect x="420" y="198" width="376" height="82" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.2"/>
+  <text x="436" y="218" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#991b1b">Blocked Calls (Fail-Closed HTTP 401)</text>
+  <text x="436" y="236" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#7f1d1d">Wrong aud: {"aud":["rewards-api"]} -&gt; 401_BAD_AUD</text>
+  <text x="436" y="251" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#7f1d1d">Alg tamper: {"alg":"none"}          -&gt; 401_BAD_ALG</text>
+  <text x="436" y="268" font-family="DejaVu Sans, sans-serif" font-size="8.5" font-weight="bold" fill="#991b1b">Wrong realm / staff token / ID token -&gt; 401 + SIEM alert</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Never set verify_aud=False or hardcode IdP public keys — separate realms, pin algorithms, and validate iss + aud on every API.</text>
+</svg>

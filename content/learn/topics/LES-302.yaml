@@ -1,0 +1,430 @@
+schema_version: "1.0"
+id: "LES-302"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Virtualization"
+title: "Broadcom VCF vs Proxmox VE vs KVM/QEMU Exit-Strategy Trade-Offs"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Evaluate on-premises banking virtualization stacks—**Broadcom VMware Cloud Foundation (VCF)**, **Proxmox VE**, and **bare KVM/QEMU + libvirt**—across TCO, HA/storage, skills, vendor lock-in, and **EU DORA (2022/2554) Article 28 ICT exit-strategy** readiness, including VM image migration via `virt-v2v` and `qemu-img`."
+  prerequisites:
+    - "Understanding of KVM virtualization basics (LES-101) and HA quorum / failure domains (TOP-207)."
+    - "Python 3.11+ and optional `qemu-img` on Ubuntu 24.04 LTS for offline TCO & migration readiness modeling."
+  why_bank_cares: "Following Broadcom's shift to bundled per-core **VCF** subscriptions, European banks face sharp renewal increases and heightened **EU DORA (2022/2554)** scrutiny on **ICT third-party concentration risk and documented exit strategies** (Article 28(8)). Architects must quantify migration risk objectively—never assuming a drop-in swap—while keeping workloads portable across hypervisors."
+  concepts:
+    - heading: "1. Broadcom VMware Cloud Foundation (VCF) — Enterprise Suite Trade-Offs"
+      body: "**VCF** bundles ESXi, vCenter, vSAN, NSX, and Aria Operations into a mature, deeply audited platform with 24/7 enterprise SLAs, rich backup-vendor APIs (VADP), and vast banking staff familiarity. Trade-offs: high per-core subscription cost, mandatory suite bundling even if you do not use NSX/vSAN, and acute single-vendor lock-in."
+    - heading: "2. Proxmox VE — Open-Source Cluster Alternative"
+      body: "**Proxmox VE** wraps Debian Linux, **KVM/QEMU**, LXC, Corosync HA clustering, integrated Ceph/ZFS storage, and Proxmox Backup Server (PBS) under a clean Web UI + REST API with predictable per-socket commercial support subscriptions. Trade-offs: smaller enterprise ecosystem than VMware, fewer third-party compliance plugins out of the box, and operational differences in SDN/micro-segmentation (Proxmox SDN vs NSX)."
+    - heading: "3. Raw KVM/QEMU + libvirt (with Ansible / Terraform / OpenStack / KubeVirt)"
+      body: "Running **KVM/QEMU + libvirt** directly on Ubuntu LTS or RHEL gives maximum sovereignty, zero hypervisor license fees, and full Infrastructure-as-Code automation. Trade-offs: **you own the control plane**—live migration orchestration, HA fencing, backup dedupe, RBAC UI, and cluster lifecycle must be engineered and supported by your platform team."
+    - heading: "4. DORA Article 28 ICT Exit-Strategy Architecture"
+      body: "**EU DORA (2022/2554)** requires financial entities to maintain realistic, tested **exit plans** for critical ICT providers without disrupting critical functions. Architecture enablers: decouple apps from hypervisor-specific APIs (run Kubernetes/k3s or standard Linux VMs), standardize on portable storage/backup (PostgreSQL pgBackRest + S3 WORM instead of VM-snapshot-only backups), and maintain a tested VM conversion pipeline."
+    - heading: "5. Technical Migration Mechanics (`virt-v2v` & `qemu-img`)"
+      body: "Migrating a VM from ESXi (`VMDK`) to KVM/Proxmox (`QCOW2` or raw/Ceph RBD) requires more than copying disk bytes: you must inject **VirtIO** storage/network drivers (`virtio-blk`/`virtio-scsi`, `virtio-net`), rebuild initramfs / update Windows registry drivers, remove VMware Tools, reconcile NIC naming (`ens18`), and cut over DNS/firewall rules during a planned maintenance window."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Phased 3-Year VCF Exit & Coexistence Plan"
+    scenario: "Nordic Meridian Bank runs 120 VMs on a 12-host VMware cluster (24 sockets, 768 cores) facing a 3x VCF renewal quote. The Board asks for a risk-controlled architecture decision."
+    steps:
+      - "Step 1 (Workload Triage): Classify the 120 VMs into 3 waves—Wave 1: Dev/Test & stateless k3s worker nodes (45 VMs, lowest risk); Wave 2: Internal tooling & PostgreSQL standbys rebuilt from IaC (45 VMs); Wave 3: Legacy vendor appliances requiring certified support (30 VMs)."
+      - "Step 2 (Target Selection): Adopt **Proxmox VE** (with Enterprise Support + Ceph 3-way replication + PBS) for Waves 1–2 while shrinking VMware footprint to a small isolated cluster for Wave 3 until vendor certification lands."
+      - "Step 3 (Migration Pattern): Prefer **rebuild-from-IaC + database logical/streaming replication** over lift-and-shift `virt-v2v` wherever possible; reserve `virt-v2v` strictly for pet legacy VMs."
+      - "Step 4 (DORA Exit Drill): Document RPO/RTO, validate backup/restore on Proxmox PBS, and run a timed dry-run migration of a non-prod payments stack to prove exit-plan viability."
+  diagram_path: "diagrams/les-302-vcf-proxmox-kvm.svg"
+  diagram_caption: "Figure 1: Side-by-side comparison of Broadcom VCF, Proxmox VE, and KVM/QEMU + libvirt alongside a phased DORA-compliant exit wave plan."
+  common_mistakes:
+    - "Treating hypervisor migration as a 'weekend lift-and-shift' without testing VirtIO drivers, NIC renames, backup agents, and monitoring hooks."
+    - "Underestimating operational staff retraining and 24/7 support SLA gaps when jumping straight to raw KVM/QEMU without a platform team."
+    - "Migrating core PostgreSQL databases via cold `VMDK -> QCOW2` disk conversion instead of standing up a streaming replica on the new hypervisor and performing a planned switchover."
+    - "Ignoring third-party banking software vendor support matrices (some proprietary appliances revoke support if moved off ESXi without vendor sign-off)."
+    - "Writing a paper-only DORA exit strategy without ever running a timed migration and restore drill."
+  key_terms:
+    - "TERM-PROXMOX-VE"
+    - "TERM-VIRT-V2V"
+    - "TERM-EXIT-STRATEGY"
+    - "TERM-KVM"
+    - "TERM-DORA"
+  summary:
+    - "**VCF** offers mature enterprise features at high bundled per-core cost; **Proxmox VE** provides integrated KVM HA/Ceph/PBS at predictable per-socket support cost; **raw KVM/libvirt** maximizes sovereignty at the highest internal engineering burden."
+    - "Satisfy **EU DORA Article 28** by decoupling apps from hypervisor-specific features and preferring **IaC rebuild + DB streaming switchover** over lift-and-shift disk conversion."
+    - "Execute migrations in risk-tiered waves and verify vendor certification, backup/restore parity, and VirtIO driver readiness before cutover."
+  sources:
+    - title: "EU Regulation (EU) 2022/2554 (DORA) — Article 28 (ICT Third-Party Risk & Exit Strategies)"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+    - title: "Proxmox VE Administration Guide"
+      url: "https://pve.proxmox.com/pve-docs/"
+      status: "Verified"
+      cost: "Free"
+    - title: "libguestfs / virt-v2v Official Manual"
+      url: "https://libguestfs.org/virt-v2v.1.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python virtualization TCO, DORA exit-readiness scorer, and `VMDK -> QCOW2` migration pre-flight checker inside `/tmp/virt_exit_lab`."
+  time_needed: "45 minutes (run TCO model + classify migration waves + validate VM pre-flight checklist + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/virt_exit_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`)"
+  isolation_warning: "Runs completely offline inside `/tmp/virt_exit_lab` using synthetic cluster inventories — never modifies host hypervisors or VMs."
+  setup:
+    - "Create `/tmp/virt_exit_lab`."
+  steps:
+    - step: 1
+      title: "Model 3-year illustrative TCO (license/support + engineering FTE) across VCF, Proxmox VE, and raw KVM"
+      command: |
+        mkdir -p /tmp/virt_exit_lab && python3 - <<'PY'
+        # Illustrative planning parameters (replace with actual vendor quotes)
+        cores, sockets, years = 768, 24, 3
+        models = {
+            'VCF_Illustrative':   {'sub_yr': cores * 350, 'ops_fte_yr': 1.0 * 140000},
+            'Proxmox_Enterprise': {'sub_yr': sockets * 1050, 'ops_fte_yr': 1.5 * 140000},
+            'Raw_KVM_Libvirt':    {'sub_yr': 0, 'ops_fte_yr': 3.0 * 140000},
+        }
+        for name, m in models.items():
+            tco = (m['sub_yr'] + m['ops_fte_yr']) * years
+            print(f"{name:20s} 3Y_TCO_EUR={tco:>10,.0f} (sub/yr={m['sub_yr']:,.0f}, ops/yr={m['ops_fte_yr']:,.0f})")
+        PY
+      expected_output: "Prints 3-year illustrative TCO comparison showing subscription vs engineering FTE trade-offs across all three options (not yet run on your host)."
+    - step: 2
+      title: "Run automated workload wave classifier (IaC Rebuild vs DB Switchover vs virt-v2v vs Retain)"
+      command: |
+        python3 - <<'PY'
+        vms = [
+            {'name': 'k3s-worker-01', 'stateless': True, 'db_repl': False, 'vendor_esxi_only': False},
+            {'name': 'pg-ledger-01',  'stateless': False, 'db_repl': True, 'vendor_esxi_only': False},
+            {'name': 'legacy-hsm-gw', 'stateless': False, 'db_repl': False, 'vendor_esxi_only': True},
+            {'name': 'ops-bastion',   'stateless': False, 'db_repl': False, 'vendor_esxi_only': False},
+        ]
+        def classify(v):
+            if v['vendor_esxi_only']: return 'WAVE3_RETAIN_UNTIL_CERTIFIED'
+            if v['stateless']: return 'WAVE1_REBUILD_FROM_IAC'
+            if v['db_repl']: return 'WAVE2_STREAMING_REPLICA_SWITCHOVER'
+            return 'WAVE2_VIRT_V2V_CONVERSION'
+        for v in vms:
+            print(f"{v['name']:15s} -> {classify(v)}")
+        PY
+      expected_output: "Prints wave classification for all 4 VMs (k3s->WAVE1_REBUILD_FROM_IAC, pg->WAVE2_STREAMING_REPLICA_SWITCHOVER, legacy-hsm-gw->WAVE3_RETAIN_UNTIL_CERTIFIED, ops-bastion->WAVE2_VIRT_V2V_CONVERSION) (not yet run on your host)."
+    - step: 3
+      title: "Verify `virt-v2v` pre-flight readiness gate for a Linux guest"
+      command: |
+        python3 - <<'PY'
+        def preflight(vm):
+            blockers = []
+            if vm['active_snapshots'] > 0: blockers.append('consolidate_vmware_snapshots')
+            if not vm['virtio_initramfs']: blockers.append('install_virtio_drivers')
+            if not vm['backup_verified']: blockers.append('verify_pre_migration_backup')
+            return 'READY' if not blockers else f"BLOCKED:{','.join(blockers)}"
+        print('BAD_VM:', preflight({'active_snapshots': 2, 'virtio_initramfs': False, 'backup_verified': True}))
+        print('GOOD_VM:', preflight({'active_snapshots': 0, 'virtio_initramfs': True, 'backup_verified': True}))
+        PY
+      expected_output: "Prints 'BAD_VM: BLOCKED:consolidate_vmware_snapshots,install_virtio_drivers' and 'GOOD_VM: READY' (not yet run on your host)."
+  verification:
+    command: "ls -ld /tmp/virt_exit_lab"
+    expected_output: "Confirms /tmp/virt_exit_lab exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/virt_exit_lab"
+    note: "Deletes only the disposable /tmp/virt_exit_lab directory."
+  injected_fault:
+    title: "Cold VMDK Conversion of Core Ledger Causes 4-Hour Outage and Boot Failure"
+    broken_snippet: |
+      # Migration runbook submitted for Friday night cutover:
+      1. Shut down pg-ledger-01 (2 TB VMDK with 3 active VMware snapshots).
+      2. Copy raw VMDK over 1 Gbps management link to Proxmox host.
+      3. Run qemu-img convert -f vmdk -O qcow2 without checking VirtIO initramfs.
+      4. Power on and hope it boots.
+    symptom: "Copying 2 TB over 1 Gbps takes > 4.5 hours (blowing the 30-minute RTO), and on boot the kernel panics with `ALERT! /dev/sda1 does not exist` because VirtIO storage drivers were missing from initramfs."
+    diagnosis_prompt: "Identify the three critical migration mistakes in this runbook and describe the zero-RPO, low-RTO alternative for PostgreSQL."
+    fix: "Never cold-convert a live 2 TB ledger database over a slow link: provision a fresh PostgreSQL standby VM on Proxmox via IaC, stream WAL replication until lag = 0, run a planned Patroni switchover (< 30s downtime), and for non-DB VMs always consolidate snapshots and inject VirtIO drivers via `virt-v2v`."
+
+practical:
+  title: "Hypervisor Exit-Strategy ADR (Nordic Meridian Bank — DORA Article 28)"
+  brief: "Write an Architecture Decision Record (ADR) comparing **Broadcom VCF**, **Proxmox VE**, and **raw KVM/QEMU + libvirt** for Nordic Meridian Bank's 120-VM estate. Include a 3-wave migration plan, database cutover pattern, backup/DR parity check, and DORA Article 28 exit-drill criteria."
+  constraints:
+    - "Core PostgreSQL ledger cutover must achieve RPO = 0 and RTO < 5 minutes."
+    - "Must address third-party vendor appliances that currently certify only ESXi."
+    - "Must include both subscription cost and internal platform-engineering FTE cost in TCO."
+  deliverables:
+    - "Trade-off comparison matrix (VCF vs Proxmox VE vs raw KVM/libvirt across TCO, HA, storage, skills, lock-in)."
+    - "3-wave migration plan with clear migration method per workload class."
+    - "DORA exit-readiness verification checklist (backups, networking, monitoring, rollback)."
+  rubric:
+    - criterion: "Balanced trade-off matrix covering VCF, Proxmox VE, and raw KVM/libvirt including FTE/ops cost (not just license cost)"
+      points: 25
+    - criterion: "Risk-tiered 3-wave plan isolating ESXi-certified vendor appliances rather than forcing an unsupported jump"
+      points: 20
+    - criterion: "Preferring IaC rebuild + PostgreSQL streaming replica switchover over cold VMDK conversion"
+      points: 25
+    - criterion: "Technical migration readiness (`virt-v2v`, VirtIO drivers, snapshot consolidation, NIC/firewall parity)"
+      points: 15
+    - criterion: "DORA Article 28 testable exit criteria (timed drill, PBS/pgBackRest restore verification, rollback trigger)"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Decision Outcome**
+    Adopt a **dual-track coexistence strategy**: migrate Waves 1–2 (stateless k3s nodes, standard Linux VMs, PostgreSQL clusters) onto **Proxmox VE (Enterprise Subscription + Ceph + Proxmox Backup Server)** while shrinking Broadcom VCF to a minimal isolated cluster strictly for ESXi-only third-party appliances until vendor support expands. Reject raw KVM/libvirt for now because building custom HA/backup/UI tooling requires ~3+ dedicated platform FTEs.
+
+    **2. 3-Wave Migration Plan**
+    - **Wave 1 (Stateless / k3s Workers):** Provision fresh Ubuntu 24.04 VMs on Proxmox via Terraform/Ansible, join k3s cluster, cordon/drain VMware nodes (zero downtime).
+    - **Wave 2 (Core PostgreSQL & Stateful Apps):** Build fresh Proxmox Patroni standbys via IaC, stream WAL until lag = 0, execute planned switchover (RPO = 0, RTO < 1 min). Use `virt-v2v` (after snapshot consolidation and VirtIO checks) only for legacy pet VMs.
+    - **Wave 3 (ESXi-Certified Vendor Appliances):** Retain on downsized VMware cluster; track vendor roadmap annually.
+
+    **3. DORA Article 28 Verification & Rollback**
+    - Confirm pgBackRest + PBS WORM backup/restore parity, nftables/VLAN parity, and SIEM/Prometheus telemetry before any production cutover.
+    - Keep source VMware VMs powered off (not deleted) for 14 days as a clean rollback safety net; record timed dry-run evidence for DORA auditors.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L302-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "DORA Exit Strategy"
+      prompt: "Which EU regulation explicitly mandates documented, testable ICT third-party exit strategies for critical banking functions?"
+      options:
+        - "EU DORA — Regulation (EU) 2022/2554 (Article 28)"
+        - "RFC 8705"
+        - "ISO 20022 camt.053"
+        - "HTTP/3 QUIC"
+      correct_index: 0
+      explanation: "DORA Article 28 requires financial entities to manage ICT concentration risk and maintain realistic exit plans."
+    - id: "L302-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "virt-v2v Purpose"
+      prompt: "What does `virt-v2v` do that a plain `qemu-img convert` does NOT do when migrating a VM from ESXi to KVM?"
+      options:
+        - "Formats the host SSD"
+        - "Converts the disk AND adapts the guest OS (injecting VirtIO drivers, updating bootloader/initramfs, and adjusting device configs)"
+        - "Compresses PostgreSQL WAL logs"
+        - "Issues X.509 certificates"
+      correct_index: 1
+      explanation: "`qemu-img convert` only changes disk format; `virt-v2v` also prepares the guest OS to boot cleanly on KVM/VirtIO."
+    - id: "L302-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Proxmox VE Stack"
+      prompt: "Which underlying Linux hypervisor powers virtual machines in Proxmox VE?"
+      options:
+        - "ESXi VMkernel"
+        - "Hyper-V"
+        - "KVM / QEMU"
+        - "VirtualBox"
+      correct_index: 2
+      explanation: "Proxmox VE builds an integrated HA management, Ceph/ZFS, and backup layer on top of Debian and KVM/QEMU."
+    - id: "L302-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Database Cutover Pattern"
+      prompt: "What is the safest, lowest-downtime way to migrate a 2 TB PostgreSQL 17 banking ledger from VMware ESXi to Proxmox VE?"
+      options:
+        - "Power off PostgreSQL and copy the VMDK over SCP"
+        - "Export the database to CSV files"
+        - "Delete the WAL archive first"
+        - "Provision a new PostgreSQL standby on Proxmox via IaC, sync via streaming replication until lag = 0, and perform a planned switchover"
+      correct_index: 3
+      explanation: "Streaming replication + planned switchover achieves RPO = 0 and sub-minute RTO without VMDK conversion risk."
+    - id: "L302-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Raw KVM Hidden Cost"
+      prompt: "A manager says: 'Raw KVM/QEMU is free, so its 3-year TCO is zero!' Why is this claim flawed?"
+      options:
+        - "License cost is zero, but building and maintaining HA fencing, backup dedupe, RBAC UI, and 24/7 support requires significant platform-engineering FTE cost"
+        - "KVM requires per-core Broadcom licenses"
+        - "KVM cannot run Ubuntu 24.04"
+        - "KVM has no networking stack"
+      correct_index: 0
+      explanation: "True TCO always combines subscription/license fees AND internal engineering/operations FTE effort."
+    - id: "L302-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Vendor Certification"
+      prompt: "A proprietary banking HSM gateway appliance is only vendor-certified on VMware ESXi. How should your exit plan handle it?"
+      options:
+        - "Force-convert it to KVM tonight anyway"
+        - "Place it in Wave 3 on a minimal isolated VMware footprint while engaging the vendor for KVM/Proxmox certification or replacement"
+        - "Shut down the HSM permanently"
+        - "Run it in a developer's laptop"
+      correct_index: 1
+      explanation: "Risk-tiered coexistence avoids voiding critical vendor support while shrinking legacy footprint immediately."
+    - id: "L302-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Reducing Lock-In"
+      prompt: "Which architectural choice most strongly reduces hypervisor vendor lock-in for new banking microservices?"
+      options:
+        - "Relying exclusively on VMware NSX proprietary APIs and VM-snapshot-only backups"
+        - "Hardcoding ESXi MAC addresses in code"
+        - "Running workloads on standard Kubernetes (k3s) with IaC-provisioned Linux nodes and app-level backups (pgBackRest + S3 WORM)"
+        - "Using undocumented VMware Tools hooks"
+      correct_index: 2
+      explanation: "Hypervisor-agnostic IaC, Kubernetes, and app-level backups make underlying hypervisor swaps routine."
+    - id: "L302-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Boot Failure After Convert"
+      prompt: "After converting a Linux VM from ESXi to Proxmox, it drops to an `initramfs` rescue shell unable to find its root disk. Most likely cause?"
+      options:
+        - "Missing `virtio_blk` / `virtio_scsi` kernel drivers in initramfs (or wrong disk controller/UUID mismatch)"
+        - "PostgreSQL deadlock"
+        - "Keycloak JWKS expired"
+        - "DNS TTL too low"
+      correct_index: 0
+      explanation: "Injecting VirtIO drivers into initramfs (or using `virt-v2v`) prevents root-disk boot panics."
+    - id: "L302-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Snapshot Bloat Before Migration"
+      prompt: "Why must active VMware delta snapshots be consolidated before running `virt-v2v`?"
+      options:
+        - "Snapshots disable SSH"
+        - "Unconsolidated snapshot chains risk incomplete/corrupt conversions and dramatically slow disk reads"
+        - "Proxmox deletes snapshots automatically on ESXi"
+        - "VirtIO only works on FAT32"
+      correct_index: 1
+      explanation: "Always consolidate VMware snapshots and verify a clean backup before converting any VM disk."
+    - id: "L302-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command removes the `LES-302` offline lab directory?"
+      options:
+        - "`rm -rf /var/lib/libvirt`"
+        - "`virsh undefine --all`"
+        - "`rm -rf /tmp/virt_exit_lab`"
+        - "`reboot`"
+      correct_index: 2
+      explanation: "Remove only the isolated `/tmp/virt_exit_lab` workspace."
+
+    - id: "L302-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "VCF Licensing Shift"
+      prompt: "What primary commercial change pushed many banks to re-evaluate VMware environments under Broadcom VCF?"
+      options:
+        - "Transition from perpetual/modular licenses to bundled per-core subscription suites (VCF)"
+        - "Removal of Linux guest support"
+        - "Discontinuation of TCP/IP"
+        - "Mandatory public-cloud-only hosting"
+      correct_index: 0
+      explanation: "Bundled per-core VCF subscriptions significantly raised renewal costs for firms not using every suite component."
+    - id: "L302-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Proxmox Backup Server"
+      prompt: "Which companion tool provides deduplicated, encrypted, incremental VM backups for Proxmox VE clusters?"
+      options:
+        - "pg_rewind"
+        - "Proxmox Backup Server (PBS)"
+        - "CoreDNS"
+        - "auditd"
+      correct_index: 1
+      explanation: "Proxmox Backup Server (PBS) provides native chunk-based deduplication, verification, and encryption."
+    - id: "L302-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Proxmox HA Quorum"
+      prompt: "Why does a production Proxmox VE HA cluster require an odd number of votes (minimum 3 nodes or 2 nodes + QDevice witness)?"
+      options:
+        - "To triple RAM speed"
+        - "Because Corosync cannot run on even IP addresses"
+        - "To maintain Corosync majority quorum and prevent split-brain VM starts during a network partition"
+        - "To disable fencing"
+      correct_index: 2
+      explanation: "Just like Patroni/etcd, Corosync HA requires majority quorum (> 50%) plus fencing to avoid split-brain."
+    - id: "L302-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Stateless k3s Wave"
+      prompt: "Why are stateless Kubernetes/k3s worker VMs ideal candidates for Wave 1 of a hypervisor migration?"
+      options:
+        - "New worker VMs can be spun up cleanly via IaC on the target hypervisor and old VMware workers drained with zero downtime"
+        - "They require manual VMDK editing"
+        - "They do not use networking"
+        - "They bypass security policies"
+      correct_index: 0
+      explanation: "Stateless IaC-managed nodes migrate cleanly via rolling replacement rather than disk conversion."
+    - id: "L302-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Paper-Only Exit Plan"
+      prompt: "An auditor reviews Nordic Meridian Bank's DORA exit strategy and finds it is a 2-page PDF that has never been tested. Likely audit finding?"
+      options:
+        - "Fully compliant"
+        - "Non-compliant / deficiency — DORA requires exit plans to be realistic, documented, and periodically tested with evidence"
+        - "Exceeds expectations"
+        - "Irrelevant because virtualization is not ICT"
+      correct_index: 1
+      explanation: "DORA expects practical, tested exit readiness rather than untested theoretical documents."
+    - id: "L302-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Post-Migration Rollback"
+      prompt: "After migrating a critical Linux service VM to Proxmox, why should the powered-off original VM on ESXi be retained for a soak period (e.g., 7–14 days)?"
+      options:
+        - "To keep both VMs writing to the same database simultaneously"
+        - "To waste storage"
+        - "To preserve a known-good fallback point (combined with fresh backups) during early stabilization"
+        - "Because ESXi cannot delete VMs"
+      correct_index: 2
+      explanation: "Retaining the powered-off source VM during soak provides an immediate fallback reference alongside verified backups."
+    - id: "L302-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Network Segmentation Parity"
+      prompt: "When migrating from VMware NSX micro-segmentation to Proxmox VE, what must architects verify before moving PCI/CDE workloads?"
+      options:
+        - "Equivalent zone isolation, VLAN/VXLAN segmentation, and default-deny firewall rules (Proxmox Firewall/nftables + k3s NetworkPolicy)"
+        - "That all VMs share one flat VLAN"
+        - "That firewalls are turned off for 30 days"
+        - "That SSH root login is enabled"
+      correct_index: 0
+      explanation: "Security segmentation parity is mandatory before moving regulated banking workloads."
+    - id: "L302-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "NIC Name Change"
+      prompt: "A migrated Ubuntu VM boots cleanly on Proxmox, but has no network connectivity because `netplan` references `ens192` while VirtIO created `ens18`. Fix?"
+      options:
+        - "Reinstall the kernel"
+        - "Update the guest's `netplan` YAML to match the new VirtIO interface (`ens18` or MAC match) and run `netplan apply`"
+        - "Delete the default route"
+        - "Switch to HTTP"
+      correct_index: 1
+      explanation: "Predictable interface names change when switching from VMXNET3 (`ens192`) to VirtIO (`ens18`)."
+    - id: "L302-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Monitoring Blind Spot"
+      prompt: "Two days after moving Wave 1 VMs to Proxmox, ops realizes host CPU/disk alerts never fired during a storage spike. Root cause?"
+      options:
+        - "Old alerts were wired only to vCenter/Aria metrics; Proxmox/Ceph exporters must be wired into Prometheus/SIEM before production cutover"
+        - "VirtIO disabled Linux metrics"
+        - "Ceph does not expose metrics"
+        - "NTP stopped running"
+      correct_index: 0
+      explanation: "Observability and alerting parity must be part of the pre-cutover readiness gate."
+    - id: "L302-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Slow Migration Link"
+      prompt: "A test `virt-v2v` run of a 500 GB VM saturates the 1 Gbps management VLAN and disrupts SSH/monitoring. Fix?"
+      options:
+        - "Run 10 conversions in parallel"
+        - "Disable SSH"
+        - "Route migration traffic over a dedicated 10/25 Gbps storage/migration VLAN with bandwidth throttling"
+        - "Turn off TLS"
+      correct_index: 2
+      explanation: "Isolating and throttling bulk migration traffic protects management plane stability."

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t512-title t512-desc">
+  <title id="t512-title">Legacy Decommissioning Runbook and Statutory WORM Archival Pipeline</title>
+  <desc id="t512-desc">Six-stage decommissioning workflow from Zero-Traffic Discovery and Read-Only Freeze through Open-Format WORM Compliance Archival, Scream-Test Isolation, Credential Revocation, and NIST SP 800-88 Disposal, paired with Legal Hold and Crypto-Shredding controls.</desc>
+  <defs>
+    <marker id="arr512-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr512-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Legacy Decommissioning &amp; Statutory WORM Archival</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Capture real modernization TCO savings by retiring legacy safely while guaranteeing 10-year tamper-evident auditability.</text>
+
+  <!-- 6-Stage Pipeline Top Row -->
+  <rect x="24" y="74" width="114" height="86" rx="5" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.4"/>
+  <text x="81" y="93" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#0b3b66">1. Zero-Traffic</text>
+  <text x="81" y="109" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">30d DB/FW audit</text>
+  <text x="81" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">Catch hidden BI</text>
+  <text x="81" y="135" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">&amp; ETL feeds</text>
+
+  <line x1="138" y1="117" x2="152" y2="117" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr512-navy)"/>
+
+  <rect x="155" y="74" width="114" height="86" rx="5" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.4"/>
+  <text x="212" y="93" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#0b3b66">2. RO Freeze</text>
+  <text x="212" y="109" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">Revoke writes</text>
+  <text x="212" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">Closing balance</text>
+  <text x="212" y="135" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.2" fill="#0b3b66">SHA-256 hash</text>
+
+  <line x1="269" y1="117" x2="283" y2="117" stroke="#047857" stroke-width="1.8" marker-end="url(#arr512-grn)"/>
+
+  <rect x="286" y="74" width="124" height="86" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="348" y="93" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#047857">3. WORM Archive</text>
+  <text x="348" y="109" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#064e3b">Parquet + DDL</text>
+  <text x="348" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#064e3b">Compliance Lock</text>
+  <text x="348" y="135" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" font-weight="bold" fill="#047857">Offline Query Drill</text>
+
+  <line x1="410" y1="117" x2="424" y2="117" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr512-navy)"/>
+
+  <rect x="427" y="74" width="114" height="86" rx="5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.4"/>
+  <text x="484" y="93" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#991b1b">4. Scream Test</text>
+  <text x="484" y="109" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">21d FW isolate</text>
+  <text x="484" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">Surface hidden</text>
+  <text x="484" y="135" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#7f1d1d">quarterly jobs</text>
+
+  <line x1="541" y1="117" x2="555" y2="117" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr512-navy)"/>
+
+  <rect x="558" y="74" width="112" height="86" rx="5" fill="#f8fafc" stroke="#0b3b66" stroke-width="1.4"/>
+  <text x="614" y="93" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#0b3b66">5. Revoke IAM</text>
+  <text x="614" y="109" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">mTLS CRL</text>
+  <text x="614" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">IAM &amp; FW rules</text>
+  <text x="614" y="135" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">Shrink PCI scope</text>
+
+  <line x1="670" y1="117" x2="684" y2="117" stroke="#047857" stroke-width="1.8" marker-end="url(#arr512-grn)"/>
+
+  <rect x="687" y="74" width="109" height="86" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="1.4"/>
+  <text x="741" y="93" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#047857">6. Wipe &amp; Close</text>
+  <text x="741" y="109" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.3" fill="#064e3b">NIST 800-88</text>
+  <text x="741" y="122" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#064e3b">End contracts</text>
+  <text x="741" y="135" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" font-weight="bold" fill="#047857">Capture OpEx</text>
+
+  <!-- Bottom Left: Legal Hold & Retention Gate -->
+  <rect x="24" y="180" width="376" height="98" rx="6" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.4"/>
+  <text x="38" y="200" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#991b1b">Statutory Retention &amp; Legal Hold Purge Guard</text>
+  <text x="38" y="218" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#7f1d1d">IF legal_hold == TRUE  → BLOCK PURGE (Indefinite)</text>
+  <text x="38" y="235" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#7f1d1d">IF today &lt;= retain_until → BLOCK (5-10 yr AML/Tax)</text>
+  <text x="38" y="252" font-family="JetBrains Mono, monospace" font-size="8.0" fill="#047857">ELSE → Eligible for GDPR Erasure / Purge</text>
+  <text x="38" y="268" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#475569">GDPR Art. 17(3)(b): statutory retention overrides immediate erasure.</text>
+
+  <!-- Bottom Right: Crypto-Shredding -->
+  <rect x="420" y="180" width="376" height="98" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.4"/>
+  <text x="434" y="200" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#0b3b66">Crypto-Shredding Inside Immutable WORM</text>
+  <text x="434" y="218" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#0f172a">• Encrypt PII columns with retention-cohort HSM keys</text>
+  <text x="434" y="235" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#0f172a">• Store ciphertext + ledger structure in WORM Object-Lock</text>
+  <text x="434" y="252" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#047857">• Post-expiry: destroy cohort key → PII unrecoverable,</text>
+  <text x="444" y="267" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#047857">  while WORM SHA-256 audit hash chain stays intact.</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Rule of thumb: never keep a legacy core running 'for audit queries' — prove offline WORM retrieval, scream-test, then power it down.</text>
+</svg>

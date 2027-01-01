@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="l303-title l303-desc">
+  <title id="l303-title">Kubernetes etcd KMS v2 Envelope Encryption, HSM Dual Custody, and RBAC Least Privilege</title>
+  <desc id="l303-desc">Architecture diagram showing RBAC least-privilege gating at kube-apiserver, KMS v2 envelope encryption where local DEKs encrypt secrets stored in etcd as k8s:enc:kms:v2 ciphertext, and a FIPS 140-3 HSM holding the root KEK under 2-of-3 dual custody.</desc>
+  <defs>
+    <marker id="arr303-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+    <marker id="arr303-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arr303-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">etcd Encryption at Rest (KMS v2), RBAC &amp; HSM Key Custody</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">KMS v2 protects etcd disks &amp; backups with HSM-wrapped DEKs; RBAC least privilege protects live API secret reads.</text>
+
+  <!-- Left: RBAC Gate -->
+  <rect x="24" y="76" width="184" height="196" rx="6" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>
+  <text x="116" y="96" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#0f172a">RBAC Least Privilege</text>
+  <rect x="38" y="108" width="156" height="66" rx="4" fill="#ecfdf5" stroke="#047857"/>
+  <text x="116" y="125" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="#047857">Allowed Namespace Role</text>
+  <text x="116" y="140" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#064e3b">verb: get (no list/*)</text>
+  <text x="116" y="154" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#064e3b">resourceNames: [sepa-tls]</text>
+  <text x="116" y="167" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.4" fill="#047857">Audit: Metadata only</text>
+
+  <rect x="38" y="186" width="156" height="72" rx="4" fill="#fef2f2" stroke="#b91c1c"/>
+  <text x="116" y="203" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.6" font-weight="bold" fill="#991b1b">Blocked by Policy</text>
+  <text x="116" y="219" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#7f1d1d">verbs: [*] / resources: [*]</text>
+  <text x="116" y="233" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#7f1d1d">ClusterRole secrets list</text>
+  <text x="116" y="248" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.5" fill="#991b1b">Standing cluster-admin</text>
+
+  <!-- Center: kube-apiserver & etcd -->
+  <rect x="256" y="76" width="268" height="96" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.6"/>
+  <text x="390" y="96" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0b3b66">kube-apiserver (KMS v2 First)</text>
+  <text x="390" y="114" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#334155">1. Verifies RBAC + logs Metadata audit</text>
+  <text x="390" y="130" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#334155">2. Encrypts Secret with ephemeral AES-GCM DEK</text>
+  <text x="390" y="146" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.6" font-weight="bold" fill="#047857">providers: [ kms:v2, identity ]</text>
+  <text x="390" y="162" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#991b1b">(Never put identity:{} first!)</text>
+
+  <rect x="256" y="196" width="268" height="76" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="390" y="216" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" fill="#047857">etcd Cluster (mTLS :2379 / :2380)</text>
+  <text x="390" y="233" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#064e3b">k8s:enc:kms:v2:hsm-kms:&lt;wrapped_DEK+CT&gt;</text>
+  <text x="390" y="250" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">Stolen snapshot or disk = useless ciphertext</text>
+  <text x="390" y="263" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.6" fill="#334155">Re-encrypt all secrets on KEK rotation</text>
+
+  <!-- Right: HSM & Dual Custody -->
+  <rect x="572" y="76" width="224" height="196" rx="6" fill="#eef4fa" stroke="#0b3b66" stroke-width="1.6"/>
+  <text x="684" y="96" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0b3b66">FIPS 140-3 HSM &amp; Custody</text>
+  <rect x="588" y="110" width="192" height="68" rx="4" fill="#ffffff" stroke="#0b3b66"/>
+  <text x="684" y="128" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#0b3b66">Root KEK (Non-Exportable)</text>
+  <text x="684" y="143" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#047857">kek-2026-q4 (active)</text>
+  <text x="684" y="157" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#334155">Wraps/unwraps DEK over</text>
+  <text x="684" y="170" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.4" fill="#334155">unix:///run/kmsplugin.sock</text>
+
+  <rect x="588" y="190" width="192" height="68" rx="4" fill="#ecfdf5" stroke="#047857"/>
+  <text x="684" y="208" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#047857">2-of-3 Dual Custody</text>
+  <text x="684" y="224" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.9" fill="#064e3b">M-of-N officer smartcards</text>
+  <text x="684" y="238" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.9" fill="#064e3b">WORM ceremony audit log</text>
+  <text x="684" y="252" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.9" fill="#064e3b">Quarterly DR decrypt drill</text>
+
+  <!-- Arrows -->
+  <line x1="208" y1="124" x2="250" y2="124" stroke="#047857" stroke-width="1.8" marker-end="url(#arr303-grn)"/>
+  <line x1="208" y1="220" x2="250" y2="152" stroke="#b91c1c" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#arr303-red)"/>
+  <line x1="390" y1="172" x2="390" y2="190" stroke="#047857" stroke-width="1.8" marker-end="url(#arr303-grn)"/>
+  <line x1="524" y1="124" x2="566" y2="124" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr303-navy)"/>
+  <line x1="572" y1="142" x2="530" y2="142" stroke="#0b3b66" stroke-width="1.8" marker-end="url(#arr303-navy)"/>
+  <text x="548" y="116" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.2" fill="#0b3b66">Wrap DEK</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Encrypt etcd with HSM-backed KMS v2, audit secrets at Metadata level only, and eliminate wildcard RBAC roles.</text>
+</svg>

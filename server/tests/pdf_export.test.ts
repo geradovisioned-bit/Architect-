@@ -46,32 +46,28 @@ test('PDF export includes model answer, fault fix, explanations, and personal no
   assert.equal(previewJoined.includes('My measured KVM psql latency note'), true);
 });
 
-test('phase export lists pending unauthored topics honestly without placeholders', async () => {
+test('phase exports cover all 4 phases (PH-1..PH-4) with zero pending topics', async () => {
   const learn = loadAndValidateLearnContent(CONTENT_DIR);
-  const { buffer, plan } = await generateLearnPdfBuffer(learn, {
-    scope: 'phase',
-    targetId: 'PH-1',
-    tabs: ['explanation'],
-    includeAnswers: false,
-    includeNotes: false,
-    notesByTopic: new Map(),
-  });
+  const expectedCounts: Array<[string, number]> = [
+    ['PH-1', 14],
+    ['PH-2', 14],
+    ['PH-3', 13],
+    ['PH-4', 13],
+  ];
 
-  assert.equal(buffer.subarray(0, 5).toString('ascii'), '%PDF-');
-  assert.equal(plan.authoredTopics.length, 14);
-  assert.equal(plan.pendingTopics.length, 0);
-
-  const ph2 = await generateLearnPdfBuffer(learn, {
-    scope: 'phase',
-    targetId: 'PH-2',
-    tabs: ['explanation'],
-    includeAnswers: false,
-    includeNotes: false,
-    notesByTopic: new Map(),
-  });
-  assert.equal(ph2.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
-  assert.equal(ph2.plan.authoredTopics.length, 11);
-  assert.equal(ph2.plan.pendingTopics.length, 3);
+  for (const [phaseId, expectedCount] of expectedCounts) {
+    const { buffer, plan } = await generateLearnPdfBuffer(learn, {
+      scope: 'phase',
+      targetId: phaseId,
+      tabs: ['explanation'],
+      includeAnswers: false,
+      includeNotes: false,
+      notesByTopic: new Map(),
+    });
+    assert.equal(buffer.subarray(0, 5).toString('ascii'), '%PDF-', `${phaseId} must output valid PDF`);
+    assert.equal(plan.authoredTopics.length, expectedCount, `${phaseId} authored count mismatch`);
+    assert.equal(plan.pendingTopics.length, 0, `${phaseId} should have 0 pending topics`);
+  }
 });
 
 test('rejects export when no tabs are selected', async () => {

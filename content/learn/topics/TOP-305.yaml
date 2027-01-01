@@ -1,0 +1,441 @@
+schema_version: "1.0"
+id: "TOP-305"
+version: "1.0.0"
+phase: "PH-3"
+belt: "BELT-GREEN"
+module: "Supply Chain"
+title: "Offline Mirror Registry, SBOMs & SHA-256 Image Pinning"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Eliminate mutable container tag drift and external internet dependency in banking production by operating an **offline mirror registry**, pinning every workload to immutable **`@sha256:` digests**, and generating verifiable **SBOMs (SPDX/CycloneDX)** and cryptographic signatures."
+  prerequisites:
+    - "Understanding of container runtimes, OCI images, and Linux PKI/X.509 trust chains (TOP-110)."
+    - "Python 3.11+ and `sha256sum` on Ubuntu 24.04 LTS (for offline mirror & digest-pinning lab)."
+  why_bank_cares: "A mutable container tag like `postgres:17` or `pay-api:latest` can silently change overnight if an upstream registry is compromised or rebuilt, causing different nodes in Nordic Meridian Bank's Payments zone to run unverified code. Under **EU DORA (2022/2554)** ICT change-management and third-party risk rules and **PCI DSS v4.0.1** (Req 6.3), banks must know the exact software components deployed in production and prove that no unvetted binary can slip in."
+  concepts:
+    - heading: "1. Mutable tags vs immutable SHA-256 digests"
+      body: "An OCI tag such as `app:1.4.2` is merely a mutable pointer that can be overwritten on a registry. Pinning by content-addressed digest (`registry.internal/payments/app@sha256:9f86d0...`) forces the container runtime to verify the manifest hash before starting — any single flipped bit fails closed."
+    - heading: "2. Air-gapped / offline mirror registry"
+      body: "Production banking clusters in CDE or Core Payments zones must have **zero direct internet egress**. Instead, an automated promotion pipeline pulls vetted upstream images into a staging quarantine, scans CVEs, verifies signatures, and mirrors only approved digests into the internal offline registry (`registry.meridian.internal`)."
+    - heading: "3. Software Bill of Materials (SBOM)"
+      body: "An **SBOM** (in **SPDX** or **CycloneDX** JSON format) is a machine-readable inventory of every OS package, language library, and transitive dependency inside an image. When a zero-day CVE (like Log4Shell or an OpenSSL flaw) drops, Nordic Meridian Bank queries its SBOM archive in seconds instead of SSH-ing into hundreds of hosts."
+    - heading: "4. Image signing, attestations & admission control"
+      body: "Signing image digests (e.g., with Sigstore Cosign or internal HSM-backed keys) and attaching signed SBOM attestations lets a cluster admission policy reject any pod that is unsigned, uses a mutable `:latest` tag, or originates outside `registry.meridian.internal`."
+    - heading: "5. Reproducible builds & BCBS 239 / DORA auditability"
+      body: "Storing the Git commit SHA, build provenance, SBOM JSON, and image `@sha256` digest together creates an immutable audit trail linking every running payment container back to reviewed source code."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Promoting a Payment Service Image Offline"
+    scenario: "Nordic Meridian Bank's Payments team releases `sepa-router` v2.3.1 for the isolated Payments zone, which has no outbound internet route."
+    steps:
+      - "Step 1: CI builds `sepa-router` in the DMZ build enclave, computes its exact OCI digest `sha256:a1b2c3...`, and generates a CycloneDX SBOM JSON listing all Go/OS packages."
+      - "Step 2: Security scanner checks the SBOM against the offline vulnerability DB; zero critical CVEs pass the gate, and the release pipeline signs the digest + SBOM attestation."
+      - "Step 3: Promotion job copies the image layers and attestation bundle into the air-gapped internal registry `registry.meridian.internal/payments/sepa-router@sha256:a1b2c3...`."
+      - "Step 4: Production deployment manifest references ONLY the `@sha256:` digest; admission policy rejects any deployment using `:latest` or an unverified digest, logging an audit event."
+  diagram_path: "diagrams/top-305-offline-registry-sbom.svg"
+  diagram_caption: "Figure 1: Mutable upstream tags create supply-chain drift, whereas an offline mirror with SBOM scanning, digest signing, and @sha256 pinning enforces fail-closed production deployments."
+  common_mistakes:
+    - "Deploying `:latest` or floating minor tags (`:17`, `:3.12`) in production manifests instead of `@sha256:` digests."
+    - "Allowing production Kubernetes/container nodes to pull directly from Docker Hub or GitHub Container Registry over the internet."
+    - "Generating SBOMs only at build time without archiving them indexed by image digest for rapid zero-day triage."
+    - "Signing a mutable tag instead of signing the immutable `@sha256:` manifest digest."
+    - "Skipping admission-controller enforcement so developers can bypass the internal mirror by specifying an external registry URL."
+  key_terms:
+    - "TERM-SBOM"
+    - "TERM-IMAGE-DIGEST"
+    - "TERM-AIRGAPPED-MIRROR"
+    - "TERM-IMAGE-ATTESTATION"
+    - "TERM-DORA"
+  summary:
+    - "Pin every production container image to an immutable `@sha256:` digest served exclusively from an internal offline mirror registry."
+    - "Generate and archive an SPDX or CycloneDX SBOM per digest so zero-day CVE exposure can be answered in seconds."
+    - "Enforce fail-closed admission policies that verify internal registry origin, digest pinning, and cryptographic signatures."
+  sources:
+    - title: "OCI Image Specification — Content-Addressable Digests"
+      url: "https://github.com/opencontainers/image-spec/blob/main/descriptor.md"
+      status: "Verified"
+      cost: "Free"
+    - title: "NTIA / CISA — Software Bill of Materials (SBOM) Minimum Elements"
+      url: "https://www.cisa.gov/sbom"
+      status: "Verified"
+      cost: "Free"
+    - title: "EU Regulation (EU) 2022/2554 (DORA) — ICT Risk & Third-Party Management"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a self-contained offline mirror registry simulator in `/tmp/supply_chain_lab` that computes SHA-256 image digests, emits a CycloneDX-style SBOM JSON, verifies digest pinning against tag-tampering attacks, and enforces an admission policy."
+  time_needed: "45 minutes (create mock OCI mirror + SBOM + digest verification + tampering test + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/supply_chain_lab`)."
+    software:
+      - "Python 3.11+ standard library (`hashlib`, `json`, `hmac`, `pathlib`)"
+      - "`sha256sum`"
+  isolation_warning: "Runs completely offline with synthetic OCI layer blobs inside `/tmp/supply_chain_lab` — never touches Docker daemon, live registries, or system packages."
+  setup:
+    - "Create `/tmp/supply_chain_lab/mirror` and `/tmp/supply_chain_lab/sboms`."
+  steps:
+    - step: 1
+      title: "Create a mock OCI image blob, compute its SHA-256 digest, and write an SBOM"
+      command: |
+        mkdir -p /tmp/supply_chain_lab/mirror /tmp/supply_chain_lab/sboms && python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path('/tmp/supply_chain_lab')
+        blob = b'ELF_MOCK_SEPA_ROUTER_V2.3.1_BINARY_PAYLOAD'
+        digest = 'sha256:' + hashlib.sha256(blob).hexdigest()
+        (root / 'mirror' / (digest.replace(':', '_') + '.blob')).write_bytes(blob)
+        sbom = {
+            'bomFormat': 'CycloneDX',
+            'specVersion': '1.5',
+            'metadata': {'component': {'name': 'sepa-router', 'version': '2.3.1', 'digest': digest}},
+            'components': [
+                {'name': 'openssl', 'version': '3.0.13', 'purl': 'pkg:deb/ubuntu/openssl@3.0.13'},
+                {'name': 'pgx', 'version': '5.6.0', 'purl': 'pkg:golang/github.com/jackc/pgx@5.6.0'}
+            ]
+        }
+        (root / 'sboms' / 'sepa-router-2.3.1.cdx.json').write_text(json.dumps(sbom, indent=2))
+        print('MIRRORED_DIGEST:', digest)
+        print('SBOM_COMPONENTS:', len(sbom['components']))
+        PY
+      expected_output: "Prints 'MIRRORED_DIGEST: sha256:...' and 'SBOM_COMPONENTS: 2' (not yet run on your host)."
+    - step: 2
+      title: "Simulate admission controller rejecting mutable tags and tampered blobs"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path('/tmp/supply_chain_lab')
+        sbom = json.loads((root / 'sboms' / 'sepa-router-2.3.1.cdx.json').read_text())
+        pinned = sbom['metadata']['component']['digest']
+        def admit(image_ref: str, blob_bytes: bytes) -> str:
+            if not image_ref.startswith('registry.meridian.internal/'):
+                return 'DENY: external registry forbidden'
+            if '@sha256:' not in image_ref:
+                return 'DENY: mutable tag forbidden, require @sha256 digest'
+            expected = 'sha256:' + image_ref.split('@sha256:')[1]
+            actual = 'sha256:' + hashlib.sha256(blob_bytes).hexdigest()
+            return 'ALLOW' if actual == expected else 'DENY: digest mismatch (tampered blob)'
+        good_blob = (root / 'mirror' / (pinned.replace(':', '_') + '.blob')).read_bytes()
+        print('EXTERNAL:', admit('docker.io/library/nginx:latest', good_blob))
+        print('MUTABLE_TAG:', admit('registry.meridian.internal/payments/sepa-router:2.3.1', good_blob))
+        print('PINNED_VALID:', admit(f'registry.meridian.internal/payments/sepa-router@{pinned}', good_blob))
+        print('PINNED_TAMPERED:', admit(f'registry.meridian.internal/payments/sepa-router@{pinned}', good_blob + b'EVIL'))
+        PY
+      expected_output: "Prints DENY for EXTERNAL, MUTABLE_TAG, and PINNED_TAMPERED, and ALLOW for PINNED_VALID (not yet run on your host)."
+    - step: 3
+      title: "Query archived SBOMs for a simulated zero-day CVE package"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        sbom = json.loads(pathlib.Path('/tmp/supply_chain_lab/sboms/sepa-router-2.3.1.cdx.json').read_text())
+        hits = [c['purl'] for c in sbom['components'] if c['name'] == 'openssl' and c['version'] == '3.0.13']
+        print('CVE_MATCH_IMAGE:', sbom['metadata']['component']['digest'] if hits else 'NONE')
+        print('MATCHED_PURL:', hits)
+        PY
+      expected_output: "Prints the exact affected image digest and matched openssl purl from the archived SBOM (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/supply_chain_lab/mirror /tmp/supply_chain_lab/sboms"
+    expected_output: "Lists the mirrored .blob file and sepa-router-2.3.1.cdx.json inside /tmp/supply_chain_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/supply_chain_lab"
+    note: "Removes only the disposable /tmp/supply_chain_lab directory."
+  injected_fault:
+    title: "Floating Tag Overwrite Bypasses Staging Review"
+    broken_snippet: |
+      # Production Kubernetes deployment manifest:
+      containers:
+        - name: sepa-router
+          image: registry.meridian.internal/payments/sepa-router:2.3
+          imagePullPolicy: Always
+    symptom: "A hotfix overwrites tag `:2.3` in the mirror registry with an unreviewed build; newly scaled pods pull the changed binary while older pods run the previous build, causing inconsistent payment validation."
+    diagnosis_prompt: "Why does `imagePullPolicy: Always` with a mutable `:2.3` tag violate supply-chain immutability, and how do you fix both the manifest and cluster policy?"
+    fix: "Replace the mutable tag with an immutable digest (`registry.meridian.internal/payments/sepa-router@sha256:<64-hex>`) and enforce an admission policy that blocks any image reference lacking `@sha256:` and a valid signature."
+
+practical:
+  title: "Air-Gapped Container Supply-Chain & SBOM Policy (Nordic Meridian Bank)"
+  brief: "Design the end-to-end container promotion and verification pipeline for Nordic Meridian Bank's offline Core Payments cluster. Cover upstream quarantine, SBOM generation/storage, cryptographic signing, `@sha256` digest pinning, admission control, and zero-day CVE response under EU DORA and PCI DSS v4.0.1."
+  constraints:
+    - "Production Payments nodes must have zero outbound internet connectivity."
+    - "Every deployed container must be traceable to an immutable `@sha256` digest, Git commit, and archived SBOM."
+    - "Emergency CVE patching must still pass automated signature and digest verification (no manual bypass of signing)."
+  deliverables:
+    - "Promotion pipeline stages (Quarantine -> Scan/SBOM -> Sign -> Internal Mirror -> Admission)."
+    - "Mandatory admission-controller rules table (allow/deny criteria)."
+    - "Zero-day CVE triage workflow using archived SBOMs."
+  rubric:
+    - criterion: "Clear air-gapped mirror architecture with zero direct production internet egress"
+      points: 25
+    - criterion: "Mandatory `@sha256:` digest pinning and rejection of mutable tags (`:latest`, `:1.2`)"
+      points: 25
+    - criterion: "SBOM generation (SPDX/CycloneDX), digest-indexed archival, and rapid CVE lookup process"
+      points: 20
+    - criterion: "Cryptographic signing of digests/attestations with fail-closed admission verification"
+      points: 20
+    - criterion: "Emergency patch workflow preserving auditability and DORA/PCI DSS compliance"
+      points: 10
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Air-Gapped Promotion Pipeline**
+    - **Stage 1 (DMZ Quarantine):** Pull approved upstream base images into a staging registry; production clusters have firewall-enforced zero internet egress.
+    - **Stage 2 (Build & SBOM):** Build deterministically from pinned base digests; generate CycloneDX/SPDX SBOM JSON and scan against offline vulnerability feeds.
+    - **Stage 3 (Sign & Attest):** Sign the exact `@sha256:` manifest digest (never the tag) using internal HSM/KMS signing keys and attach the SBOM attestation.
+    - **Stage 4 (Offline Mirror Sync):** Mirror verified blobs + signatures into `registry.meridian.internal` over a one-way promotion channel.
+
+    **2. Fail-Closed Admission Rules**
+    - **Origin:** Image MUST start with `registry.meridian.internal/`.
+    - **Immutability:** Image MUST include `@sha256:<64-hex>`; reject `:latest` or tag-only refs.
+    - **Signature:** Cryptographic signature on the digest MUST verify against Meridian's trusted public key; reject unsigned or expired attestations.
+
+    **3. Zero-Day Triage & Emergency Patching**
+    Query the digest-indexed SBOM repository by Package URL (`purl`) to list every affected running workload in seconds. Emergency patches run through the same fast-track CI lane that rebuilds, re-scans, signs the new digest, and promotes cleanly — preserving full EU DORA and PCI DSS v4.0.1 audit trails.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T305-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Digest Pinning"
+      prompt: "Why should production banking manifests pin images using `@sha256:<digest>` instead of `:1.4.2`?"
+      options:
+        - "Tags are mutable pointers that can be overwritten, whereas `@sha256:` digests are content-addressed and fail closed if modified"
+        - "Digests compress the image by 90%"
+        - "Tags do not work with TLS"
+        - "Digests bypass the need for vulnerability scanning"
+      correct_index: 0
+      explanation: "A digest cryptographically locks the exact manifest and layer hashes."
+    - id: "T305-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "SBOM Formats"
+      prompt: "Which two open standards are widely used for machine-readable Software Bills of Materials (SBOMs)?"
+      options:
+        - "CSV and BMP"
+        - "SPDX and CycloneDX"
+        - "SMTP and SNMP"
+        - "HTML and PDF"
+      correct_index: 1
+      explanation: "SPDX and CycloneDX are the standard machine-readable SBOM formats."
+    - id: "T305-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Zero-Day CVE Triage"
+      prompt: "A critical OpenSSL vulnerability is announced at 03:00 UTC. How does an archived SBOM repository help Nordic Meridian Bank?"
+      options:
+        - "It automatically patches the Linux kernel"
+        - "It disables TLS until morning"
+        - "It lets engineers query every deployed image digest for the affected OpenSSL version in seconds without logging into production hosts"
+        - "It hides the vulnerability from auditors"
+      correct_index: 2
+      explanation: "Digest-indexed SBOMs provide instant software inventory across the fleet."
+    - id: "T305-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Air-Gapped Egress"
+      prompt: "A developer asks to open port 443 from the Core Payments cluster to `registry-1.docker.io` so pods can pull images faster. Best EA decision?"
+      options:
+        - "Allow it for 30 days"
+        - "Allow it only on weekends"
+        - "Open port 80 instead"
+        - "Deny — keep zero internet egress from Payments and promote vetted digests through the internal offline mirror registry"
+      correct_index: 3
+      explanation: "Production banking zones must pull exclusively from the vetted internal mirror."
+    - id: "T305-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Signing Target"
+      prompt: "When cryptographically signing a container image during CI promotion, what MUST be signed?"
+      options:
+        - "The immutable `@sha256:` manifest digest"
+        - "The mutable `:latest` tag string only"
+        - "The developer's laptop hostname"
+        - "The README.md file"
+      correct_index: 0
+      explanation: "Signing a mutable tag does not prevent someone from moving the tag to a malicious image."
+    - id: "T305-P06"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Admission Rejection"
+      prompt: "A deployment fails admission with `DENY: mutable tag forbidden`. The YAML has `image: registry.meridian.internal/pay/api:3.1`. What is the fix?"
+      options:
+        - "Disable the admission controller"
+        - "Resolve and pin the exact promoted digest (`registry.meridian.internal/pay/api@sha256:...`) in the deployment manifest"
+        - "Change the tag to `:latest`"
+        - "Switch to Docker Hub"
+      correct_index: 1
+      explanation: "Pinning the immutable `@sha256:` digest satisfies the fail-closed admission rule."
+    - id: "T305-P07"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Digest Mismatch"
+      prompt: "During pull from the mirror registry, the runtime aborts with `digest mismatch`. Most likely root cause?"
+      options:
+        - "NTP clock is off by 1 second"
+        - "The container has too many environment variables"
+        - "The stored image blob was corrupted or tampered with after the digest was recorded"
+        - "DNS TTL is too high"
+      correct_index: 2
+      explanation: "Content-addressable verification catches any bit corruption or tampering immediately."
+    - id: "T305-P08"
+      pool: "primary"
+      kind: "recall"
+      topic: "PURL Identifier"
+      prompt: "What is a Package URL (`purl`) inside an SBOM used for?"
+      options:
+        - "Routing HTTP traffic to the payment gateway"
+        - "Encrypting database backups"
+        - "Configuring Linux firewall rules"
+        - "Uniquely identifying a software package, ecosystem, and exact version across vulnerability scanners"
+      correct_index: 3
+      explanation: "Package URLs (`pkg:deb/...`, `pkg:golang/...`) standardize dependency matching."
+    - id: "T305-P09"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Emergency Hotfix Governance"
+      prompt: "During an outage, someone suggests manually copying an unsigned binary into a running Payments container to save 5 minutes. Why is this rejected?"
+      options:
+        - "It breaks supply-chain provenance, leaves no SBOM/signature trail, and violates EU DORA and PCI DSS change controls"
+        - "Containers cannot hold binaries"
+        - "It makes pods use less RAM"
+        - "It automatically triggers a DR failover"
+      correct_index: 0
+      explanation: "Fast-track CI lanes preserve speed without sacrificing cryptographic provenance."
+    - id: "T305-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command cleanly removes the `TOP-305` offline mirror simulator?"
+      options:
+        - "rm -rf /var/lib/containerd"
+        - "rm -rf /tmp/supply_chain_lab"
+        - "rm -rf /etc/ssl"
+        - "apt purge python3"
+      correct_index: 1
+      explanation: "Remove only the isolated `/tmp/supply_chain_lab` workspace."
+
+    - id: "T305-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Offline Mirror Purpose"
+      prompt: "What is the primary architectural benefit of an internal offline mirror registry in a bank?"
+      options:
+        - "Production workloads stay isolated from internet outages and upstream registry compromises while running only vetted images"
+        - "It eliminates the need for TLS"
+        - "It lets developers push untested code straight to production"
+        - "It replaces PostgreSQL backups"
+      correct_index: 0
+      explanation: "An offline mirror decouples production from external registries and enforces a vetting gate."
+    - id: "T305-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "SBOM Meaning"
+      prompt: "What does SBOM stand for?"
+      options:
+        - "System Backup Operation Mode"
+        - "Software Bill of Materials"
+        - "Secure Binary Object Map"
+        - "Standard Banking Operations Manual"
+      correct_index: 1
+      explanation: "An SBOM lists all direct and transitive software components inside an artifact."
+    - id: "T305-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Tag Drift Incident"
+      prompt: "Three replicas of `ledger-worker:1.8` were started Monday and two new replicas scaled up Thursday after a rebuild of `:1.8`. What risk just occurred?"
+      options:
+        - "Zero risk because the tag name is identical"
+        - "The database switched to floating point"
+        - "Inconsistent binaries are running across replicas due to mutable tag drift"
+        - "All pods automatically downgraded to TLS 1.0"
+      correct_index: 2
+      explanation: "Mutable tags allow different replicas of the same deployment to run different code."
+    - id: "T305-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Admission Policy Scope"
+      prompt: "Which three checks should a banking cluster admission policy enforce on every pod image?"
+      options:
+        - "Public Docker Hub URL, `:latest` tag, and root UID"
+        - "Hostname length, CPU limit only, and HTTP port 80"
+        - "Random tag, disabled TLS, and writable root filesystem"
+        - "Approved internal mirror prefix, immutable `@sha256:` digest, and valid cryptographic signature"
+      correct_index: 3
+      explanation: "Origin + digest pinning + signature verification form a fail-closed supply-chain gate."
+    - id: "T305-R05"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stale SBOM"
+      prompt: "A team generates an SBOM once a quarter manually instead of per build. Why is this inadequate?"
+      options:
+        - "It misses dependencies introduced in weekly builds, leaving blind spots during zero-day CVE triage"
+        - "SBOMs expire after 12 hours by law"
+        - "Quarterly SBOMs break SHA-256 hashing"
+        - "Quarterly SBOMs require internet access on database nodes"
+      correct_index: 0
+      explanation: "Every promoted image digest must have its own exact, automated SBOM."
+    - id: "T305-R06"
+      pool: "retest"
+      kind: "recall"
+      topic: "Attestation"
+      prompt: "In container supply-chain security, what is a signed attestation?"
+      options:
+        - "A firewall drop log"
+        - "A cryptographically signed metadata statement (such as an SBOM or build provenance) bound to an image digest"
+        - "A database foreign key"
+        - "A Kubernetes Service IP"
+      correct_index: 1
+      explanation: "Attestations cryptographically link build provenance and SBOMs to the image digest."
+    - id: "T305-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Upstream Outage Resilience"
+      prompt: "An external public container registry suffers a 6-hour global outage while Nordic Meridian Bank scales up its SEPA payment workers. What happens with an offline mirror?"
+      options:
+        - "All payments halt immediately"
+        - "Workers fall back to unverified local caches"
+        - "Scaling succeeds normally because all pinned digests are served from the internal mirror registry"
+        - "The cluster deletes existing pods"
+      correct_index: 2
+      explanation: "Mirroring eliminates external registry availability as a production failure mode."
+    - id: "T305-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Base Image Pinning"
+      prompt: "A Dockerfile starts with `FROM ubuntu:24.04` without a digest. Why can two builds of the same Git commit produce different binaries?"
+      options:
+        - "Git commits change randomly"
+        - "SHA-256 is non-deterministic"
+        - "Docker ignores the FROM line"
+        - "The upstream `ubuntu:24.04` tag moves over time as base security updates are published, changing underlying layers"
+      correct_index: 3
+      explanation: "Pin base images by `@sha256:` digest as well for reproducible builds."
+    - id: "T305-R09"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Regulatory Alignment"
+      prompt: "Which regulatory frameworks directly motivate SBOM tracking, vetted third-party software mirrors, and tamper-evident release controls in EU banks?"
+      options:
+        - "EU DORA (2022/2554) and PCI DSS v4.0.1"
+        - "RFC 1918 only"
+        - "SMTP and POP3"
+        - "ISO 8601 date formatting"
+      correct_index: 0
+      explanation: "Both EU DORA and PCI DSS v4.0.1 mandate rigorous software inventory, vulnerability management, and change integrity."
+    - id: "T305-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Signature Key Compromise"
+      prompt: "If a CI image-signing key is suspected of compromise, what is the immediate response?"
+      options:
+        - "Ignore it until next year's audit"
+        - "Revoke the compromised public key in admission policies, rotate to a fresh HSM-backed signing key, and re-verify/re-sign promoted digests"
+        - "Switch all pods back to `:latest` tags"
+        - "Delete the SBOM archive"
+      correct_index: 1
+      explanation: "Key rotation and re-verification restore trust in the admission gate."

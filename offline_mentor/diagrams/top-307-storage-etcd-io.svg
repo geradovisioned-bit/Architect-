@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t307-title t307-desc">
+  <title id="t307-title">Shared Noisy Storage vs Dedicated NVMe for etcd Disk I/O and Snapshots</title>
+  <desc id="t307-desc">Left panel shows shared storage where batch ETL jobs spike etcd fdatasync latency above 100 ms and cause Raft leader elections. Right panel shows dedicated NVMe slices keeping p99 fsync under 10 ms plus verified off-host snapshots and rolling defrag.</desc>
+  <defs>
+    <marker id="arr307-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr307-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Storage Sizing &amp; etcd Disk I/O: Protecting Raft Quorum</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">etcd depends on p99 fdatasync latency &lt; 10 ms. Isolate etcd WAL onto dedicated NVMe and automate verified off-host snapshots.</text>
+
+  <!-- Left panel: Shared noisy storage -->
+  <rect x="24" y="70" width="376" height="210" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="212" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#991b1b">Anti-Pattern: Shared Noisy Storage</text>
+
+  <rect x="42" y="106" width="102" height="44" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="93" y="125" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#0f172a">etcd WAL</text>
+  <text x="93" y="140" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#991b1b">Small fsyncs</text>
+
+  <rect x="160" y="106" width="102" height="44" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="211" y="125" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#0f172a">Nightly ETL</text>
+  <text x="211" y="140" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#991b1b">Heavy writes</text>
+
+  <rect x="278" y="106" width="104" height="44" rx="4" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="330" y="125" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#0f172a">App Logs</text>
+  <text x="330" y="140" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#991b1b">95% disk full</text>
+
+  <line x1="93" y1="150" x2="180" y2="182" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#arr307-red)"/>
+  <line x1="211" y1="150" x2="211" y2="182" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#arr307-red)"/>
+  <line x1="330" y1="150" x2="242" y2="182" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#arr307-red)"/>
+
+  <rect x="52" y="188" width="320" height="76" rx="4" fill="#ffffff" stroke="#fca5a5"/>
+  <text x="212" y="207" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.5" font-weight="bold" fill="#991b1b">Single Shared SAN / Root Disk</text>
+  <text x="212" y="224" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" font-weight="bold" fill="#991b1b">p99 wal_fsync = 142 ms (&gt; 10 ms!)</text>
+  <text x="212" y="241" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.1" fill="#7f1d1d">Missed Raft heartbeats -&gt; spurious leader election</text>
+  <text x="212" y="255" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.1" fill="#7f1d1d">-&gt; Patroni fences healthy PostgreSQL primary</text>
+
+  <!-- Right panel: Isolated NVMe + Snapshots -->
+  <rect x="420" y="70" width="376" height="210" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="608" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#047857">Banking Standard: Dedicated NVMe &amp; Snapshots</text>
+
+  <rect x="438" y="106" width="160" height="74" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="518" y="123" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#047857">Dedicated NVMe #1</text>
+  <text x="518" y="138" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#0f172a">/var/lib/etcd (&lt;70% full)</text>
+  <text x="518" y="153" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.0" font-weight="bold" fill="#047857">p99 fsync = 1.8 ms</text>
+  <text x="518" y="168" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.7" fill="#334155">Verified via fio fdatasync</text>
+
+  <rect x="614" y="106" width="164" height="74" rx="4" fill="#ffffff" stroke="#0b3b66"/>
+  <text x="696" y="123" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#0b3b66">Isolated DB Volumes</text>
+  <text x="696" y="138" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.7" fill="#334155">NVMe #2: pg_wal</text>
+  <text x="696" y="152" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.7" fill="#334155">NVMe #3: PGDATA</text>
+  <text x="696" y="166" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.7" fill="#334155">Vol #4: /var/log (capped)</text>
+
+  <line x1="518" y1="180" x2="518" y2="202" stroke="#047857" stroke-width="1.8" marker-end="url(#arr307-grn)"/>
+
+  <rect x="438" y="206" width="340" height="58" rx="4" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="608" y="223" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.0" font-weight="bold" fill="#047857">Automated Maintenance &amp; Recovery Safety</text>
+  <text x="608" y="239" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">Hourly encrypted etcdctl snapshot save + snapshot status -&gt; off-host WORM</text>
+  <text x="608" y="253" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">Rolling defrag ONE member at a time (keep 2/3 quorum online)</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Rule of thumb: benchmark small-block fdatasync with fio before go-live, keep SSDs &lt;70% full, and defrag one etcd node at a time.</text>
+</svg>

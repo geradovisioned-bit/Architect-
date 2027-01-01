@@ -60,6 +60,16 @@ export default function App() {
       setCommandInput('');
       return;
     }
+    if (raw === 'LEARN') {
+      setRoute('learn');
+      setCommandInput('');
+      return;
+    }
+    if (raw === 'PORTFOLIO') {
+      setRoute('portfolio');
+      setCommandInput('');
+      return;
+    }
     const m = raw.match(/^MODE:\s*([1-7])$/);
     if (m) {
       const target = Number(m[1]) as 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -67,7 +77,7 @@ export default function App() {
       setCommandInput('');
       return;
     }
-    setCommandFeedback('Commands: MODE: 1 through MODE: 7, or STATUS');
+    setCommandFeedback('Commands: MODE: 1–7, LEARN, PORTFOLIO, or STATUS');
   };
 
   if (error) {
@@ -176,6 +186,28 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setRoute('learn')}
+              className={`md:hidden inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap cursor-pointer ${
+                route === 'learn'
+                  ? 'bg-[#0b3b66] text-white font-medium'
+                  : 'text-[#475569] hover:bg-[#eef1f5]'
+              }`}
+            >
+              Learn
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoute('portfolio')}
+              className={`md:hidden inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap cursor-pointer ${
+                route === 'portfolio'
+                  ? 'bg-[#0b3b66] text-white font-medium'
+                  : 'text-[#475569] hover:bg-[#eef1f5]'
+              }`}
+            >
+              Portfolio
+            </button>
           </div>
 
           <form onSubmit={handleCommand} className="flex items-center gap-2">

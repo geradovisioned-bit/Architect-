@@ -1,0 +1,454 @@
+schema_version: "1.0"
+id: "TOP-507"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Governance"
+title: "Vendor Exit Plans, Contract Clauses & Renewal Drills"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Design enforceable ICT vendor exit strategies, mandatory **EU DORA Article 28/30** contract clauses, escrow & portability controls, and annual renewal/exit drills so Nordic Meridian Bank can leave a critical supplier without service disruption or regulatory breach."
+  prerequisites:
+    - "Understanding of DORA ICT operational resilience, RPO/RTO verification (TOP-209), and Architecture Decision Records (TOP-114)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline contract-clause & exit-readiness scoring lab)."
+  why_bank_cares: "Under **EU DORA (Regulation (EU) 2022/2554)**, a bank cannot outsource regulatory accountability. If a critical core-banking SaaS, card processor, or cloud provider doubles renewal fees, suffers insolvency, or faces a supervisory termination order, an untested 'paper exit plan' becomes an existential outage and a regulatory enforcement action."
+  concepts:
+    - heading: "1. DORA Article 28(8) — Mandatory Exit Strategies for Critical Functions"
+      body: "Financial entities must maintain a documented, **tested exit strategy** for every ICT third-party service supporting a **Critical or Important Function (CIF)** — such as core ledger, SEPA/TIPS payments, or IAM. The plan must cover both **stressed exits** (sudden vendor failure, breach, or regulator-ordered termination) and **non-stressed exits** (commercial non-renewal), with explicit transition windows and fallback options."
+    - heading: "2. Mandatory DORA Article 30 Contract Clauses"
+      body: "Architecture and Legal must negotiate hard clauses *before* signing: **(a) Data portability & open export formats** (machine-readable JSON/Parquet/SQL dumps with schema docs, zero hostage fees), **(b) Mandatory transition assistance** (e.g., 12–18 months at pre-agreed rate cards), **(c) Unrestricted audit & inspection rights** for the bank and competent authorities, **(d) Subcontractor (fourth-party) notification & veto**, and **(e) Step-in rights** upon insolvency or severe SLA breach."
+    - heading: "3. Concentration Risk & Fourth-Party Blind Spots"
+      body: "Three different fintech vendors can secretly run on the exact same hyperscaler region and managed Kubernetes control plane. **ICT concentration risk** must be mapped in the DORA **Register of Information (RoI)** down to fourth-party subcontractors so a single regional outage does not collapse both primary and fallback vendors simultaneously."
+    - heading: "4. Source Code Escrow, Build Pipelines & Cryptographic Key Independence"
+      body: "An **escrow agreement** is worthless if it stores stale zip files that cannot compile. Verified escrow must include build scripts, IaC templates, database migrations, and quarterly automated build checks. Equally vital: **BYOK / HYOK** (Bring/Hold Your Own Key) in the bank's own HSM ensures the bank retains cryptographic sovereignty over exported customer data."
+    - heading: "5. Renewal Drills & Stressed-Exit Rehearsals"
+      body: "Never wait until 60 days before a 3-year contract auto-renews to discover you cannot leave. Schedule a **Renewal & Exit Drill 12–18 months before renewal**: execute a live sample data export, validate schema integrity and row counts in an isolated staging environment, verify alternative vendor readiness, and give Procurement real commercial leverage."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Core Card-Processor Exit Drill"
+    scenario: "Nordic Meridian Bank relies on an external card-issuing SaaS supporting a Critical Function (PCI DSS v4.0.1 scope). Its 3-year contract auto-renews in 14 months with an uncapped CPI+8% price clause."
+    steps:
+      - "Step 1: Audit the existing Master Services Agreement (MSA) against a DORA Art. 30 checklist — flag missing transition-period rate caps, unverified fourth-party cloud regions, and proprietary binary export formats."
+      - "Step 2: Execute a **live dry-run export** of 100,000 synthetic cardholder token mappings and settlement logs into Nordic Meridian Bank's isolated staging PostgreSQL cluster; measure export duration and validate 100% SHA-256 manifest parity."
+      - "Step 3: Test **cryptographic independence** by verifying PAN-tokenization keys are wrapped under Meridian's HSM master key so a replacement processor can import tokens without re-issuing physical cards."
+      - "Step 4: Present the verified 9-month exit runbook and parallel-run cost model to the Architecture Review Board (ARB) and Procurement 12 months before notice deadline, securing a 22% renewal discount plus signed DORA Art. 30 addenda."
+  diagram_path: "diagrams/top-507-vendor-exit-drills.svg"
+  diagram_caption: "Figure 1: DORA-aligned vendor lifecycle showing pre-contract Art. 30 clauses, fourth-party concentration mapping, verified escrow/data export, and the 12-18 month renewal exit drill."
+  common_mistakes:
+    - "Treating a 2-page PDF 'exit plan' as compliant without ever executing a real data export or build test."
+    - "Signing auto-renewal contracts with 90-day notice windows when an actual core migration takes 12+ months."
+    - "Ignoring fourth-party concentration where both the primary vendor and 'backup' vendor run in the same cloud region."
+    - "Putting source code into escrow without automated build verification, dependency mirrors, or schema migration scripts."
+    - "Allowing vendor-owned KMS keys to encrypt banking records, turning data export into unusable ciphertext during a dispute."
+  key_terms:
+    - "TERM-DORA"
+    - "TERM-EXIT-STRATEGY"
+    - "TERM-STEP-IN-RIGHTS"
+    - "TERM-ESCROW-AGREEMENT"
+    - "TERM-CONCENTRATION-RISK"
+  summary:
+    - "Under EU DORA (Art. 28 & 30), every Critical or Important Function vendor requires enforceable exit clauses, portability rights, and tested exit plans."
+    - "Map fourth-party concentration risk and enforce BYOK/HSM key custody plus build-verified escrow so vendor failure never holds data hostage."
+    - "Run renewal and sample-export exit drills 12–18 months before contract notice deadlines to verify operational feasibility and preserve commercial leverage."
+  sources:
+    - title: "Regulation (EU) 2022/2554 (DORA) — Chapter V: Managing of ICT Third-Party Risk (Articles 28–30)"
+      url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"
+      status: "Verified"
+      cost: "Free"
+    - title: "EBA Guidelines on Outsourcing Arrangements (EBA/GL/2019/02)"
+      url: "https://www.eba.europa.eu/activities/single-rulebook/regulatory-activities/internal-governance/guidelines-outsourcing-arrangements"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python DORA Art. 30 contract-clause auditor, fourth-party concentration detector, and synthetic vendor data-export parity verifier inside `/tmp/vendor_exit_lab`."
+  time_needed: "45 minutes (clause scoring + concentration graph check + export manifest parity + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/vendor_exit_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `hashlib`, `pathlib`, `collections`)"
+  isolation_warning: "Runs completely offline using synthetic vendor JSON manifests in `/tmp/vendor_exit_lab` — never contacts external APIs or modifies host configuration."
+  setup:
+    - "Create `/tmp/vendor_exit_lab`."
+  steps:
+    - step: 1
+      title: "Score vendor contracts against mandatory DORA Art. 30 exit clauses"
+      command: |
+        mkdir -p /tmp/vendor_exit_lab && python3 - <<'PY'
+        import json
+        REQUIRED = [
+            "open_export_format",
+            "transition_assistance_months",
+            "audit_inspection_rights",
+            "subcontractor_veto",
+            "step_in_rights",
+            "byok_key_custody",
+        ]
+        vendors = [
+            {
+                "name": "CardCore-SaaS",
+                "critical": True,
+                "notice_days": 90,
+                "estimated_exit_days": 270,
+                "clauses": {
+                    "open_export_format": True,
+                    "transition_assistance_months": 12,
+                    "audit_inspection_rights": True,
+                    "subcontractor_veto": False,
+                    "step_in_rights": True,
+                    "byok_key_custody": False,
+                },
+            }
+        ]
+        for v in vendors:
+            missing = [k for k in REQUIRED if not v["clauses"].get(k)]
+            trap = v["estimated_exit_days"] > v["notice_days"]
+            print(json.dumps({"vendor": v["name"], "missing_clauses": missing, "auto_renewal_trap": trap}))
+        PY
+      expected_output: "Prints JSON identifying missing subcontractor_veto and byok_key_custody clauses plus auto_renewal_trap: true (not yet run on your host)."
+    - step: 2
+      title: "Detect hidden fourth-party cloud concentration across primary and backup vendors"
+      command: |
+        python3 - <<'PY'
+        from collections import defaultdict
+        supply_chain = {
+            "Payments-Primary-Vendor": {"fourth_party": "CloudCorp-EU-North-1", "cif": "SEPA-Payments"},
+            "Payments-Fallback-Vendor": {"fourth_party": "CloudCorp-EU-North-1", "cif": "SEPA-Payments"},
+            "Fraud-Scoring-Vendor": {"fourth_party": "CloudCorp-EU-North-1", "cif": "SEPA-Payments"},
+            "HSM-Custody-OnPrem": {"fourth_party": "Meridian-DC-Stockholm", "cif": "Key-Management"},
+        }
+        by_region = defaultdict(list)
+        for vendor, meta in supply_chain.items():
+            by_region[meta["fourth_party"]].append(vendor)
+        for fp, list_v in by_region.items():
+            status = "CONCENTRATION_ALERT" if len(list_v) > 1 else "OK"
+            print(f"{fp}: {status} -> {list_v}")
+        PY
+      expected_output: "Prints CONCENTRATION_ALERT for CloudCorp-EU-North-1 listing all three dependent vendors (not yet run on your host)."
+    - step: 3
+      title: "Verify vendor exit data export integrity with SHA-256 manifest and row-count check"
+      command: |
+        python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path("/tmp/vendor_exit_lab")
+        rows = [{"acct": f"SE99{i:06d}", "balance_cents": 10000 + i} for i in range(1, 51)]
+        export_file = root / "export_accounts.jsonl"
+        export_file.write_text("\n".join(json.dumps(r, sort_keys=True) for r in rows) + "\n")
+        digest = hashlib.sha256(export_file.read_bytes()).hexdigest()
+        manifest = {"row_count": len(rows), "sha256": digest, "schema_version": "1.0"}
+        (root / "manifest.json").write_text(json.dumps(manifest, indent=2))
+        recheck_lines = export_file.read_text().strip().splitlines()
+        recheck_hash = hashlib.sha256(export_file.read_bytes()).hexdigest()
+        ok = (len(recheck_lines) == manifest["row_count"]) and (recheck_hash == manifest["sha256"])
+        print("EXPORT_PARITY_VERIFIED:", ok, "ROWS:", len(recheck_lines))
+        PY
+      expected_output: "Prints 'EXPORT_PARITY_VERIFIED: True ROWS: 50' confirming manifest hash and row-count integrity (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/vendor_exit_lab/export_accounts.jsonl /tmp/vendor_exit_lab/manifest.json"
+    expected_output: "Lists both synthetic export and manifest files inside /tmp/vendor_exit_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/vendor_exit_lab"
+    note: "Deletes only the disposable /tmp/vendor_exit_lab directory."
+  injected_fault:
+    title: "Silent Unverified Escrow & Vendor-Owned KMS Key Lock-In"
+    broken_snippet: |
+      # Vendor exit clause accepted without technical review:
+      export_format: "Proprietary encrypted .vdb archive"
+      encryption_key_owner: "Vendor-Managed-KMS"
+      escrow_verification: "Annual file drop (no build test)"
+      transition_period_months: 1
+    symptom: "During a stressed exit after a vendor commercial dispute, the bank receives an encrypted `.vdb` file it cannot decrypt without vendor KMS cooperation, and the 30-day transition window expires before a replacement processor can be integrated."
+    diagnosis_prompt: "Which three structural defects make this exit clause unenforceable under DORA Art. 28/30, and how must each be rewritten?"
+    fix: "Mandate (1) open machine-readable exports (JSONL/Parquet/SQL) with documented schemas, (2) bank-held HSM/BYOK key custody, (3) quarterly build-verified escrow, and (4) at least 12–18 months of rate-capped transition assistance."
+
+practical:
+  title: "DORA Vendor Exit & Renewal Playbook for Nordic Meridian Bank's Core Card SaaS"
+  brief: "Draft a concise executive and technical **Vendor Exit & Renewal Playbook** for Nordic Meridian Bank's critical card-issuing SaaS provider (currently 15 months from a 3-year renewal). Cover mandatory DORA Art. 30 contract redlines, fourth-party concentration checks, cryptographic/escrow portability, and a timed 4-stage renewal drill schedule."
+  constraints:
+    - "Must distinguish between a **stressed exit** (vendor failure/regulatory order) and a **non-stressed commercial exit**."
+    - "Must align contract notice deadlines with actual technical migration duration (minimum 12-month transition assistance)."
+    - "Must include quantitative exit-readiness pass/fail gates (export parity, build verification, RTO/RPO impact)."
+  deliverables:
+    - "DORA Art. 30 contract clause redline table (Clause, Risk Mitigated, Target Wording)."
+    - "Fourth-party concentration & cryptographic key-custody verification checklist."
+    - "18-month pre-renewal drill timeline with ARB sign-off gates."
+  rubric:
+    - criterion: "Covers all core DORA Art. 28/30 clauses (portability, transition assistance, audit rights, subcontractor veto, step-in rights)"
+      points: 30
+    - criterion: "Clearly differentiates stressed vs non-stressed exit triggers, timelines, and fallback modes"
+      points: 20
+    - criterion: "Addresses fourth-party concentration risk and Register of Information (RoI) mapping"
+      points: 20
+    - criterion: "Specifies build-verified escrow and BYOK/HSM key sovereignty for zero-hostage data export"
+      points: 15
+    - criterion: "Defines concrete 12–18 month pre-renewal drill steps with measurable export parity gates"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. DORA Art. 30 Contract Redline Table**
+    - **Data Portability:** Open machine-readable exports (Parquet/JSONL + DDL/schema docs) delivered within 15 business days at zero punitive egress fee.
+    - **Transition Assistance:** Minimum 18 months post-termination support at pre-agreed CPI-capped rate card; notice period aligned to >= 12 months before auto-renewal.
+    - **Audit & Inspection Rights:** Unrestricted physical/logical audit access for Nordic Meridian Bank, internal audit, and EU supervisory authorities.
+    - **Fourth-Party Subcontractor Control:** 90-day advance notice and right to object/terminate if a critical subcontractor or hosting region changes.
+    - **Step-In Rights:** Contractual right to direct operations or engage a third-party administrator upon insolvency or sustained P1 SLA breach.
+
+    **2. Concentration & Key Custody Controls**
+    - Map all third- and fourth-party cloud regions in the DORA Register of Information; ensure fallback processor operates in an independent cloud provider/region.
+    - Enforce BYOK/HSM wrapping for PAN token vaults and PII exports; verify escrow quarterly via automated CI build in an air-gapped sandbox.
+
+    **3. Stressed vs Non-Stressed Exit & 18-Month Renewal Drill**
+    - **T-18 months:** Contract clause gap audit and fourth-party RoI refresh.
+    - **T-15 months:** Live dry-run export of 100k synthetic records + SHA-256 manifest & schema parity check (gate: 100% row match, < 4h export time).
+    - **T-12 months:** Present verified exit cost/timeline to ARB & Procurement prior to notice window; execute renewal negotiation or trigger orderly migration.
+    - **Stressed Exit Track:** Pre-authorized emergency bridge runbook (read-only degradation + manual clearing fallback + step-in activation) tested annually via tabletop simulation.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T507-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "DORA Exit Mandate"
+      prompt: "Under EU DORA Article 28(8), which ICT third-party services MUST have a documented and tested exit strategy?"
+      options:
+        - "ICT services supporting Critical or Important Functions (CIF)"
+        - "Only internal office printers"
+        - "Only free open-source libraries with zero support contracts"
+        - "Only marketing websites with no customer data"
+      correct_index: 0
+      explanation: "DORA requires formal, tested exit strategies for all ICT third-party providers supporting Critical or Important Functions."
+    - id: "T507-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Step-In Rights"
+      prompt: "What do contractual 'step-in rights' allow a bank to do during a severe vendor insolvency or prolonged outage?"
+      options:
+        - "Delete the vendor's audit logs"
+        - "Temporarily take operational control or direct the vendor's service delivery to maintain continuity"
+        - "Waive EU DORA incident reporting deadlines"
+        - "Avoid paying any licensing fees permanently"
+      correct_index: 1
+      explanation: "Step-in rights give the bank legal authority to intervene or appoint an operator to keep critical services running."
+    - id: "T507-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Auto-Renewal Trap"
+      prompt: "A core payments SaaS contract has a 60-day non-renewal notice window, but migrating to an alternative takes 14 months. When should the bank start its renewal and exit drill?"
+      options:
+        - "30 days before contract expiry"
+        - "On the day the renewal invoice arrives"
+        - "At least 16–18 months before the notice deadline so a real exit remains credible"
+        - "Only after the vendor raises prices by 50%"
+      correct_index: 2
+      explanation: "Starting 12–18 months early aligns commercial notice deadlines with real engineering migration time."
+    - id: "T507-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Fourth-Party Concentration"
+      prompt: "Nordic Meridian Bank contracts two competing payment processors for resilience, yet both run exclusively in the same cloud region (`eu-north-1`). What risk remains unmitigated?"
+      options:
+        - "SQL injection"
+        - "Weak TLS cipher suites"
+        - "Missing database indexes"
+        - "Fourth-party ICT concentration risk (shared single point of failure)"
+      correct_index: 3
+      explanation: "Dual vendors on one underlying cloud region create hidden fourth-party concentration risk."
+    - id: "T507-P05"
+      pool: "primary"
+      kind: "recall"
+      topic: "Escrow Verification"
+      prompt: "Why is a 'file-drop only' source-code escrow agreement considered weak for banking continuity?"
+      options:
+        - "Unverified archives often miss build scripts, private dependencies, or schema migrations and fail to compile during an emergency"
+        - "Escrow agents do not accept ZIP files"
+        - "Open-source compilers are illegal in banking"
+        - "Source code cannot be hashed with SHA-256"
+      correct_index: 0
+      explanation: "Only build-verified escrow tested periodically in a clean environment proves the bank can actually compile and run the software."
+    - id: "T507-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Cryptographic Sovereignty"
+      prompt: "A SaaS vendor agrees to export customer data on exit, but encrypts the dump using a KMS key owned solely by the vendor. What is the architectural fix?"
+      options:
+        - "Disable encryption entirely"
+        - "Require BYOK/HYOK wrapped under the bank's own HSM keys and open machine-readable export formats"
+        - "Store the vendor's master key in a public Git repo"
+        - "Accept PDF screenshots instead of structured data"
+      correct_index: 1
+      explanation: "Bank-controlled key custody (BYOK/HYOK) prevents cryptographic lock-in during commercial or insolvency disputes."
+    - id: "T507-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Stressed vs Non-Stressed Exit"
+      prompt: "Which scenario represents a DORA 'stressed exit'?"
+      options:
+        - "Planned migration after 18 months of commercial RFP evaluation"
+        - "Routine annual license true-up"
+        - "Sudden vendor bankruptcy, ransomware collapse, or supervisory order to terminate immediately"
+        - "Upgrading PostgreSQL minor version during a maintenance window"
+      correct_index: 2
+      explanation: "Stressed exits handle abrupt, unplanned termination where normal commercial cooperation cannot be assumed."
+    - id: "T507-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Export Parity Failure"
+      prompt: "During a dry-run vendor export drill, the SHA-256 manifest matches, but the staging import fails on 4% of rows due to undocumented proprietary enum codes. What failed?"
+      options:
+        - "Disk hardware bit rot"
+        - "NTP clock synchronization"
+        - "Firewall conntrack limits"
+        - "Data portability schema documentation and contractually enforced open format validation"
+      correct_index: 3
+      explanation: "Byte integrity alone is insufficient; exports must conform to documented open schemas verified by real staging imports."
+    - id: "T507-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Transition Assistance Clause"
+      prompt: "A vendor invokes a contract gap to charge 5x normal consulting rates during a 12-month exit. Which pre-contract clause would have prevented this?"
+      options:
+        - "Pre-agreed rate-capped transition assistance clause for 12–18 months post-termination"
+        - "Standard SLA uptime credit clause"
+        - "Marketing co-branding clause"
+        - "Automatic 5-year renewal clause"
+      correct_index: 0
+      explanation: "Rate-capped transition assistance stops vendors from monetizing exit friction."
+    - id: "T507-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command safely cleans up the `TOP-507` offline lab workspace?"
+      options:
+        - "rm -rf /etc/dora"
+        - "rm -rf /tmp/vendor_exit_lab"
+        - "rm -rf /var/log"
+        - "systemctl stop networking"
+      correct_index: 1
+      explanation: "Only remove the disposable `/tmp/vendor_exit_lab` directory."
+
+    - id: "T507-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "DORA Register of Information"
+      prompt: "What is the purpose of the DORA Register of Information (RoI)?"
+      options:
+        - "Storing customer PINs"
+        - "Replacing PostgreSQL WAL archives"
+        - "Maintaining a complete supervisory inventory of all ICT third-party contracts, CIF mappings, and fourth-party subcontractors"
+        - "Tracking employee vacation schedules"
+      correct_index: 2
+      explanation: "The RoI gives both the bank and EU regulators visibility into third- and fourth-party dependencies."
+    - id: "T507-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Audit Rights Clause"
+      prompt: "Under DORA Article 30, who must hold unrestricted inspection and audit rights over a critical ICT vendor?"
+      options:
+        - "Only the vendor's internal sales team"
+        - "Only external social media reviewers"
+        - "Nobody once SOC 2 is emailed"
+        - "The financial entity, its appointed auditors, and the competent supervisory authorities"
+      correct_index: 3
+      explanation: "Regulators and the bank must retain direct audit rights beyond generic third-party attestations."
+    - id: "T507-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Subcontractor Veto"
+      prompt: "A critical AML screening SaaS notifies the bank that it will move production processing to an unapproved non-EEA cloud subcontractor next week. Which clause protects the bank?"
+      options:
+        - "Advance subcontractor notification (e.g., 90 days) with right to object or terminate without penalty"
+        - "Password complexity policy"
+        - "BGP routing preference"
+        - "Free training credits"
+      correct_index: 0
+      explanation: "Subcontractor control clauses prevent silent jurisdictional or concentration changes."
+    - id: "T507-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Commercial Leverage"
+      prompt: "Why does running a tested data-export and alternative-vendor feasibility drill before renewal lower IT spend?"
+      options:
+        - "It deletes historical ledger rows"
+        - "It gives Procurement a credible, costed walk-away alternative instead of an empty bluff"
+        - "It disables TLS encryption"
+        - "It eliminates the need for Legal review"
+      correct_index: 1
+      explanation: "Credible exit readiness shifts negotiating leverage back to the bank during renewals."
+    - id: "T507-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "Exit Plan Testing"
+      prompt: "How often should exit plans for Critical or Important Functions be reviewed and tested?"
+      options:
+        - "Never once signed"
+        - "Only after a vendor goes bankrupt"
+        - "Periodically (at least annually or upon major architectural/vendor changes) with recorded evidence"
+        - "Every 20 years"
+      correct_index: 2
+      explanation: "DORA requires ongoing review and testing so exit plans stay aligned with live schemas and integrations."
+    - id: "T507-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Termination Triggers"
+      prompt: "Which regulatory event MUST be an explicit penalty-free termination trigger in a DORA-compliant contract?"
+      options:
+        - "A minor UI color change"
+        - "A planned weekend maintenance notice"
+        - "A routine minor OS patch"
+        - "A directive from the bank's competent supervisory authority ordering termination due to unresolved ICT risk"
+      correct_index: 3
+      explanation: "DORA Art. 28(7) mandates explicit termination rights when a regulator directs exit."
+    - id: "T507-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Data Deletion Post-Exit"
+      prompt: "After completing a verified migration off a legacy SaaS vendor, what final contractual obligation must be enforced?"
+      options:
+        - "Certified secure deletion/crypto-shredding of all bank data and backups on the vendor side with written attestation"
+        - "Leaving a copy on the vendor's test servers indefinitely"
+        - "Publishing anonymized tables publicly"
+        - "Removing the vendor from the accounting ledger"
+      correct_index: 0
+      explanation: "Residual data at an exited vendor creates unnecessary breach and GDPR/PCI liability."
+    - id: "T507-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Escrow Build Failure"
+      prompt: "A quarterly escrow verification job fails because the build script fetches a private npm registry hosted only inside the vendor's VPN. What is the fix?"
+      options:
+        - "Ignore the failure until bankruptcy"
+        - "Require vendored/mirrored dependency bundles inside the escrow deposit and re-verify offline builds"
+        - "Delete the escrow contract"
+        - "Switch to manual copy-paste"
+      correct_index: 1
+      explanation: "Escrow deposits must be self-contained and buildable offline without the vendor's internal network."
+    - id: "T507-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Undetected Concentration"
+      prompt: "An internal audit finds that 4 of 5 critical banking SaaS tools rely on the same single-region Identity Provider. What immediate architectural artifact should be updated?"
+      options:
+        - "The office seating chart"
+        - "PostgreSQL vacuum settings"
+        - "The DORA Register of Information (RoI) and ICT Concentration Risk remediation plan"
+        - "The CSS stylesheet"
+      correct_index: 2
+      explanation: "Fourth-party IdP concentration must be logged in the RoI and mitigated via fallback or multi-region architecture."
+    - id: "T507-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Stressed Exit Readiness"
+      prompt: "During a tabletop drill, Operations realizes nobody knows how to re-point SEPA clearing DNS/mTLS endpoints away from an insolvent processor. What is missing?"
+      options:
+        - "More CPU cores"
+        - "Longer JWT expiry times"
+        - "A cheaper office lease"
+        - "A concrete technical cutover runbook with pre-provisioned fallback certs, network routes, and tested rollback"
+      correct_index: 3
+      explanation: "Exit plans must include actionable engineering runbooks, not just legal prose."

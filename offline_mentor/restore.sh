@@ -27,8 +27,10 @@ conn.close()
 assert res == "ok", f"Restored DB failed PRAGMA integrity_check: {res}"
 print("PRAGMA integrity_check: ok")
 PY
+  mkdir -p "$(dirname "$DB_FILE")"
   PRE_SWAP="$DB_FILE.pre-restore.$(date -u +%Y%m%dT%H%M%SZ)"
   [[ -f "$DB_FILE" ]] && cp -a "$DB_FILE" "$PRE_SWAP" && chmod 600 "$PRE_SWAP"
+  rm -f "${DB_FILE}-wal" "${DB_FILE}-shm"
   mv "$STAGE/mentor.db" "$DB_FILE"
   chmod 600 "$DB_FILE"
   echo "Restore complete. Rollback copy saved at: ${PRE_SWAP:-none}"

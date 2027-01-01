@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 340" width="820" height="340" role="img" aria-labelledby="t306-title t306-desc">
+  <title id="t306-title">Tail Latency (p95/p99) vs Mean Latency and Banking Observability Pipeline</title>
+  <desc id="t306-desc">Left panel shows how a 2% payment stall at 4600 ms is hidden by a 138 ms mean while p99 immediately spikes. Right panel shows the Four Golden Signals feeding histogram alerts and UETR-correlated PCI-redacted JSON logs.</desc>
+  <defs>
+    <marker id="arr306-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arr306-nav" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b3b66"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="820" height="340" rx="8" fill="#ffffff" stroke="#dce2ea" stroke-width="1.5"/>
+  <text x="24" y="30" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Observability: Tail Latency (p95/p99) &amp; Golden Signals</text>
+  <text x="24" y="49" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#475569">Averages hide payment timeouts. Use aggregatable histograms, UETR-tagged JSON logs, and symptom-based alerts.</text>
+
+  <!-- Left panel: Latency distribution chart -->
+  <rect x="24" y="70" width="376" height="210" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="212" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">Why Mean Lies (1,000 SEPA Transfers)</text>
+
+  <!-- Bars -->
+  <text x="44" y="128" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#334155">p50</text>
+  <rect x="86" y="116" width="22" height="16" rx="2" fill="#047857"/>
+  <text x="115" y="128" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#047857">45 ms (fast)</text>
+
+  <text x="44" y="158" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#334155">Mean</text>
+  <rect x="86" y="146" width="46" height="16" rx="2" fill="#f59e0b"/>
+  <text x="139" y="158" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#b45309">138 ms (looks OK!)</text>
+
+  <text x="44" y="188" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#334155">p95</text>
+  <rect x="86" y="176" width="28" height="16" rx="2" fill="#047857"/>
+  <text x="121" y="188" font-family="JetBrains Mono, monospace" font-size="8.5" fill="#047857">54 ms</text>
+
+  <text x="44" y="218" font-family="DejaVu Sans, sans-serif" font-size="9" font-weight="bold" fill="#991b1b">p99</text>
+  <rect x="86" y="206" width="246" height="16" rx="2" fill="#b91c1c"/>
+  <text x="338" y="218" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="bold" fill="#991b1b">4650ms!</text>
+
+  <!-- SLA line -->
+  <line x1="176" y1="106" x2="176" y2="232" stroke="#0b3b66" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <text x="176" y="245" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" font-weight="bold" fill="#0b3b66">SLA = 800 ms</text>
+
+  <rect x="40" y="253" width="344" height="19" rx="3" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="212" y="266" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="8.2" fill="#991b1b">2% lock-wait stall breaches SLA — only p99 catches it!</text>
+
+  <!-- Right panel: Golden Signals & Correlation -->
+  <rect x="420" y="70" width="376" height="210" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+  <text x="608" y="92" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#047857">Golden Signals &amp; UETR Correlation Flow</text>
+
+  <rect x="438" y="106" width="144" height="72" rx="4" fill="#ffffff" stroke="#047857"/>
+  <text x="510" y="123" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#0f172a">Four Golden Signals</text>
+  <text x="448" y="138" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">• Latency (2xx histogram)</text>
+  <text x="448" y="150" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">• Traffic (TPS / rail)</text>
+  <text x="448" y="162" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">• Errors (5xx / RJCT)</text>
+  <text x="448" y="174" font-family="DejaVu Sans, sans-serif" font-size="8.0" fill="#064e3b">• Saturation (DB pool %)</text>
+
+  <line x1="582" y1="142" x2="624" y2="142" stroke="#047857" stroke-width="2" marker-end="url(#arr306-grn)"/>
+
+  <rect x="630" y="106" width="148" height="72" rx="4" fill="#ffffff" stroke="#0b3b66"/>
+  <text x="704" y="124" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" font-weight="bold" fill="#0b3b66">Symptom Alerting</text>
+  <text x="704" y="140" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#991b1b">p99_2xx &gt; 800ms</text>
+  <text x="704" y="154" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.8" fill="#991b1b">err_rate &gt; 0.5%</text>
+  <text x="704" y="169" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="7.8" fill="#334155">Pages on-call + runbook</text>
+
+  <rect x="438" y="192" width="340" height="76" rx="4" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="450" y="209" font-family="DejaVu Sans, sans-serif" font-size="8.8" font-weight="bold" fill="#0f172a">Structured JSON Log (PCI-Redacted + UETR)</text>
+  <text x="450" y="226" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#064e3b">{"ts":"2026-12-27T08:55Z","uetr":"9b1d...",</text>
+  <text x="450" y="240" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#064e3b"> "latency_ms":4650,"status":504,</text>
+  <text x="450" y="254" font-family="JetBrains Mono, monospace" font-size="7.6" fill="#991b1b"> "msg":"Lock wait on [REDACTED_PAN]"}</text>
+
+  <!-- Footer -->
+  <rect x="24" y="294" width="772" height="30" rx="4" fill="#eef4fa" stroke="#cbd5e1"/>
+  <text x="410" y="313" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#0b3b66">Rule of thumb: aggregate histogram buckets (never average p99s), keep UETR in JSON logs (not metric labels), and page on symptoms.</text>
+</svg>

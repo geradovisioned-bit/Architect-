@@ -1,0 +1,434 @@
+schema_version: "1.0"
+id: "TOP-512"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "Modernization"
+title: "Legacy Decommissioning & Statutory WORM Archival"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Retire legacy banking systems safely to capture real TCO savings without violating **statutory 5–10 year retention**, **EU GDPR right-to-erasure vs AML/tax legal hold** rules, or leaving zombie credentials and unpatched servers running."
+  prerequisites:
+    - "Understanding of WORM audit archives (LES-203), PKI/HSM key custody (TOP-112), and phased cohort migration (TOP-510)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline WORM retention manifest, legal-hold guard, and crypto-shredding lab)."
+  why_bank_cares: "Most core-banking modernizations fail their business case because the bank never actually turns off the legacy mainframe — keeping it alive 'just in case an auditor asks for a 2021 statement'. That leaves the bank paying **double run costs** while maintaining an unpatched **PCI DSS / DORA attack surface**. Proper **Statutory WORM Archival** lets you power down legacy cleanly while proving immutable 10-year auditability."
+  concepts:
+    - heading: "1. The Six-Stage Decommissioning Runbook"
+      body: "Never yank power cables on a retired core. Follow a gated sequence: **(1) Zero-traffic verification** (30–90 days of 0 write/read calls across API, batch, and DB logs), **(2) Read-only freeze**, **(3) Statutory WORM archival + independent restore/query verification**, **(4) Credential, mTLS cert, and firewall revocation**, **(5) Scream test (controlled network isolation for 14–30 days)**, and **(6) Certified media wipe / hardware disposal & contract termination**."
+    - heading: "2. Statutory Retention & Immutable WORM Archival"
+      body: "EU banking, AML, and tax laws typically mandate **5 to 10 years of tamper-evident retention** for ledger postings, statements, and KYC/audit trails (aligned with **BCBS 239** lineage). Export legacy tables into **open, self-describing formats (Parquet / CSV + JSON schema + SHA-256 hash-chain manifest)** stored in **WORM (Write Once, Read Many)** object-lock compliance mode so no administrator — not even root — can alter or prematurely delete records."
+    - heading: "3. Reconciling GDPR Erasure with Statutory Retention & Legal Holds"
+      body: "EU AML/accounting retention laws override GDPR erasure requests during the statutory window (GDPR Art. 17(3)(b)), and active litigation **Legal Holds** freeze all scheduled purges indefinitely. Once both statutory retention AND legal holds expire, the bank must delete personal data promptly — never retain PII 'forever'."
+    - heading: "4. Crypto-Shredding for Immutable WORM Archives"
+      body: "How do you erase a specific customer's PII inside a multi-year immutable WORM archive once its retention expires? Use **crypto-shredding**: encrypt customer PII fields with per-customer or per-retention-cohort keys wrapped in the bank's HSM/KMS, while storing non-PII ledger/audit structure in WORM. Destroying the key renders PII cryptographically unrecoverable while preserving the immutable structural hash chain."
+    - heading: "5. Eliminating Zombie Accounts, Shadow Feeds & Ghost Costs"
+      body: "Hidden batch jobs, BI ETL scrapes, and regulatory reporting scripts frequently still read legacy replicas months after customer migration. Inspect **database audit logs, firewall flow logs, and PKI/IAM token logs** to discover every hidden consumer before executing the **scream test** and terminating vendor licenses."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Retiring Legacy COBOL Core (`CORE-LEG`)"
+    scenario: "All 400,000 customer cohorts now run on `CORE-MOD` (PostgreSQL 17). `CORE-LEG` still costs EUR 1.1M/year in mainframe MIPS, colocation, and support."
+    steps:
+      - "Step 1: Inspect `CORE-LEG` connection and firewall logs for 30 days — discover two forgotten overnight BI/AML CSV extractors and repoint them to `CORE-MOD` read replicas."
+      - "Step 2: Freeze `CORE-LEG` read-only and export 10 years of historical statements, journal entries, and audit logs into **Parquet + JSON DDL + SHA-256 Merkle manifest** on S3 Object-Lock Compliance WORM storage (10-year lock), encrypting customer PII columns under cohort-scoped HSM keys."
+      - "Step 3: Execute an **independent archive query drill** — spin up an offline DuckDB/Python viewer to prove auditors can retrieve any 2021 customer statement in < 30 seconds with verified SHA-256 integrity without `CORE-LEG` running."
+      - "Step 4: Run a 21-day network-isolated **scream test**, revoke all `CORE-LEG` mTLS certs/IAM roles, perform NIST SP 800-88 certified disk wipe, cancel maintenance contracts, and log formal ARB decommissioning closure."
+  diagram_path: "diagrams/top-512-legacy-decommission-worm.svg"
+  diagram_caption: "Figure 1: Six-stage legacy decommissioning pipeline combining open-format WORM archival, Legal Hold & crypto-shredding governance, scream-test isolation, and certified retirement."
+  common_mistakes:
+    - "Leaving the legacy database powered on indefinitely 'for audit queries' instead of building a verified open-format WORM archive."
+    - "Archiving proprietary database binary backups (e.g., old mainframe dumps) that will be unreadable in 7 years when the vendor software no longer exists."
+    - "Purging expired retention buckets without checking active Legal Hold flags, causing spoliation of evidence."
+    - "Shutting down a legacy host without running a network-isolated scream test, unexpectedly breaking a forgotten quarterly regulatory batch job."
+    - "Forgetting to revoke legacy mTLS certificates, service-account keys, and firewall rules after powering down the servers."
+  key_terms:
+    - "TERM-WORM"
+    - "TERM-STATUTORY-RETENTION"
+    - "TERM-LEGAL-HOLD"
+    - "TERM-CRYPTO-SHREDDING"
+    - "TERM-DECOMMISSION-RUNBOOK"
+  summary:
+    - "True modernization ROI requires executing a gated **Decommissioning Runbook** (zero-traffic audit -> freeze -> WORM archive -> scream test -> revoke & wipe)."
+    - "Archive historical banking records in **open self-describing formats + SHA-256 manifests** on **WORM Compliance Lock** storage and prove offline auditor queryability."
+    - "Enforce **Legal Hold** overrides before any purge and use **crypto-shredding** to retire expired PII inside immutable archives."
+  sources:
+    - title: "NIST SP 800-88 Rev. 1 — Guidelines for Media Sanitization"
+      url: "https://csrc.nist.gov/pubs/sp/800/88/r1/final"
+      status: "Verified"
+      cost: "Free"
+    - title: "Regulation (EU) 2016/679 (GDPR) — Article 17(3)(b) Statutory Legal Obligation Exception"
+      url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build an offline Python statutory WORM archive packager with SHA-256 manifest verification, Legal Hold purge guard, and crypto-shredding simulation inside `/tmp/decommission_worm_lab`."
+  time_needed: "45 minutes (open-format WORM manifest + Legal Hold guard + crypto-shredding proof + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/decommission_worm_lab`)."
+    software:
+      - "Python 3.11+ standard library (`hashlib`, `json`, `pathlib`, `datetime`, `secrets`)"
+  isolation_warning: "Runs completely offline with synthetic archived statements in `/tmp/decommission_worm_lab` — never touches live disks, KMS, or host files."
+  setup:
+    - "Create `/tmp/decommission_worm_lab`."
+  steps:
+    - step: 1
+      title: "Export legacy records to open JSONL with immutable SHA-256 WORM manifest"
+      command: |
+        mkdir -p /tmp/decommission_worm_lab && python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path("/tmp/decommission_worm_lab")
+        archive = root / "legacy_2021_ledger.jsonl"
+        rows = [
+            {"tx_id": "LEG-2021-001", "acct_hash": "a1b2c3", "amount_cents": -50000, "currency": "EUR"},
+            {"tx_id": "LEG-2021-002", "acct_hash": "d4e5f6", "amount_cents": +50000, "currency": "EUR"},
+        ]
+        archive.write_text("\n".join(json.dumps(r, sort_keys=True) for r in rows) + "\n")
+        manifest = {
+            "archive_file": archive.name,
+            "row_count": len(rows),
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "worm_mode": "COMPLIANCE_LOCK",
+            "retain_until": "2031-12-31",
+            "legal_hold": False,
+        }
+        (root / "worm_manifest.json").write_text(json.dumps(manifest, indent=2))
+        print("WORM_MANIFEST_CREATED:", manifest["sha256"][:16], "ROWS:", manifest["row_count"])
+        PY
+      expected_output: "Prints WORM_MANIFEST_CREATED with 16-char SHA-256 prefix and ROWS: 2 (not yet run on your host)."
+    - step: 2
+      title: "Verify Legal Hold & Statutory Retention purge guard blocks premature deletion"
+      command: |
+        python3 - <<'PY'
+        def can_purge(today: str, retain_until: str, legal_hold: bool):
+            if legal_hold:
+                return (False, "BLOCKED_LEGAL_HOLD_ACTIVE")
+            if today <= retain_until:
+                return (False, f"BLOCKED_STATUTORY_RETENTION_UNTIL_{retain_until}")
+            return (True, "ELIGIBLE_FOR_PURGE")
+        print("CASE_ACTIVE_RETENTION:", can_purge("2026-12-27", "2031-12-31", False))
+        print("CASE_EXPIRED_BUT_HOLD:", can_purge("2032-02-01", "2031-12-31", True))
+        print("CASE_EXPIRED_NO_HOLD:",  can_purge("2032-02-01", "2031-12-31", False))
+        PY
+      expected_output: "Prints BLOCKED for active retention and legal hold, and ELIGIBLE_FOR_PURGE only when retention expired AND legal_hold is False (not yet run on your host)."
+    - step: 3
+      title: "Simulate crypto-shredding of expired PII while keeping immutable WORM proof intact"
+      command: |
+        python3 - <<'PY'
+        import hashlib, secrets
+        # Simple XOR stream demo (lab-only concept; production uses AES-256-GCM in HSM)
+        pii_plain = b"Customer: Astrid Lindholm, SE-19850101-1234"
+        key = secrets.token_bytes(len(pii_plain))
+        ciphertext = bytes(a ^ b for a, b in zip(pii_plain, key))
+        worm_hash = hashlib.sha256(ciphertext).hexdigest()
+        # Decrypt before key destruction
+        recovered = bytes(a ^ b for a, b in zip(ciphertext, key))
+        print("BEFORE_SHRED_MATCH:", recovered == pii_plain)
+        # Destroy key (crypto-shred)
+        key = None
+        print("AFTER_SHRED_KEY_DESTROYED:", key is None, "WORM_HASH_INTACT:", hashlib.sha256(ciphertext).hexdigest() == worm_hash)
+        PY
+      expected_output: "Prints BEFORE_SHRED_MATCH: True and AFTER_SHRED_KEY_DESTROYED: True WORM_HASH_INTACT: True (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/decommission_worm_lab/legacy_2021_ledger.jsonl /tmp/decommission_worm_lab/worm_manifest.json"
+    expected_output: "Confirms both WORM archive and manifest files exist in /tmp/decommission_worm_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/decommission_worm_lab"
+    note: "Deletes only the disposable /tmp/decommission_worm_lab directory."
+  injected_fault:
+    title: "Proprietary Binary Backup Archived Without Offline Restore Proof"
+    broken_snippet: |
+      # Legacy retirement checklist signed off hastily:
+      archive_format: "Proprietary Mainframe Tape Image (.vmtape)"
+      offline_query_test: "Skipped (assumed readable)"
+      legal_hold_check: "Not integrated with purge cron"
+      iam_certs_revoked: false
+    symptom: "Four years after shutting down `CORE-LEG`, an EU AML regulator demands 2021 transaction records within 48 hours; the bank cannot read `.vmtape` because the vendor software is discontinued, while a weekly purge cron accidentally deletes a litigated cohort."
+    diagnosis_prompt: "Identify all three compliance failures in this decommissioning record and specify the mandatory architecture controls."
+    fix: "Export into open self-describing formats (Parquet/JSONL + schema + SHA-256 manifest) on WORM Compliance Lock, run a verified offline query drill before powering down legacy, gate all purges on Legal Hold flags, and revoke all legacy IAM/mTLS credentials."
+
+practical:
+  title: "Legacy Core Decommissioning & 10-Year WORM Archival Plan (Nordic Meridian Bank)"
+  brief: "Draft a formal **Decommissioning & Statutory WORM Archival Plan** to retire Nordic Meridian Bank's legacy COBOL core (`CORE-LEG`) after 100% customer migration. Cover zero-traffic discovery, open-format WORM archival with offline audit query verification, Legal Hold & GDPR crypto-shredding rules, the scream test, and certified decommissioning closure."
+  constraints:
+    - "Must guarantee 10-year tamper-evident statutory auditability without keeping legacy software licensed."
+    - "Must prevent accidental deletion during active Legal Holds while enabling GDPR erasure post-retention."
+    - "Must eliminate zombie credentials, shadow ETL feeds, and residual PCI DSS scope."
+  deliverables:
+    - "6-stage Decommissioning Runbook with explicit exit criteria per stage."
+    - "WORM Archive Architecture (format, hash manifest, Object-Lock mode, HSM crypto-shredding keys)."
+    - "Auditor Offline Retrieval Drill & NIST SP 800-88 Media Sanitization sign-off checklist."
+  rubric:
+    - criterion: "Complete 6-stage runbook (zero-traffic audit, read-only freeze, WORM archive, revoke, scream test, wipe/close)"
+      points: 25
+    - criterion: "Open self-describing WORM archive format (Parquet/JSONL + DDL + SHA-256 manifest) in Compliance Lock"
+      points: 25
+    - criterion: "Independent offline auditor query verification drill prior to legacy shutdown"
+      points: 15
+    - criterion: "Clear Legal Hold override and HSM-backed crypto-shredding reconciliation of GDPR vs AML retention"
+      points: 20
+    - criterion: "Revocation of legacy mTLS/IAM/firewall paths and NIST SP 800-88 disposal + vendor contract termination"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Six-Stage Decommissioning Runbook**
+    - **Stage 1 (Zero-Traffic Discovery):** Monitor DB, API, and firewall logs for 30 days; migrate any hidden BI/AML batch readers to `CORE-MOD`.
+    - **Stage 2 (Read-Only Freeze):** Revoke all write privileges; capture final balance & row-count reconciliation hash.
+    - **Stage 3 (Statutory WORM Archive & Offline Proof):** Export 10 years of postings, statements, and audit logs to Apache Parquet + JSON schema + SHA-256 hash-chain manifest on WORM Object-Lock (Compliance Mode, 10-year lock). Run an offline DuckDB/Python auditor retrieval drill proving any historical statement is retrievable in < 30 s with hash verification.
+    - **Stage 4 (Scream Test):** Network-isolate `CORE-LEG` for 21 days (drop all inbound/outbound firewall rules) while monitoring alerts for any forgotten quarterly job.
+    - **Stage 5 (Credential & Scope Revocation):** Revoke all `CORE-LEG` mTLS certs (publish CRL), IAM roles, and firewall entries; remove hosts from PCI DSS CDE scope.
+    - **Stage 6 (Certified Wipe & Contract Closure):** Execute NIST SP 800-88 Purge/Destroy with signed certificates of destruction; terminate mainframe/support contracts to realize EUR 1.1M/yr OpEx savings.
+
+    **2. Legal Hold & Crypto-Shredding**
+    - All scheduled retention purges must evaluate `legal_hold == false AND today > retain_until`.
+    - Customer PII columns inside WORM archives are encrypted with cohort-scoped AES-256-GCM keys wrapped in Meridian's HSM; once statutory retention and holds expire, destroying the cohort key crypto-shreds PII while preserving the structural audit hash chain.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T512-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "WORM Compliance Mode"
+      prompt: "What does WORM (Write Once, Read Many) Compliance-Mode storage guarantee for archived banking records?"
+      options:
+        - "Even privileged administrators cannot modify or prematurely delete locked objects before the retention date expires"
+        - "Records are deleted automatically after 24 hours"
+        - "Anyone on the internet can edit the archive"
+        - "Data is stored only in RAM"
+      correct_index: 0
+      explanation: "Compliance-mode WORM enforces immutable statutory retention even against compromised root/admin credentials."
+    - id: "T512-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Scream Test"
+      prompt: "What is the purpose of a 14–30 day network-isolated 'scream test' before permanently wiping a legacy banking server?"
+      options:
+        - "Testing datacenter fire alarms"
+        - "Discovering forgotten batch jobs, BI feeds, or quarterly reports that still depend on the legacy server while safe rollback is still possible"
+        - "Increasing CPU fan speed"
+        - "Deleting customer accounts"
+      correct_index: 1
+      explanation: "Isolating the host before wiping surfaces undocumented consumers safely."
+    - id: "T512-P03"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Open Archive Formats"
+      prompt: "Why should a bank archive 10-year legacy ledger history as open Parquet/JSONL + schema docs rather than proprietary database binary dumps?"
+      options:
+        - "Proprietary dumps are too fast"
+        - "Parquet files cannot be hashed"
+        - "Open self-describing formats remain readable by standard tools 10 years later even after legacy vendor software is retired"
+        - "Regulators require proprietary formats"
+      correct_index: 2
+      explanation: "Vendor-independent open formats prevent future 'unreadable archive' compliance failures."
+    - id: "T512-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Legal Hold Priority"
+      prompt: "A 7-year statutory retention period for a 2019 archive bucket expires today, but Legal placed an active `legal_hold = true` flag on it due to an ongoing fraud case. What must the purge job do?"
+      options:
+        - "Delete the bucket immediately anyway"
+        - "Overwrite the records with zeros"
+        - "Ignore the flag on weekends"
+        - "Block deletion completely until Legal formally lifts the hold"
+      correct_index: 3
+      explanation: "Legal holds always override automated retention purges to prevent spoliation of evidence."
+    - id: "T512-P05"
+      pool: "primary"
+      kind: "recall"
+      topic: "Crypto-Shredding"
+      prompt: "How does crypto-shredding reconcile immutable WORM archives with post-retention GDPR erasure?"
+      options:
+        - "By encrypting PII with scoped HSM/KMS keys and permanently destroying those keys when retention expires, rendering PII unrecoverable while keeping WORM hashes intact"
+        - "By editing WORM files in place"
+        - "By printing PII on paper"
+        - "By disabling encryption"
+      correct_index: 0
+      explanation: "Destroying the encryption key makes archived ciphertext permanently unreadable without violating WORM immutability."
+    - id: "T512-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "GDPR vs Statutory AML Retention"
+      prompt: "A customer closes their account today and demands immediate GDPR erasure of all payment ledger records from the past 2 years. How must Nordic Meridian Bank respond?"
+      options:
+        - "Delete the ledger rows immediately"
+        - "Retain the statutory payment/AML records in restricted/WORM storage under GDPR Art. 17(3)(b) until the legal retention window expires, while erasing non-statutory marketing PII"
+        - "Publish the records"
+        - "Keep marketing data forever too"
+      correct_index: 1
+      explanation: "Statutory banking/AML retention legally overrides immediate erasure for required financial records, but non-statutory PII must be erased."
+    - id: "T512-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Offline Audit Drill"
+      prompt: "Before powering down `CORE-LEG`, what proof must Engineering deliver to Internal Audit?"
+      options:
+        - "A verbal promise that backups exist"
+        - "A screenshot of the server rack"
+        - "A recorded offline retrieval drill querying a historical statement from the WORM archive and verifying its SHA-256 manifest without `CORE-LEG` running"
+        - "An empty spreadsheet"
+      correct_index: 2
+      explanation: "Proving independent archive queryability removes the last excuse for keeping legacy powered on."
+    - id: "T512-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Zombie Credentials"
+      prompt: "Six months after retiring `CORE-LEG`, an attacker uses an unrevoked `core-leg-etl` mTLS client certificate to query the live payment gateway. What decommissioning step was missed?"
+      options:
+        - "Disk defragmentation"
+        - "PUE tuning"
+        - "Shadow-read sampling"
+        - "Revoking all legacy mTLS certificates (CRL/OCSP), IAM service accounts, and firewall rules during retirement"
+      correct_index: 3
+      explanation: "Decommissioning must revoke every identity and network path, not just stop the VM."
+    - id: "T512-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Double-Run TCO Failure"
+      prompt: "A bank completes customer migration to a modern core, yet total IT spend increases by EUR 1.1M/year instead of falling. Most likely architectural reason?"
+      options:
+        - "The bank failed to execute legacy decommissioning and kept paying mainframe/vendor licenses for ad-hoc historical lookups"
+        - "PostgreSQL uses too much CSS"
+        - "HSM keys rotated too fast"
+        - "WORM storage is more expensive than a live mainframe"
+      correct_index: 0
+      explanation: "Modernization ROI is only captured when legacy compute and vendor contracts are actually retired."
+    - id: "T512-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command cleans up the `TOP-512` offline WORM archival lab?"
+      options:
+        - "rm -rf /var/lib/worm"
+        - "rm -rf /tmp/decommission_worm_lab"
+        - "rm -rf /boot"
+        - "mkfs.ext4 /dev/sda"
+      correct_index: 1
+      explanation: "Clean up only `/tmp/decommission_worm_lab`."
+
+    - id: "T512-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "Media Sanitization Standard"
+      prompt: "Which NIST publication provides standard guidelines for certified storage media sanitization and disposal?"
+      options:
+        - "NIST SP 800-88 (Guidelines for Media Sanitization)"
+        - "RFC 1918"
+        - "ISO 4217"
+        - "RFC 9449"
+      correct_index: 0
+      explanation: "NIST SP 800-88 defines Clear, Purge, and Destroy methods for retiring banking drives."
+    - id: "T512-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Read-Only Freeze"
+      prompt: "Why is a legacy database placed into read-only freeze BEFORE generating the final statutory WORM archive?"
+      options:
+        - "To speed up CSS loading"
+        - "To guarantee no late writes mutate rows mid-export so the archive matches the final closing balance hash"
+        - "To disable TLS"
+        - "To delete indexes"
+      correct_index: 1
+      explanation: "A quiescent read-only state ensures a consistent, reconcilable final archive."
+    - id: "T512-R03"
+      pool: "retest"
+      kind: "scenario"
+      topic: "PCI DSS Scope Reduction"
+      prompt: "How does certified decommissioning of a legacy card database improve Nordic Meridian Bank's PCI DSS v4.0.1 posture?"
+      options:
+        - "It removes the need for firewalls everywhere"
+        - "It disables encryption"
+        - "It permanently shrinks the Cardholder Data Environment (CDE) audit scope and eliminates unpatched legacy attack surface"
+        - "It allows storing CVV codes"
+      correct_index: 2
+      explanation: "Retiring legacy CDE hosts removes them from annual PCI DSS audit and patching scope."
+    - id: "T512-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Retention Window Scope"
+      prompt: "When designing crypto-shredding keys for WORM archives, why should keys be scoped by retention cohort (e.g., closure year) rather than using one single global key for all 20 years?"
+      options:
+        - "One global key is faster to type"
+        - "HSMs only hold 1 key"
+        - "Parquet requires 1 key per byte"
+        - "Scoped keys let you shred expired 2016 records without destroying keys still needed for 2025 statutory records"
+      correct_index: 3
+      explanation: "Cohort- or customer-scoped keys allow selective erasure as each retention window expires."
+    - id: "T512-R05"
+      pool: "retest"
+      kind: "recall"
+      topic: "SHA-256 Archive Manifest"
+      prompt: "Why is a signed SHA-256 manifest stored alongside WORM Parquet/JSONL archive files?"
+      options:
+        - "To cryptographically prove to auditors years later that zero bytes or rows were altered or lost"
+        - "To compress the files by 90%"
+        - "To replace SQL queries"
+        - "To speed up DNS"
+      correct_index: 0
+      explanation: "Hash manifests detect silent bit rot or tampering during multi-year retention."
+    - id: "T512-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Hidden Shadow ETL"
+      prompt: "During Stage 1 zero-traffic discovery, firewall flow logs show a nightly TCP connection from Finance's reporting VM to `CORE-LEG:5432` even though API traffic is zero. What should you do?"
+      options:
+        - "Ignore it and wipe the server"
+        - "Re-point and validate the Finance ETL job against `CORE-MOD` before entering the read-only freeze and scream test"
+        - "Turn off firewall logging"
+        - "Keep `CORE-LEG` running for 5 more years"
+      correct_index: 1
+      explanation: "Zero-traffic discovery exists specifically to catch hidden batch/ETL consumers."
+    - id: "T512-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Over-Retention Risk"
+      prompt: "Why is keeping retired customer PII 'forever just in case' a regulatory liability in the EU?"
+      options:
+        - "Hard drives get heavier"
+        - "SQL queries stop working after 10 years"
+        - "It violates GDPR storage limitation principles and inflates breach notification blast radius"
+        - "WORM only supports 1 year"
+      correct_index: 2
+      explanation: "GDPR mandates erasing personal data once statutory retention and legal holds no longer apply."
+    - id: "T512-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Governance vs Compliance Lock"
+      prompt: "An auditor flags that the WORM bucket uses 'Governance Mode' (where an admin with special IAM permission can bypass the lock) instead of 'Compliance Mode'. Fix?"
+      options:
+        - "Delete the bucket"
+        - "Give everyone admin rights"
+        - "Turn off object locking"
+        - "Migrate statutory financial archives to WORM Compliance Mode so no user or root account can shorten retention"
+      correct_index: 3
+      explanation: "Statutory financial records require non-bypassable Compliance Mode immutability."
+    - id: "T512-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Scream Test Trigger"
+      prompt: "On Day 9 of a 21-day scream test, a quarterly tax reporting job alerts with `Connection Refused` to `CORE-LEG`. What is the right response?"
+      options:
+        - "Re-enable access briefly if urgent OR migrate the tax job to the new WORM archive / `CORE-MOD`, then restart the scream-test clock"
+        - "Immediately shred the disks"
+        - "Disable alerting"
+        - "Skip tax reporting"
+      correct_index: 0
+      explanation: "The scream test succeeded by catching a hidden quarterly dependency safely before data destruction."
+    - id: "T512-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "License Termination Timing"
+      prompt: "Hardware is wiped and servers are powered off, yet Finance is still billed EUR 400k/year for legacy database support. What was missed?"
+      options:
+        - "NTP sync"
+        - "Formal written contract termination / license de-registration notice to the vendor before renewal cut-off"
+        - "B-tree reindexing"
+        - "DPoP binding"
+      correct_index: 1
+      explanation: "Decommissioning is only complete when both technical assets and commercial vendor contracts are closed."

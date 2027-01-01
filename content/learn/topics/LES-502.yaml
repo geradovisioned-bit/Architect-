@@ -1,0 +1,428 @@
+schema_version: "1.0"
+id: "LES-502"
+version: "1.0.0"
+phase: "PH-4"
+belt: "BELT-BLACK"
+module: "FinOps"
+title: "FinOps 5-Year TCO & Peak TPS Capacity Modeling"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 19
+lab_hours: 13
+pass_mark_pct: 75
+
+explanation:
+  objective: "Build a defensible **5-year Total Cost of Ownership (TCO)** and **peak-TPS capacity model** for banking payment platforms, connecting FinOps unit economics (cost per 1,000 settled payments) to N+1 resilience headroom and board-level capital allocation."
+  prerequisites:
+    - "Understanding of PostgreSQL indexing/hot-row contention (TOP-105) and multi-site HA failover (LES-201)."
+    - "Python 3.11+ on Ubuntu 24.04 LTS (for offline 5-year TCO and peak-TPS headroom simulation)."
+  why_bank_cares: "A banking architecture that cannot survive month-end payroll spikes fails regulators; an architecture over-provisioned by 8x for idle nights destroys margin and fails the CFO. **FinOps** bridges Engineering, Finance, and Architecture so Nordic Meridian Bank scales compute, storage, network egress, HSMs, and licensing predictably across a 5-year horizon while maintaining strict **DORA** active-standby resilience."
+  concepts:
+    - heading: "1. Average TPS lies — size for peak TPS plus N+1 headroom"
+      body: "Banking traffic is violently bursty: payday morning (08:00–09:00 on the 25th) or Black Friday card authorizations can hit **8x to 15x** the 24-hour average TPS. Capacity models must start from **Peak TPS**, multiply by a **growth CAGR** across Years 1–5, add **N+1 / AZ-loss failover headroom** (typically targeting <= 60–70% CPU/IOPS utilization *after* losing one full site), and verify database WAL write throughput."
+    - heading: "2. Full 5-year TCO: beyond raw server bills"
+      body: "Naive cloud or on-prem estimates count only VM hours and miss half the budget. A bank-grade **5-year TCO** includes: (a) **Compute & HA replicas** (primary + sync standby + witness + non-prod), (b) **Storage & WORM retention** (7–10 years of ledger/audit WAL + backups), (c) **Network egress & cross-AZ replication**, (d) **HSM / KMS & licensing**, (e) **Operations & SRE labor**, and (f) **Migration / dual-run bubble cost**."
+    - heading: "3. Unit economics: cost per 1,000 payments"
+      body: "Total monthly spend alone does not tell executives whether an architecture is healthy — spend naturally rises as the bank wins customers. Track **unit economics** (e.g., **EUR per 1,000 settled SEPA payments**). If transaction volume doubles while unit cost drops 25%, your architecture scales efficiently; if unit cost climbs with volume, you have a hidden scaling bottleneck (e.g., cross-AZ chatter or per-TX third-party fees)."
+    - heading: "4. FinOps rate & usage optimization without weakening resilience"
+      body: "FinOps distinguishes **usage optimization** (rightsizing idle dev/staging, tiered cold WORM storage, autoscaling stateless API pods) from **rate optimization** (1–3 year committed-use/reserved instances for baseline 24/7 core ledger nodes). Crucially, never sacrifice synchronous HA replicas, backup verification, or DORA DR capacity just to chase short-term savings."
+    - heading: "5. Sensitivity analysis & the dual-run migration bubble"
+      body: "Every core-banking modernization carries a temporary **dual-run bubble** (paying for both legacy mainframe/core and the new platform during Strangler-Fig migration). Model Year 1–5 cash flows under **Base, High-Growth (+40% TPS), and Delayed-Decommission (+12 months dual-run)** scenarios so the Architecture Review Board sees true downside risk."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — 5-Year SEPA Instant Platform TCO & Capacity Model"
+    scenario: "Nordic Meridian Bank projects Year 1 volume of 60M SEPA payments (average ~1.9 TPS, payday peak 180 TPS) growing at 25% CAGR through Year 5 (~440 peak TPS)."
+    steps:
+      - "Step 1 (Peak + Resilience Sizing): Size Year 5 active-standby PostgreSQL cluster and stateless gateways for 440 peak TPS with **1.5x burst margin** and **single-site loss survival** -> target capacity = `660 TPS` at <= 65% utilization."
+      - "Step 2 (Full TCO Line Items): Sum compute (3-year reserved baseline + autoscale burst), NVMe + WORM archive storage (compounding 7-year retention), cross-AZ sync WAL traffic, HSM leases, and SRE FTEs across Years 1–5."
+      - "Step 3 (Dual-Run Bubble): Add EUR 420k/year in Years 1–2 for legacy core parallel operation, dropping to EUR 0 in Year 3 after cutover."
+      - "Step 4 (Unit Economics Check): Divide annual TCO by annual transactions — unit cost falls from EUR 14.20 per 1,000 payments in Year 1 (during dual-run) to EUR 6.80 per 1,000 payments in Year 5, proving positive operating leverage to the CFO."
+  diagram_path: "diagrams/les-502-finops-tco-tps.svg"
+  diagram_caption: "Figure 1: 5-year FinOps TCO stack (including Year 1-2 dual-run bubble and compounding WORM storage) paired with Peak TPS + N+1 failover headroom modeling."
+  common_mistakes:
+    - "Sizing core banking databases from 24-hour average TPS instead of payday/Black Friday peak TPS plus site-loss headroom."
+    - "Omitting cross-AZ replication egress, 7-year WORM backup retention, HSMs, and SRE labor from 5-year TCO spreadsheets."
+    - "Forgetting the 12–24 month 'dual-run bubble' cost when pitching a legacy core modernization business case."
+    - "Cutting synchronous standby nodes or DR testing environments to hit a quarterly FinOps savings target."
+    - "Reporting only raw cloud spend to the CFO instead of unit cost (EUR per 1,000 settled transactions)."
+  key_terms:
+    - "TERM-FINOPS"
+    - "TERM-PEAK-TPS"
+    - "TERM-TCO"
+    - "TERM-UNIT-ECONOMICS"
+  summary:
+    - "Size banking platforms for **Peak TPS x 5-year CAGR x burst/N+1 site-loss headroom**, never 24-hour averages."
+    - "Include hidden bank TCO drivers: HA replicas, compounding 7-year WORM archives, cross-AZ egress, HSMs, SRE labor, and the dual-run bubble."
+    - "Anchor board discussions in **unit economics (EUR per 1,000 payments)** and sensitivity scenarios."
+  sources:
+    - title: "FinOps Foundation — FinOps Framework (Inform, Optimize, Operate)"
+      url: "https://www.finops.org/framework/"
+      status: "Verified"
+      cost: "Free"
+    - title: "AWS / Cloud Architecture Center — Cost Optimization & Capacity Planning Principles"
+      url: "https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a pure-Python 5-year FinOps TCO and Peak-TPS capacity calculator inside `/tmp/finops_tco_lab` that computes yearly peak TPS with N+1 headroom, total 5-year TCO (including dual-run bubble and WORM growth), unit cost per 1,000 payments, and sensitivity stress tests."
+  time_needed: "45 minutes (build capacity model + 5-year TCO + sensitivity run + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/finops_tco_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `math`, `pathlib`)"
+  isolation_warning: "Runs completely offline with synthetic EUR cost assumptions in `/tmp/finops_tco_lab` — never connects to live cloud billing APIs."
+  setup:
+    - "Create `/tmp/finops_tco_lab`."
+  steps:
+    - step: 1
+      title: "Project 5-year Peak TPS and required N+1 surviving capacity"
+      command: |
+        mkdir -p /tmp/finops_tco_lab && python3 - <<'PY'
+        y1_peak_tps, cagr, burst_factor, max_util = 180.0, 0.25, 1.5, 0.65
+        for yr in range(1, 6):
+            peak = y1_peak_tps * ((1 + cagr) ** (yr - 1))
+            req_cap = (peak * burst_factor) / max_util
+            print(f'Y{yr}: peak_tps={peak:.1f}, required_n1_capacity_tps={req_cap:.1f}')
+        PY
+      expected_output: "Prints Y1 through Y5 peak_tps (180.0 up to ~439.5) and required_n1_capacity_tps (~415.4 up to ~1014.1) (not yet run on your host)."
+    - step: 2
+      title: "Calculate 5-year TCO with dual-run bubble and EUR per 1,000 payments unit cost"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        y1_tx_m, cagr = 60.0, 0.25
+        rows, total_tco = [], 0.0
+        for yr in range(1, 6):
+            tx_m = y1_tx_m * ((1 + cagr) ** (yr - 1))
+            compute = 180_000 * (1.15 ** (yr - 1))
+            worm_storage = 25_000 * yr  # compounding 7-yr retention
+            egress_hsm_sre = 240_000 * (1.05 ** (yr - 1))
+            dual_run = 420_000 if yr <= 2 else 0
+            tco = compute + worm_storage + egress_hsm_sre + dual_run
+            unit_per_1k = tco / (tx_m * 1000.0)
+            total_tco += tco
+            rows.append({'year': yr, 'tx_m': round(tx_m, 1), 'tco_eur': round(tco), 'eur_per_1k_tx': round(unit_per_1k, 2)})
+            print(f"Y{yr}: tx={tx_m:.1f}M, TCO=EUR {tco:,.0f}, unit=EUR {unit_per_1k:.2f}/1k")
+        pathlib.Path('/tmp/finops_tco_lab/tco_5yr.json').write_text(json.dumps({'total_5yr_eur': round(total_tco), 'years': rows}, indent=2))
+        print(f"TOTAL_5YR_TCO: EUR {total_tco:,.0f}")
+        PY
+      expected_output: "Prints yearly TX volume, TCO, falling EUR/1k unit cost after Year 2 dual-run ends, and TOTAL_5YR_TCO (not yet run on your host)."
+    - step: 3
+      title: "Run delayed-decommission sensitivity check (+12 months legacy dual-run)"
+      command: |
+        python3 - <<'PY'
+        import json, pathlib
+        data = json.loads(pathlib.Path('/tmp/finops_tco_lab/tco_5yr.json').read_text())
+        base = data['total_5yr_eur']
+        delayed = base + 420_000
+        pct = ((delayed - base) / base) * 100
+        print(f'BASE_5YR: EUR {base:,} | DELAYED_Y3_DUAL_RUN: EUR {delayed:,} (+{pct:.1f}%)')
+        PY
+      expected_output: "Prints BASE_5YR and DELAYED_Y3_DUAL_RUN with percentage TCO overrun (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/finops_tco_lab/tco_5yr.json"
+    expected_output: "Confirms /tmp/finops_tco_lab/tco_5yr.json exists (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/finops_tco_lab"
+    note: "Deletes only the disposable /tmp/finops_tco_lab directory."
+  injected_fault:
+    title: "Sizing From 24-Hour Average TPS Causes Payday Outage"
+    broken_snippet: |
+      # Broken capacity calculation:
+      annual_tx = 60_000_000
+      avg_tps = annual_tx / (365 * 86400)   # ~1.9 TPS
+      provisioned_db_tps = avg_tps * 2      # 3.8 TPS!
+    symptom: "The new Payments cluster runs comfortably at 2% CPU all night, then completely saturates CPU and connection pools at 08:00 on payday morning when 180 TPS hits simultaneously."
+    diagnosis_prompt: "Why does sizing from annual average TPS fail catastrophically in banking, and what multiplier chain replaces it?"
+    fix: "Replace average TPS with observed/projected **Peak TPS** (payday / Black Friday), compound by 5-year CAGR, apply burst margin (e.g., 1.5x), and divide by post-failover utilization ceiling (e.g., 0.65) so a single surviving site absorbs peak traffic."
+
+practical:
+  title: "Board-Ready 5-Year FinOps TCO & Capacity Brief (Nordic Meridian Bank)"
+  brief: "Prepare a concise CFO/ARB decision brief for Nordic Meridian Bank's new Instant Payments platform covering Years 1–5. Start from Year 1 volume (60M payments, 180 Peak TPS, 25% CAGR), show the N+1 capacity sizing formula, itemize all 6 TCO cost categories (including the Year 1–2 dual-run bubble), report unit economics (EUR per 1,000 payments), and include a 3-scenario sensitivity table."
+  constraints:
+    - "Must preserve synchronous multi-AZ HA and 7-year WORM audit retention (no resilience shortcuts)."
+    - "Must include both rate optimization (reserved baseline) and usage optimization (autoscaled burst + non-prod sleep)."
+    - "Must quantify the financial impact of a 12-month legacy decommission delay."
+  deliverables:
+    - "Peak-TPS to N+1 capacity sizing table (Years 1–5)."
+    - "Itemized 5-year TCO breakdown and unit-cost trajectory (EUR per 1,000 payments)."
+    - "3-scenario sensitivity table (Base, +40% Growth, +12m Dual-Run Delay)."
+  rubric:
+    - criterion: "Correct Peak TPS + CAGR + burst + N+1 post-failover utilization sizing (rejecting average-TPS sizing)"
+      points: 25
+    - criterion: "Comprehensive 5-year TCO including HA replicas, compounding WORM storage, egress, HSMs, SRE labor, and dual-run bubble"
+      points: 25
+    - criterion: "Clear unit-economics metric (EUR per 1,000 payments) demonstrating operating leverage post-cutover"
+      points: 25
+    - criterion: "Actionable FinOps optimizations (without weakening DORA HA) plus 3-scenario sensitivity analysis"
+      points: 25
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Peak TPS & N+1 Capacity Formula**
+    - `Required_Capacity_TPS(y) = (Peak_TPS_Y1 * (1 + CAGR)^(y-1) * Burst_1.5) / Target_Post_Failover_Util_0.65`
+    - Year 1: 180 peak TPS -> ~415 TPS N+1 capacity; Year 5: ~440 peak TPS -> ~1,014 TPS N+1 capacity (so losing one entire AZ during payday still keeps CPU/IOPS <= 65%).
+
+    **2. 5-Year TCO Cost Drivers**
+    1. Compute & HA replicas (primary + sync standby + witness + staging)
+    2. NVMe ledger storage + compounding 7-year WORM backup/audit archive
+    3. Cross-AZ synchronous WAL replication & network egress
+    4. HSM leases, PKI, and commercial tooling licenses
+    5. Platform/SRE engineering labor
+    6. **Dual-run bubble** (EUR 420k/yr in Years 1–2 while legacy core runs in parallel)
+
+    **3. Unit Economics & FinOps Levers**
+    - Track **EUR per 1,000 settled payments**: peaks in Year 1–2 during dual-run, then drops steeply in Years 3–5 as legacy retires and volume grows.
+    - **Rate optimization:** 3-year committed/reserved pricing for 24/7 baseline DB & gateway nodes.
+    - **Usage optimization:** Autoscale stateless payment APIs for payday peaks; auto-stop non-prod environments overnight; tier old WORM archives to cold immutable storage.
+
+    **4. Sensitivity Scenarios**
+    - **Base:** Legacy retires end of Year 2; unit cost drops ~50% by Year 5.
+    - **High Growth (+40% TPS):** Compute scales linearly via autoscale; unit cost improves further.
+    - **Delayed Decommission (+12m dual-run):** Adds EUR 420k direct overrun in Year 3 — proves why Strangler-Fig cutover discipline is a top CFO risk.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "L502-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "Peak vs Average TPS"
+      prompt: "Why is sizing a banking payment cluster from 24-hour average TPS dangerous?"
+      options:
+        - "Average TPS is always higher than peak TPS"
+        - "Banking traffic spikes 8x–15x on payday mornings or holidays, causing severe saturation if sized for averages"
+        - "Databases ignore TPS completely"
+        - "Average TPS breaks TLS handshakes"
+      correct_index: 1
+      explanation: "Payment workloads are highly bursty; size for peak TPS plus growth and failover headroom."
+    - id: "L502-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "Unit Economics"
+      prompt: "Which FinOps metric best shows the CFO whether a payment platform scales efficiently as customer volume grows?"
+      options:
+        - "Total number of Kubernetes pods"
+        - "Raw CPU temperature"
+        - "Unit cost — e.g., EUR per 1,000 settled payments"
+        - "Lines of YAML code"
+      correct_index: 2
+      explanation: "Unit economics normalizes infrastructure spend against business output."
+    - id: "L502-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "Dual-Run Bubble"
+      prompt: "What is the 'dual-run bubble' in a 5-year core banking TCO model?"
+      options:
+        - "A database index corruption bug"
+        - "A memory leak in Java"
+        - "A regulatory fine for late filing"
+        - "The temporary extra cost of running both the legacy core and the new platform in parallel during migration"
+      correct_index: 3
+      explanation: "Omitting dual-run costs causes severe Year 1–2 budget overruns."
+    - id: "L502-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "N+1 Failover Headroom"
+      prompt: "Nordic Meridian Bank's active-active/active-standby payment cluster runs at 85% CPU across two AZs during payday peak. What happens if one AZ fails?"
+      options:
+        - "The surviving AZ is hit with ~170% load and collapses under cascading timeouts"
+        - "Latency drops to zero"
+        - "CPU stays at 40%"
+        - "WORM storage absorbs the CPU load"
+      correct_index: 0
+      explanation: "Size capacity so a single surviving site runs at <= 60–70% utilization during peak load."
+    - id: "L502-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Rate vs Usage Optimization"
+      prompt: "Which FinOps action is an example of **rate optimization** for a 24/7 core PostgreSQL ledger?"
+      options:
+        - "Turning off the production database every night"
+        - "Purchasing 3-year reserved/committed-use capacity for predictable always-on primary and standby nodes"
+        - "Deleting WAL archives"
+        - "Removing the witness node"
+      correct_index: 1
+      explanation: "Committed/reserved pricing lowers the unit rate on steady 24/7 baseline workloads without reducing resilience."
+    - id: "L502-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Compounding Storage Cost"
+      prompt: "Why does WORM audit and backup storage cost grow every year in a 5-year banking TCO even if daily transaction volume stayed flat?"
+      options:
+        - "SSDs shrink over time"
+        - "Compression stops working after Year 1"
+        - "Regulatory retention (e.g., 7–10 years) accumulates each new year's immutable archives on top of previous years"
+        - "PostgreSQL deletes old tables weekly"
+      correct_index: 2
+      explanation: "Immutable multi-year retention compounds storage footprint until the oldest year ages out."
+    - id: "L502-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Unsafe Cost Cutting"
+      prompt: "To save EUR 45k/year, a manager suggests removing the synchronous standby database and running a single primary with nightly backups. How should the Architect respond?"
+      options:
+        - "Approve immediately to win a FinOps award"
+        - "Turn off backups too"
+        - "Move the ledger to CSV files"
+        - "Reject — it violates RPO=0 and DORA operational resilience; pursue non-prod scheduling and reserved pricing instead"
+      correct_index: 3
+      explanation: "FinOps must never compromise mandatory banking resilience and regulatory SLOs."
+    - id: "L502-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Rising Unit Cost"
+      prompt: "Transaction volume grew 60% this year, yet EUR per 1,000 payments jumped from EUR 7.00 to EUR 11.50. What should you investigate first?"
+      options:
+        - "Hidden super-linear cost drivers such as cross-AZ replication egress, unindexed DB queries forcing vertical over-scaling, or per-call SaaS fees"
+        - "Celebrate because revenue is up"
+        - "Delete Prometheus metrics"
+        - "Switch to IEEE-754 floats"
+      correct_index: 0
+      explanation: "Rising unit cost at higher volume exposes architectural inefficiencies or runaway variable costs."
+    - id: "L502-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Delayed Decommission"
+      prompt: "A Strangler-Fig migration slips by 12 months, extending legacy core operation into Year 3. What happens to the 5-year business case?"
+      options:
+        - "Costs decrease automatically"
+        - "An unbudgeted Year 3 dual-run bubble hits OpEx, directly eroding NPV and delaying break-even"
+        - "Peak TPS drops to zero"
+        - "No financial impact"
+      correct_index: 1
+      explanation: "Legacy retirement dates are the single largest swing factor in core modernization TCO."
+    - id: "L502-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command cleans up the `LES-502` offline FinOps lab directory?"
+      options:
+        - "rm -rf /var/log"
+        - "rm -rf /etc/postgresql"
+        - "rm -rf /tmp/finops_tco_lab"
+        - "shutdown -h now"
+      correct_index: 2
+      explanation: "Only remove `/tmp/finops_tco_lab`."
+
+    - id: "L502-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "FinOps Definition"
+      prompt: "What is **FinOps** in enterprise banking architecture?"
+      options:
+        - "A cryptographic cipher"
+        - "A SQL isolation level"
+        - "A firewall vendor"
+        - "A collaborative cloud/IT financial management practice aligning Engineering, Finance, and Architecture on business value and unit cost"
+      correct_index: 3
+      explanation: "FinOps creates shared accountability for technology spend and unit economics."
+    - id: "L502-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Usage Optimization"
+      prompt: "Which of the following is an example of **usage optimization**?"
+      options:
+        - "Autoscaling stateless API pods down at night and shutting off dev/test environments outside business hours"
+        - "Negotiating a 3-year enterprise discount"
+        - "Removing mTLS"
+        - "Disabling WORM locks"
+      correct_index: 0
+      explanation: "Usage optimization eliminates waste by matching consumed resources to actual demand."
+    - id: "L502-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Hidden TCO Drivers"
+      prompt: "Which cost category is most frequently forgotten in naive cloud TCO estimates for banks?"
+      options:
+        - "Keyboard replacements"
+        - "Cross-AZ replication egress, HSM leases, 7-year WORM archive growth, SRE labor, and dual-run migration costs"
+        - "Monitor brightness"
+        - "SVG file sizes"
+      correct_index: 1
+      explanation: "Compute is often under half of true 5-year banking platform TCO."
+    - id: "L502-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "5-Year CAGR Impact"
+      prompt: "A platform handles 180 Peak TPS in Year 1 and grows at 25% CAGR. Roughly what Peak TPS must it handle in Year 5?"
+      options:
+        - "180 TPS"
+        - "225 TPS"
+        - "About 440 TPS (`180 * 1.25^4`)"
+        - "9,000 TPS"
+      correct_index: 2
+      explanation: "Four compounding periods of 25% growth multiply peak load by `1.25^4 = 2.44x`."
+    - id: "L502-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Cold WORM Tiering"
+      prompt: "How can Nordic Meridian Bank cut 7-year WORM archive storage costs without violating immutability rules?"
+      options:
+        - "Delete backups after 30 days"
+        - "Disable Object Lock"
+        - "Store backups on developer laptops"
+        - "Lifecycle-tier immutable objects older than 90 days into cold WORM archive storage classes while preserving legal hold"
+      correct_index: 3
+      explanation: "Cold immutable storage tiers slash $/GB while keeping WORM compliance intact."
+    - id: "L502-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Sensitivity Modeling"
+      prompt: "Why should an Enterprise Architect present Base, High-Growth, and Delayed-Decommission scenarios to the ARB?"
+      options:
+        - "To expose downside financial risks transparently so leadership funds realistic contingencies upfront"
+        - "To make the slide deck longer"
+        - "Because Base projections are illegal"
+        - "To avoid calculating unit cost"
+      correct_index: 0
+      explanation: "Sensitivity analysis builds CFO trust and prevents surprise mid-program funding crises."
+    - id: "L502-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Stateless vs Stateful Scaling"
+      prompt: "How should FinOps capacity strategy differ between stateless Payment API pods and the stateful PostgreSQL Core Ledger?"
+      options:
+        - "Autoscale PostgreSQL to zero pods at night"
+        - "Reserve steady N+1 capacity for the stateful PostgreSQL ledger, while autoscaling stateless API pods dynamically for payday bursts"
+        - "Run API pods on bare-metal mainframes only"
+        - "Disable autoscaling everywhere"
+      correct_index: 1
+      explanation: "Match pricing and scaling mechanics to workload statefulness."
+    - id: "L502-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Cross-AZ Egress Surprise"
+      prompt: "Monthly network charges unexpectedly double after deploying a chatty microservice architecture across 3 AZs. Likely cause?"
+      options:
+        - "TLS 1.3 cipher overhead"
+        - "Too many Git branches"
+        - "Unnecessary cross-AZ service-to-service traffic instead of topology-aware local-AZ routing"
+        - "Using BIGINT columns"
+      correct_index: 2
+      explanation: "Topology-aware routing keeps read/RPC traffic local to the same AZ while reserving cross-AZ traffic for HA replication."
+    - id: "L502-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Utilization Ceiling"
+      prompt: "Why divide burst peak TPS by a target ceiling like `0.65` (65%) when sizing surviving single-site capacity?"
+      options:
+        - "To waste 35% of the budget"
+        - "Because Linux crashes at 66% CPU"
+        - "To slow down queries"
+        - "Because queuing latency (p99) spikes non-linearly above ~70% utilization and background jobs (WAL/compaction) need headroom"
+      correct_index: 3
+      explanation: "Queuing theory shows tail latency explodes near saturation; 60–70% post-failover ceiling preserves payment SLOs."
+    - id: "L502-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Broken Average Formula"
+      prompt: "In the injected fault, why did `provisioned_db_tps = avg_tps * 2` (3.8 TPS) fail immediately on payday?"
+      options:
+        - "Payday burst traffic (180 TPS) was nearly 50x higher than the 3.8 TPS provisioned from annual averages"
+        - "Python division rounded to zero"
+        - "Annual TX was too small"
+        - "PostgreSQL cannot exceed 3 TPS"
+      correct_index: 0
+      explanation: "Always anchor sizing to peak-hour TPS, never annual averages."

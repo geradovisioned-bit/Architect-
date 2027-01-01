@@ -1,0 +1,460 @@
+schema_version: "1.0"
+id: "TOP-212"
+version: "1.0.0"
+phase: "PH-2"
+belt: "BELT-YELLOW"
+module: "IAM & Audit"
+title: "Local OIDC / Keycloak Container Integration Lab"
+status: "draft"
+last_updated: "2026-12-27"
+estimated_hours: 18
+lab_hours: 14
+pass_mark_pct: 75
+
+explanation:
+  objective: "Configure and verify an **OpenID Connect (OIDC)** Identity Provider (Keycloak) integration using **Discovery (`.well-known/openid-configuration`)**, **JWKS key rotation**, strict **`iss`/`aud`/`nonce`/`exp`** validation, and offline container/simulator testing for banking APIs."
+  prerequisites:
+    - "Understanding of OAuth 2.0 Security BCP / RFC 9700 (TOP-210) and Sender-Constrained Tokens (TOP-211)."
+    - "Python 3.11+ and optional Docker/Podman on Ubuntu 24.04 LTS for local container or offline OIDC verification."
+  why_bank_cares: "Identity is the perimeter for modern retail banking. If a banking API skips **`aud` (audience)** or **`iss` (issuer)** checks, accepts `alg: none`, or hardcodes a single signing key instead of fetching **JWKS**, a token minted for a low-trust marketing app can unlock wire transfers—violating **PCI DSS v4.0.1** access control and **EU DORA (2022/2554)** ICT security requirements."
+  concepts:
+    - heading: "1. OIDC on top of OAuth 2.0 (ID Token vs Access Token)"
+      body: "**OAuth 2.0** delegates *authorization* (what an API client can do via an **Access Token**). **OpenID Connect (OIDC)** adds an *authentication* layer on top, issuing a signed JWT **ID Token** proving *who* logged in (`sub`, `auth_time`, `acr`, `nonce`). Never send an ID Token to a backend banking API as an authorization credential."
+    - heading: "2. Keycloak Realms, Clients, and Audience Isolation"
+      body: "A **Keycloak Realm** is an isolated tenant with its own users, signing keys, roles, and clients. At Nordic Meridian Bank, retail customers (`meridian-retail`) and internal back-office staff (`meridian-staff`) live in **separate realms** so a compromised retail client cannot pivot into staff admin APIs. Each backend API enforces its own `aud` claim via Keycloak Protocol Mappers."
+    - heading: "3. OIDC Discovery and JWKS Key Rotation"
+      body: "Instead of hardcoding URLs or public keys, clients and APIs read `/.well-known/openid-configuration` to discover `issuer`, `authorization_endpoint`, `token_endpoint`, and `jwks_uri`. Each signed JWT header carries a **`kid` (Key ID)**. APIs cache the **JWKS** public key set and refresh it when an unknown `kid` appears—enabling zero-downtime key rotation."
+    - heading: "4. Strict Token Validation Checklist (Fail-Closed)"
+      body: "Every resource server MUST verify: (1) algorithm allowlist (e.g., `RS256` or `ES256` only — reject `none` and `HS256` key-confusion attacks), (2) cryptographic signature against the matching `kid` in JWKS, (3) exact `iss` match, (4) `aud` contains this API's identifier, (5) `exp`/`nbf` within bounded clock skew (<= 60s), and (6) `nonce` on ID Tokens to stop login replay."
+    - heading: "5. Hardening Local Keycloak Containers"
+      body: "Even in lab or staging, run Keycloak in production-like posture: disable `start-dev` before promotion, bind admin console (`:9000` management / admin paths) to internal-only interfaces, disable unused grants (Implicit, ROPC), enforce **PKCE (`S256`)**, and never persist realm secrets in Git."
+  worked_example:
+    title: "Fictional Nordic Meridian Bank — Isolating Retail Payments from Staff Admin"
+    scenario: "Nordic Meridian Bank deploys Keycloak to authenticate both the Retail Banking SPA (`retail-web`) and the Core Payments API (`payments-api`). An auditor asks how the bank proves a token issued for the Rewards Portal cannot call `POST /v1/transfers`."
+    steps:
+      - "Step 1: Create dedicated realm `meridian-retail` with `retail-web` configured as a public client requiring Authorization Code + PKCE (`S256`) and exact redirect URI `https://app.meridian.test/callback`."
+      - "Step 2: Add an Audience Protocol Mapper on `retail-web` only for explicitly granted scopes (`payments:write` -> `aud: payments-api`), while the Rewards Portal receives only `aud: rewards-api`."
+      - "Step 3: Configure `payments-api` to load `jwks_uri` from OIDC Discovery, allow only `RS256`/`ES256`, and reject any JWT whose `iss` != `https://idp.meridian.test/realms/meridian-retail` or whose `aud` lacks `payments-api`."
+      - "Step 4: Run a negative integration test sending a valid, unexpired Rewards Portal JWT to `POST /v1/transfers`; verify `payments-api` returns **HTTP 401** and emits an `invalid_audience` audit event."
+  diagram_path: "diagrams/top-212-oidc-keycloak-lab.svg"
+  diagram_caption: "Figure 1: OIDC Authorization Code + PKCE flow with Keycloak Discovery/JWKS and fail-closed iss/aud/kid verification at the Payments API."
+  common_mistakes:
+    - "Using an OIDC **ID Token** as a Bearer/DPoP credential on backend APIs instead of an audience-scoped **Access Token**."
+    - "Checking only the JWT signature and expiry while ignoring `aud` (audience) and `iss` (issuer), enabling cross-API token confusion."
+    - "Allowing the JWT header `alg` field to dictate verification mode (classic `alg: none` or `RS256`-to-`HS256` symmetric key confusion)."
+    - "Hardcoding Keycloak's public key in an environment variable, causing an outage during routine realm signing-key rotation."
+    - "Exposing the Keycloak Admin Console (`/admin`) on the public internet DMZ alongside customer login endpoints."
+  key_terms:
+    - "TERM-OIDC"
+    - "TERM-JWKS"
+    - "TERM-ID-TOKEN"
+    - "TERM-KEYCLOAK-REALM"
+    - "TERM-PKCE"
+  summary:
+    - "OIDC adds signed **ID Tokens** (`sub`, `nonce`, `acr`) on top of OAuth 2.0; always keep ID Tokens for client identity and audience-scoped Access Tokens for APIs."
+    - "Separate customer and staff identities into distinct **Keycloak Realms**, fetch signing keys dynamically via **Discovery + JWKS (`kid`)**, and never hardcode public keys."
+    - "Enforce fail-closed verification on every API: pinned algorithm allowlist, JWKS signature, exact `iss`, required `aud`, and bounded `exp`."
+  sources:
+    - title: "OpenID Connect Core 1.0 Specification"
+      url: "https://openid.net/specs/openid-connect-core-1_0.html"
+      status: "Verified"
+      cost: "Free"
+    - title: "Keycloak Server Administration & Securing Applications Documentation"
+      url: "https://www.keycloak.org/documentation"
+      status: "Verified"
+      cost: "Free"
+    - title: "IETF RFC 7517 — JSON Web Key (JWK)"
+      url: "https://datatracker.ietf.org/doc/html/rfc7517"
+      status: "Verified"
+      cost: "Free"
+
+lab_guide:
+  purpose: "Build a self-contained offline OIDC / Keycloak verifier lab in `/tmp/oidc_keycloak_lab` that simulates OIDC Discovery, JWKS key rotation (`kid-v1` -> `kid-v2`), and fail-closed `iss`/`aud`/`alg` validation, plus exports a hardened Keycloak realm JSON blueprint."
+  time_needed: "45 minutes (generate realm blueprint + simulate JWKS rotation + run negative token-confusion tests + cleanup)"
+  environment:
+    hardware: "Ubuntu 24.04 LTS host (strictly inside `/tmp/oidc_keycloak_lab`)."
+    software:
+      - "Python 3.11+ standard library (`json`, `hmac`, `hashlib`, `base64`, `time`)"
+      - "Optional: `openssl` for RSA key generation if testing live Keycloak containers later"
+  isolation_warning: "Runs completely offline inside `/tmp/oidc_keycloak_lab` with synthetic keys and realm JSON — never modifies host services or exposes network ports."
+  setup:
+    - "Create `/tmp/oidc_keycloak_lab`."
+  steps:
+    - step: 1
+      title: "Generate a hardened Keycloak realm blueprint (`meridian-retail-realm.json`)"
+      command: |
+        mkdir -p /tmp/oidc_keycloak_lab && cat <<'JSON' > /tmp/oidc_keycloak_lab/meridian-retail-realm.json
+        {
+          "realm": "meridian-retail",
+          "enabled": true,
+          "sslRequired": "all",
+          "accessTokenLifespan": 300,
+          "ssoSessionIdleTimeout": 900,
+          "clients": [
+            {
+              "clientId": "retail-web",
+              "publicClient": true,
+              "standardFlowEnabled": true,
+              "implicitFlowEnabled": false,
+              "directAccessGrantsEnabled": false,
+              "attributes": { "pkce.code.challenge.method": "S256" },
+              "redirectUris": ["https://app.meridian.test/callback"]
+            }
+          ]
+        }
+        JSON
+        python3 -c "import json; d=json.load(open('/tmp/oidc_keycloak_lab/meridian-retail-realm.json')); c=d['clients'][0]; print('REALM:', d['realm'], 'PKCE:', c['attributes']['pkce.code.challenge.method'], 'ROPC:', c['directAccessGrantsEnabled'], 'IMPLICIT:', c['implicitFlowEnabled'])"
+      expected_output: "Prints 'REALM: meridian-retail PKCE: S256 ROPC: False IMPLICIT: False' (not yet run on your host)."
+    - step: 2
+      title: "Simulate OIDC Discovery, JWKS `kid` lookup, and fail-closed `iss`/`aud`/`alg` verification"
+      command: |
+        python3 - <<'PY'
+        import base64, hashlib, hmac, json, time
+        b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+        ISS = 'https://idp.meridian.test/realms/meridian-retail'
+        JWKS = {'kid-v1': b'demo-key-v1-secret', 'kid-v2': b'demo-key-v2-secret'}
+        def mint(kid, payload, alg='HS256-DEMO'):
+            hdr = b64u(json.dumps({'alg': alg, 'typ': 'JWT', 'kid': kid}).encode())
+            body = b64u(json.dumps(payload).encode())
+            sig = b64u(hmac.new(JWKS[kid], f'{hdr}.{body}'.encode(), hashlib.sha256).digest()) if alg != 'none' else ''
+            return f'{hdr}.{body}.{sig}'
+        def verify(jwt_str, expected_aud='payments-api'):
+            hdr_s, body_s, sig_s = jwt_str.split('.')
+            pad = lambda s: s + '=' * (-len(s) % 4)
+            hdr = json.loads(base64.urlsafe_b64decode(pad(hdr_s)))
+            body = json.loads(base64.urlsafe_b64decode(pad(body_s)))
+            if hdr.get('alg') != 'HS256-DEMO': return '401_BAD_ALG'
+            key = JWKS.get(hdr.get('kid'))
+            if not key: return '401_UNKNOWN_KID'
+            exp_sig = b64u(hmac.new(key, f'{hdr_s}.{body_s}'.encode(), hashlib.sha256).digest())
+            if not hmac.compare_digest(sig_s, exp_sig): return '401_BAD_SIG'
+            if body.get('iss') != ISS: return '401_BAD_ISS'
+            if expected_aud not in body.get('aud', []): return '401_BAD_AUD'
+            if body.get('exp', 0) < int(time.time()): return '401_EXPIRED'
+            return '200_OK'
+        now = int(time.time())
+        good_v1 = mint('kid-v1', {'iss': ISS, 'aud': ['payments-api'], 'sub': 'cust-42', 'exp': now + 300})
+        good_v2 = mint('kid-v2', {'iss': ISS, 'aud': ['payments-api'], 'sub': 'cust-42', 'exp': now + 300})
+        wrong_aud = mint('kid-v2', {'iss': ISS, 'aud': ['rewards-api'], 'sub': 'cust-42', 'exp': now + 300})
+        alg_none = mint('kid-v2', {'iss': ISS, 'aud': ['payments-api'], 'sub': 'admin', 'exp': now + 300}, alg='none')
+        print('VALID_V1:', verify(good_v1))
+        print('ROTATED_V2:', verify(good_v2))
+        print('WRONG_AUD:', verify(wrong_aud))
+        print('ALG_NONE:', verify(alg_none))
+        PY
+      expected_output: "Prints 'VALID_V1: 200_OK', 'ROTATED_V2: 200_OK', 'WRONG_AUD: 401_BAD_AUD', and 'ALG_NONE: 401_BAD_ALG' (not yet run on your host)."
+    - step: 3
+      title: "Verify OIDC ID Token `nonce` replay rejection"
+      command: |
+        python3 - <<'PY'
+        expected_nonce = 'n-9f8e7d6c5b'
+        def check_id_token(claims, session_nonce):
+            if claims.get('nonce') != session_nonce:
+                return 'REJECT_NONCE_MISMATCH'
+            if 'sub' not in claims:
+                return 'REJECT_MISSING_SUB'
+            return 'ACCEPT_LOGIN'
+        print('VALID_NONCE:', check_id_token({'sub': 'cust-42', 'nonce': expected_nonce}, expected_nonce))
+        print('REPLAY_NONCE:', check_id_token({'sub': 'cust-42', 'nonce': 'old-stolen-nonce'}, expected_nonce))
+        PY
+      expected_output: "Prints 'VALID_NONCE: ACCEPT_LOGIN' and 'REPLAY_NONCE: REJECT_NONCE_MISMATCH' (not yet run on your host)."
+  verification:
+    command: "ls -la /tmp/oidc_keycloak_lab/meridian-retail-realm.json"
+    expected_output: "Shows the generated meridian-retail-realm.json file inside /tmp/oidc_keycloak_lab (not yet run on your host)."
+  rollback:
+    command: "rm -rf /tmp/oidc_keycloak_lab"
+    note: "Removes only the disposable /tmp/oidc_keycloak_lab directory."
+  injected_fault:
+    title: "Cross-Service Token Confusion via Missing Audience Check"
+    broken_snippet: |
+      # Payments API JWT middleware:
+      claims = jwt.decode(token, jwks_key, algorithms=["RS256"], options={"verify_aud": False})
+      if claims["iss"] == "https://idp.meridian.test/realms/meridian-retail":
+          return allow_payment(claims["sub"])
+    symptom: "A token issued for the low-privilege `rewards-portal` client (`aud: ['rewards-api']`) successfully executes `POST /v1/transfers` on `payments-api`."
+    diagnosis_prompt: "Why does disabling `verify_aud` break service isolation inside a shared Keycloak realm, and how do you fix both the API middleware and Keycloak?"
+    fix: "Re-enable strict audience validation (`audience='payments-api'`, never `verify_aud: False`) in the API middleware, and configure Keycloak Audience Protocol Mappers so only authorized clients/scopes receive `aud: payments-api`."
+
+practical:
+  title: "Keycloak Realm & OIDC Integration Blueprint (Nordic Meridian Bank)"
+  brief: "Design the Keycloak realm, client, and API token-verification blueprint for Nordic Meridian Bank supporting (1) Retail Customer SPA, (2) Core Payments API, and (3) Internal Back-Office Staff Portal. Specify realm separation, grant restrictions, JWKS rotation handling, and fail-closed JWT claim checks."
+  constraints:
+    - "Customer and internal staff identities must not share the same Keycloak realm."
+    - "Implicit flow and Resource Owner Password Credentials (ROPC) must be disabled."
+    - "Zero-downtime signing key rotation must work without restarting backend APIs."
+  deliverables:
+    - "Realm & Client matrix (realm name, client type, allowed grant, PKCE, redirect URI policy)."
+    - "Resource Server JWT verification checklist (pinned algorithms, JWKS refresh, `iss`, `aud`, `exp`, `sub`)."
+    - "Network exposure rule separating public OIDC endpoints from the Keycloak Admin Console."
+  rubric:
+    - criterion: "Clean realm separation (`meridian-retail` vs `meridian-staff`) with rationale"
+      points: 20
+    - criterion: "Hardened client settings (Auth Code + PKCE S256, exact redirect URIs, Implicit/ROPC disabled)"
+      points: 20
+    - criterion: "Complete API JWT verification checklist (`alg` allowlist, JWKS `kid`, `iss`, `aud`, `exp`)"
+      points: 25
+    - criterion: "Zero-downtime JWKS key rotation strategy with cache TTL and unknown-`kid` rate-limited refresh"
+      points: 20
+    - criterion: "Admin Console (`/admin`) network isolation and audit logging of auth failures"
+      points: 15
+  model_answer: |
+    ### Reference Solution (Hidden Until Submission)
+
+    **1. Realm & Client Matrix**
+    - **Realm `meridian-retail`:** Hosts retail customers. `retail-web` is a public client using Authorization Code + PKCE (`S256`), exact redirect URI `https://app.meridian.test/callback`, Implicit=OFF, ROPC=OFF, access token lifespan 300s.
+    - **Realm `meridian-staff`:** Hosts internal bank employees with mandatory WebAuthn/FIDO2 MFA and separate signing keys. Admin APIs accept tokens only from `iss: .../realms/meridian-staff`.
+
+    **2. Resource Server (`payments-api`) Verification Checklist**
+    - Pin allowed asymmetric algorithms (`RS256`, `ES256`); reject `alg: none` and `HS*`.
+    - Discover `jwks_uri` from `/.well-known/openid-configuration`; cache keys in memory; trigger a rate-limited refresh if an unseen `kid` arrives during rotation.
+    - Enforce exact `iss` match, required `aud: payments-api`, `exp`/`nbf` within <= 60s skew, and reject ID Tokens (`typ` / missing scope) at API endpoints.
+
+    **3. Network Exposure & Audit**
+    - Expose only customer OIDC endpoints (`/realms/meridian-retail/protocol/openid-connect/*`) through the DMZ reverse proxy.
+    - Restrict `/admin` and management port `:9000` strictly to the internal management VLAN/VPN. Log all `invalid_aud`, `invalid_iss`, and `unknown_kid` rejections to the SIEM.
+
+practice:
+  draw_count: 10
+  pass_mark_pct: 75
+  questions:
+    - id: "T212-P01"
+      pool: "primary"
+      kind: "recall"
+      topic: "ID Token vs Access Token"
+      prompt: "In OpenID Connect, what is the primary purpose of an ID Token?"
+      options:
+        - "To prove the user's authentication event and identity (`sub`, `auth_time`, `nonce`) to the client application"
+        - "To authorize direct SQL queries against the core ledger"
+        - "To replace TLS certificates on load balancers"
+        - "To store the user's plaintext password"
+      correct_index: 0
+      explanation: "ID Tokens convey authentication identity to the client; audience-scoped Access Tokens authorize API calls."
+    - id: "T212-P02"
+      pool: "primary"
+      kind: "recall"
+      topic: "OIDC Discovery"
+      prompt: "Which well-known URL publishes an OIDC provider's issuer, token endpoint, and `jwks_uri`?"
+      options:
+        - "`/.well-known/security.txt`"
+        - "`/.well-known/openid-configuration`"
+        - "`/api/v1/keys.csv`"
+        - "`/admin/realm-dump`"
+      correct_index: 1
+      explanation: "OIDC Discovery metadata is served at `/.well-known/openid-configuration` under the issuer URL."
+    - id: "T212-P03"
+      pool: "primary"
+      kind: "recall"
+      topic: "JWKS Key ID"
+      prompt: "Which JWT header field tells a resource server which public key inside a JWKS document should verify the signature?"
+      options:
+        - "`sub`"
+        - "`aud`"
+        - "`kid`"
+        - "`jti`"
+      correct_index: 2
+      explanation: "`kid` (Key ID) selects the matching public key in the JWKS set for seamless key rotation."
+    - id: "T212-P04"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Audience Isolation"
+      prompt: "A valid JWT from `meridian-retail` carries `aud: ['rewards-api']`. What MUST `payments-api` return when it receives this token?"
+      options:
+        - "HTTP `200 OK` because the issuer and signature are valid"
+        - "HTTP `302 Redirect` to the Rewards Portal"
+        - "HTTP `202 Accepted` for async review"
+        - "HTTP `401 Unauthorized` (fail closed on audience mismatch)"
+      correct_index: 3
+      explanation: "Skipping `aud` verification allows tokens from low-privilege services to call high-value banking APIs."
+    - id: "T212-P05"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Realm Isolation"
+      prompt: "Why should Nordic Meridian Bank place retail customers and internal back-office staff in separate Keycloak realms?"
+      options:
+        - "To isolate user directories, signing keys, MFA policies, and token issuers so a retail flaw cannot pivot into staff admin APIs"
+        - "Because Keycloak only allows 10 users per realm"
+        - "To disable HTTPS between realms"
+        - "To share one static RSA key across all environments"
+      correct_index: 0
+      explanation: "Separate realms enforce strict tenant, key, and issuer isolation between customer and staff trust zones."
+    - id: "T212-P06"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Admin Console Exposure"
+      prompt: "How should the Keycloak `/admin` console be exposed in a bank's network architecture?"
+      options:
+        - "Exposed publicly on the same internet URL as retail login"
+        - "Restricted strictly to internal management networks/VPN and blocked at the public DMZ reverse proxy"
+        - "Published over plain HTTP port 80"
+        - "Embedded inside the mobile banking APK"
+      correct_index: 1
+      explanation: "Blocking `/admin` at the public edge removes a high-value administrative attack surface."
+    - id: "T212-P07"
+      pool: "primary"
+      kind: "scenario"
+      topic: "Algorithm Confusion"
+      prompt: "A JWT arrives with header `{\"alg\": \"none\"}` and an empty signature. How does a hardened API prevent acceptance?"
+      options:
+        - "Check if the payload looks like JSON"
+        - "Trust it only during maintenance windows"
+        - "Enforce an explicit server-side algorithm allowlist (e.g., `RS256`/`ES256`) and reject `none` unconditionally"
+        - "Base64-decode the signature twice"
+      correct_index: 2
+      explanation: "Never let the untrusted JWT header choose the verification algorithm; pin an explicit allowlist."
+    - id: "T212-P08"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "JWKS Rotation Outage"
+      prompt: "After rotating the active realm signing key in Keycloak, `payments-api` rejects every new token with `401 unknown_kid` until restarted. Root cause?"
+      options:
+        - "The API hardcoded or permanently cached the old public key instead of refreshing `jwks_uri` on unseen `kid` values"
+        - "PKCE stopped working"
+        - "PostgreSQL ran out of connections"
+        - "The browser cleared cookies"
+      correct_index: 0
+      explanation: "APIs must refresh cached JWKS (with rate limiting) when a valid new `kid` appears during rotation."
+    - id: "T212-P09"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Nonce Mismatch"
+      prompt: "During an OIDC login callback, the web app rejects the ID Token with `nonce_mismatch`. What does the `nonce` claim protect against?"
+      options:
+        - "Slow DNS lookups"
+        - "Replaying a previously captured ID Token into a different browser login session"
+        - "Database deadlocks"
+        - "Expired TLS certificates"
+      correct_index: 1
+      explanation: "`nonce` binds the returned ID Token to the specific browser authentication request that initiated it."
+    - id: "T212-P10"
+      pool: "primary"
+      kind: "troubleshooting"
+      topic: "Lab Cleanup"
+      prompt: "Which command safely removes the `TOP-212` offline OIDC lab files?"
+      options:
+        - "`rm -rf /etc/keycloak`"
+        - "`docker system prune -a --volumes`"
+        - "`rm -rf /tmp/oidc_keycloak_lab`"
+        - "`systemctl stop networking`"
+      correct_index: 2
+      explanation: "Remove only the isolated `/tmp/oidc_keycloak_lab` workspace."
+
+    - id: "T212-R01"
+      pool: "retest"
+      kind: "recall"
+      topic: "JWKS Meaning"
+      prompt: "What does JWKS stand for in OpenID Connect?"
+      options:
+        - "Java Web Kernel Service"
+        - "JSON Web Key Set — the published set of public keys used to verify token signatures"
+        - "Joint Wire Key Standard"
+        - "JSON Workflow Keepalive Stream"
+      correct_index: 1
+      explanation: "JWKS (RFC 7517) distributes the IdP's active and overlapping public verification keys."
+    - id: "T212-R02"
+      pool: "retest"
+      kind: "recall"
+      topic: "Required Claims"
+      prompt: "Which pair of JWT claims identifies *who issued* a token and *which API* is intended to accept it?"
+      options:
+        - "`iss` (issuer) and `aud` (audience)"
+        - "`iat` and `nbf`"
+        - "`jti` and `typ`"
+        - "`azp` and `acr`"
+      correct_index: 0
+      explanation: "Validating both `iss` and `aud` prevents cross-realm and cross-service token replay."
+    - id: "T212-R03"
+      pool: "retest"
+      kind: "recall"
+      topic: "Keycloak Dev Mode"
+      prompt: "Why must Keycloak's `start-dev` mode never be promoted to staging or production banking environments?"
+      options:
+        - "It uses in-memory/non-hardened defaults, relaxes TLS/hostname checks, and is unsafe for production identity workloads"
+        - "It only supports ES512 keys"
+        - "It blocks all OIDC Discovery requests"
+        - "It disables JSON parsing"
+      correct_index: 0
+      explanation: "Production Keycloak requires hardened TLS, explicit hostname configuration, and a durable HA database."
+    - id: "T212-R04"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Grant Hardening"
+      prompt: "You are reviewing a Keycloak client JSON for a retail SPA. Which combination of flags is compliant with OAuth 2.1 / RFC 9700?"
+      options:
+        - "`implicitFlowEnabled: true`, `directAccessGrantsEnabled: true`"
+        - "`standardFlowEnabled: true`, `implicitFlowEnabled: false`, `directAccessGrantsEnabled: false`, `pkce.code.challenge.method: S256`"
+        - "`standardFlowEnabled: false`, `directAccessGrantsEnabled: true`"
+        - "`redirectUris: ['*']`, `pkce: plain`"
+      correct_index: 1
+      explanation: "Modern SPAs must use Authorization Code + PKCE (`S256`) with exact redirect URIs and Implicit/ROPC disabled."
+    - id: "T212-R05"
+      pool: "retest"
+      kind: "scenario"
+      topic: "Using ID Token at API"
+      prompt: "A frontend developer sends the OIDC `id_token` in the `Authorization` header to `payments-api`. Why should the architect reject this design?"
+      options:
+        - "ID Tokens are intended for the client app (`aud` = client ID), not backend resource servers, and lack API-scoped permissions"
+        - "ID Tokens are never signed"
+        - "ID Tokens cannot contain a `sub` claim"
+        - "ID Tokens expire after 10 years"
+      correct_index: 0
+      explanation: "Always send an audience-scoped Access Token (ideally sender-constrained) to backend APIs."
+    - id: "T212-R06"
+      pool: "retest"
+      kind: "scenario"
+      topic: "JWKS Refresh Abuse"
+      prompt: "An attacker floods your API with tokens containing random nonexistent `kid` values to trigger outbound HTTP calls to `jwks_uri`. How do you mitigate this DoS?"
+      options:
+        - "Disable signature verification under high load"
+        - "Serve JWKS over UDP"
+        - "Rate-limit and cooldown JWKS refreshes (e.g., at most once per 30–60s) and reject unknown `kid` locally in between"
+        - "Accept any `kid` if the token is under 1 KB"
+      correct_index: 2
+      explanation: "Rate-limiting JWKS refreshes prevents unknown-`kid` cache-busting DoS against the IdP."
+    - id: "T212-R07"
+      pool: "retest"
+      kind: "scenario"
+      topic: "HS256 Key Confusion"
+      prompt: "In an RS256-to-HS256 key confusion attack, an attacker signs a forged token with HMAC using the IdP's public RSA key. What blocks it?"
+      options:
+        - "Using a longer `sub` UUID"
+        - "Pinning the verifier's algorithm allowlist to asymmetric `RS256`/`ES256` only so `HS256` is never accepted"
+        - "Turning off HTTPS"
+        - "Caching tokens in localStorage"
+      correct_index: 1
+      explanation: "An explicit algorithm allowlist prevents an attacker from switching asymmetric verification to symmetric HMAC."
+    - id: "T212-R08"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Issuer Mismatch Behind Proxy"
+      prompt: "Keycloak runs behind a reverse proxy at `https://idp.meridian.test`, but tokens arrive with `iss: http://keycloak:8080/realms/meridian-retail`, causing `401` at APIs. Fix?"
+      options:
+        - "Disable `iss` verification on every API"
+        - "Change the database port"
+        - "Configure Keycloak's explicit public `KC_HOSTNAME` and trusted proxy headers so `iss` matches the external HTTPS URL"
+        - "Switch to Basic Auth"
+      correct_index: 2
+      explanation: "Keycloak must be configured with its canonical external hostname so Discovery URLs and `iss` claims match."
+    - id: "T212-R09"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Clock Skew Failures"
+      prompt: "Freshly minted Keycloak tokens occasionally fail `nbf`/`iat` validation on one API replica for 15 seconds. Most likely cause?"
+      options:
+        - "The replica's system clock has drifted behind Keycloak — verify NTP/`chrony` synchronization"
+        - "The JWKS JSON is missing a comma"
+        - "The realm was deleted"
+        - "The client used PKCE S256"
+      correct_index: 0
+      explanation: "Synchronized NTP clocks across IdP and API nodes prevent transient `nbf`/`exp` rejections."
+    - id: "T212-R10"
+      pool: "retest"
+      kind: "troubleshooting"
+      topic: "Key Overlap Window"
+      prompt: "When rotating a Keycloak realm signing key, why should the old key remain in the passive JWKS set until max access-token TTL elapses?"
+      options:
+        - "So tokens signed just before rotation continue verifying cleanly until they naturally expire"
+        - "Because Keycloak cannot delete keys"
+        - "To allow `alg: none` fallback"
+        - "To keep old passwords valid"
+      correct_index: 0
+      explanation: "Keeping the retiring public key in JWKS (passive) until active tokens expire ensures zero-downtime rotation."
